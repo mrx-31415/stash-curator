@@ -41,24 +41,12 @@ Once the model is ready, start with **Recommendations → For You**. Open **Why 
 to inspect a suggestion, and use thumbs up/down or **Curate → Tag questions** to teach
 Curator your preferences. Feedback affects rankings after a model update.
 
-## New: Auto Seek
+## Auto Seek
 
-<p align="center">
-  <a href="https://mrx-31415.github.io/stash-curator/auto-seek/"><img src="docs/assets/auto-seek-demo.gif" alt="Auto Seek on the Stash player: while the intro plays, the strip under the player fills with the frames the server scored, grey before the action and amber after; it finds the start and Skip intro jumps there" width="640"></a>
-</p>
-<p align="center">Demo footage from <a href="https://peach.blender.org">Big Buck Bunny</a> (CC BY 3.0, © Blender Foundation), shortened.</p>
-
-**Stop scrubbing. Skip to the part you want.** Auto Seek is a separate plugin from the same plugin
-source. It finds where the action starts in each scene and jumps straight there: tap
-**Skip intro** on the player, or let it skip on its own. A small image model works it
-out on your Stash server in a few seconds when you open a scene, or ahead of time in
-the background if you like, and no frames leave your server. When it picks the wrong
-spot, a flag on the player fixes that scene for good. You choose what counts as the
-start, from kissing to sex positions, and a timeline under the player maps every act
-it sees across the scene, to jump to and zoom into.
-
-[See it in action](https://mrx-31415.github.io/stash-curator/auto-seek/) ·
-[Guide](docs/auto-seek-guide.md) ·
+**Stop scrubbing. Skip to the part you want.** Auto Seek is a separate plugin from the
+same plugin source. It finds where the action starts in each scene and skips there, and
+maps every act across the scene on a timeline under the player.
+[Site and guide](https://mrx-31415.github.io/stash-auto-seek/) ·
 [Source](https://github.com/mrx-31415/stash-auto-seek)
 
 ## Incognito
