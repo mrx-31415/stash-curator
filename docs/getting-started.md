@@ -115,6 +115,12 @@ Curator's **Manage → Settings**. Useful early choices are:
   Leave empty to write beside the sidecar. A network share is a fine place for
   backups — it is the *working* database that must stay local.
 - **Results per page:** defaults to 20 for recommendations, Similar, and Expand.
+- **Minimum recommended resolution:** Any by default. Choose 480p, 720p, 1080p or
+  4K to leave lower-resolution scenes out of recommendations, lanes and Similar. A
+  scene counts when any of its files reaches the resolution (the short side, so
+  portrait video counts too; letterboxed widescreen counts by its width). Setting
+  it starts a short **Read video resolutions** task; until it finishes, no scene
+  is hidden.
 - **Disable recommendation variety:** leave unchecked to avoid repeating performers,
   studios, and similar content; check it for score-first ordering.
 - **Prune tag:** defaults to `[Prune]`.

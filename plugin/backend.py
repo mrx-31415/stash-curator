@@ -573,6 +573,7 @@ def _apply_plugin_settings(connection: Any, settings: dict[str, Any]) -> None:
         "expandSimilarSeedPerFavorite": ("expand_similar_seed_per_favorite", int),
         "ignoredTags": ("ignored_tags", str),
         "newArrivalsIncludeUnorganized": ("new_arrivals_include_unorganized", bool),
+        "minVideoHeight": ("min_video_height", int),
     }
     overrides = {
         key: convert(settings[source])

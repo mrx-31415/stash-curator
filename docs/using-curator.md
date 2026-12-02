@@ -350,7 +350,9 @@ as "Curator thinks you like this. Right?": **Yes** picks the matching slight ste
 or pick another point on the scale. Each question shows the tag's Stash description, a
 short reason, and up to six muted preview clips. Clips from scene markers carrying
 the tag come first, labelled **Marker**, because they show the moment itself; the
-rest are previews of scenes from your recommendations. Pick a point on the sentiment scale, check it, and press **Next**, or
+rest are previews of scenes from your recommendations. **S**, **M** and **L** above
+the clips set their size (Medium by default; Large shows two per row across the page),
+remembered in this browser. Pick a point on the sentiment scale, check it, and press **Next**, or
 press **Skip**; a skipped tag stays hidden in this browser for 30 days. Answers are
 ordinary Tag sentiment answers, so you can review or clear them there (**See all
 tags**). The questions keep coming until none are left that would change much: the

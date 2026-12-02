@@ -102,6 +102,7 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "prune_tag_name": "[Prune]",
     "ignored_tags": "",
     "new_arrivals_include_unorganized": False,
+    "min_video_height": 0,
     "together_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "expand_horizon_days": 90,
@@ -1832,6 +1833,7 @@ class CuratorAPI:
             "recommendation_endless_scroll",
             "diversity_enabled",
             "new_arrivals_include_unorganized",
+            "min_video_height",
             "rotation_cooldown_days",
             "sync_page_size",
             "debounce_ms",
@@ -1944,6 +1946,11 @@ class CuratorAPI:
         unorganized = values.get("new_arrivals_include_unorganized")
         if unorganized is not None and not isinstance(unorganized, bool):
             raise ValueError("new_arrivals_include_unorganized must be true or false")
+        min_height = values.get("min_video_height")
+        if min_height is not None and (
+            isinstance(min_height, bool) or min_height not in (0, 480, 720, 1080, 2160)
+        ):
+            raise ValueError("min_video_height must be 0, 480, 720, 1080 or 2160")
         for key in (
             "schedule_expand_refresh_at_hour",
             "schedule_sync_build_at_hour",

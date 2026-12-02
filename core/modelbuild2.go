@@ -552,7 +552,9 @@ func sceneEligibilityBuild(db dbx, referenceAtMs int64) (map[string]jVal, error)
 	for sceneID, entry := range result {
 		reasons := jvArr()
 		for _, reason := range entry.reasons {
-			if reason == "not_now" {
+			// Both change without a rebuild (time, the quality setting),
+			// so the read path applies them.
+			if reason == "not_now" || reason == belowQualityReason {
 				continue
 			}
 			reasons.arr = append(reasons.arr, jvStr(reason))

@@ -1118,10 +1118,16 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, cacheKey, payload.marshalC
 
 // ineligibleLaneScenes returns the lane's scenes that fail
 // materializedRowIsEligible. Every ineligibility reason needs a row in one of
-// the eligibility tables (or a missing available file), so SQLite narrows the
-// lane to those suspects and only they get the full check; lanes span the
-// library, and loading every row into Go dominated the uncached count.
+// the eligibility tables (or a missing available file, or an available file
+// under the quality floor), so SQLite narrows the lane to those suspects and
+// only they get the full check; lanes span the library, and loading every row
+// into Go dominated the uncached count.
 func ineligibleLaneScenes(db dbx, laneSQL string, laneArgs []any, now int64) (map[string]bool, error) {
+	minHeight, err := minVideoHeight(db)
+	if err != nil {
+		return nil, err
+	}
+	args := append(append([]any(nil), laneArgs...), minHeight, minHeight, minHeight)
 	rows, err := db.Query(`SELECT l.scene_id, l.source_lane FROM (`+laneSQL+`) l
 WHERE NOT EXISTS (SELECT 1 FROM source_file f WHERE f.scene_id=l.scene_id AND f.available=1)
    OR l.scene_id IN (SELECT scene_id FROM feedback WHERE reversed_by_id IS NULL)
@@ -1130,7 +1136,10 @@ WHERE NOT EXISTS (SELECT 1 FROM source_file f WHERE f.scene_id=l.scene_id AND f.
    OR l.scene_id IN (SELECT t.scene_id FROM direct_tag_preference d
                      CROSS JOIN scene_tag t ON t.tag_id=d.tag_id WHERE d.blocked=1)
    OR (l.source_lane IN ('best_bets', 'revisit')
-       AND l.scene_id IN (SELECT scene_id FROM counted_play_session WHERE provenance='direct_player'))`, laneArgs...)
+       AND l.scene_id IN (SELECT scene_id FROM counted_play_session WHERE provenance='direct_player'))
+   OR (? > 0 AND l.scene_id IN (SELECT scene_id FROM source_file WHERE available=1
+       AND width IS NOT NULL AND height IS NOT NULL
+       AND min(width, height) < ? AND max(width, height) * 9 < ? * 16))`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1188,6 +1197,15 @@ func eligibilityFingerprint(db dbx) (string, error) {
 		}
 		digest.Write([]byte(q.label + ":" + strconv.FormatInt(count, 10) + ":" + strconv.FormatInt(maxMs, 10)))
 	}
+	minHeight, err := minVideoHeight(db)
+	if err != nil {
+		return "", err
+	}
+	var measured int64
+	if err := db.QueryRow(`SELECT count(*) FROM source_file WHERE height IS NOT NULL`).Scan(&measured); err != nil {
+		return "", err
+	}
+	digest.Write([]byte("quality:" + strconv.FormatInt(measured, 10) + ":" + strconv.FormatInt(minHeight, 10)))
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 

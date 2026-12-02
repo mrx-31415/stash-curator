@@ -26,18 +26,19 @@ var stashdbEndpoint = "https://stashdb.org/graphql"
 // synthesize the Stash-style job description the frontend's task indicator
 // and stage mapping consume (mirrors backend.py's TASK_DISPLAY_NAMES).
 var taskDisplayNames = map[string]string{
-	"sync-build":      "Sync and build recommendations",
-	"full-sync-build": "Full sync and build recommendations",
-	"build":           "Rebuild recommendation model",
-	"force-build":     "Force rebuild recommendation model",
-	"update-model":    "Apply recent Curator feedback",
-	"sync-plays":      "Sync recent plays",
-	"prepare":         "Prepare recommendation pages",
-	"backup":          "Backup Curator data",
-	"compact":         "Compact legacy Curator data",
-	"vacuum":          "Vacuum compacted Curator data",
-	"expand-refresh":  "Refresh Expand cache",
-	localMatchTask:    "Prepare local scene matches",
+	"sync-build":       "Sync and build recommendations",
+	"full-sync-build":  "Full sync and build recommendations",
+	"build":            "Rebuild recommendation model",
+	"force-build":      "Force rebuild recommendation model",
+	"update-model":     "Apply recent Curator feedback",
+	"sync-plays":       "Sync recent plays",
+	"prepare":          "Prepare recommendation pages",
+	"backup":           "Backup Curator data",
+	"compact":          "Compact legacy Curator data",
+	"vacuum":           "Vacuum compacted Curator data",
+	"expand-refresh":   "Refresh Expand cache",
+	localMatchTask:     "Prepare local scene matches",
+	fileQualityTask:    "Read video resolutions",
 	whisparrSearchTask: "Search Whisparr for missing scenes",
 }
 

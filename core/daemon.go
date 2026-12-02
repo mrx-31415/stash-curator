@@ -530,6 +530,9 @@ func workerEnvironment() []string {
 // from every API-sidecar open, so any Curator activity (including the
 // Settings panel's own reload after a toggle) spawns or keeps the worker.
 func ensureAutoWorker(pluginDir string, payload jVal, settings jVal, db dbx) {
+	// Every op passes here, including get_config right after a setting is
+	// saved, so a new quality floor starts its resolution read at once.
+	ensureFileQuality(pluginDir, payload, settings, db)
 	cfg, err := sidecarConfig(db)
 	if err != nil {
 		return
