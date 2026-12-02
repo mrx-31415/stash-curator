@@ -2310,8 +2310,27 @@
     node.addEventListener("volumechange", forceMuted);
   }
 
+  // Example clip size, remembered per browser. Small is the old 640px strip;
+  // Large shows two clips per row across the page.
+  const TAG_CLIP_SIZE_KEY = "stash-curator:tag-clip-size:v1";
+  const TAG_CLIP_SIZES = [
+    { value: "small", label: "S", title: "Small clips" },
+    { value: "medium", label: "M", title: "Medium clips" },
+    { value: "large", label: "L", title: "Large clips" },
+  ];
+  function storedTagClipSize() {
+    let stored = "";
+    try { stored = localStorage.getItem(TAG_CLIP_SIZE_KEY) || ""; } catch (_) { /* Storage may be unavailable. */ }
+    return TAG_CLIP_SIZES.some((size) => size.value === stored) ? stored : "medium";
+  }
+
   function TagQuestionMedia({ item }) {
     const [media, setMedia] = React.useState(null);
+    const [clipSize, setClipSize] = React.useState(storedTagClipSize);
+    function chooseClipSize(value) {
+      setClipSize(value);
+      try { localStorage.setItem(TAG_CLIP_SIZE_KEY, value); } catch (_) { /* Storage may be unavailable. */ }
+    }
     React.useEffect(() => {
       let current = true;
       setMedia(null);
@@ -2326,9 +2345,22 @@
       React.Fragment,
       null,
       media && media.description && React.createElement("p", { className: "curator-tag-question-description" }, media.description),
+      tiles.length > 0 && React.createElement(
+        "div",
+        { className: "btn-group btn-group-sm curator-tag-clip-size", role: "group", "aria-label": "Clip size" },
+        TAG_CLIP_SIZES.map((size) => React.createElement(Button, {
+          key: size.value,
+          size: "sm",
+          variant: clipSize === size.value ? "primary" : "secondary",
+          "aria-pressed": clipSize === size.value,
+          title: size.title,
+          "aria-label": size.title,
+          onClick: () => chooseClipSize(size.value),
+        }, size.label))
+      ),
       React.createElement(
         "div",
-        { className: "curator-tag-question-examples" },
+        { className: `curator-tag-question-examples curator-tag-clips-${clipSize}` },
         tiles.map((tile) => React.createElement(
           "a",
           { key: tile.key, className: "curator-tag-question-example scene-card", href: tile.href, title: tile.marker ? "Open scene at this moment" : "Open scene" },
@@ -9247,6 +9279,7 @@
 
   const TASK_MODE_LABELS = {
     "local-matches": "Prepare local scene matches",
+    "file-quality": "Read video resolutions",
     "sync-build": "Sync and build recommendations",
     "full-sync-build": "Full sync and build recommendations",
     build: "Rebuild recommendation model",
@@ -9369,6 +9402,7 @@
       if (job.job_type === "compact") return "Compaction finished";
       if (job.job_type === "expand-refresh") return "Stash-box candidates refreshed";
       if (job.job_type === "local-matches") return "Library check finished";
+      if (job.job_type === "file-quality") return "Video resolutions read";
       if (job.job_type === "sync-plays") return "Play history synced";
       return scenes || "Done";
     }
@@ -9509,6 +9543,16 @@
         onRefreshRef.current();
       }
     }, [status]);
+    // Reading resolutions changes which scenes pass the quality floor
+    // without a new model, so a finished read refreshes the picks too.
+    const qualityRead = jobs.find((job) => job.job_type === "file-quality" && job.state === "complete")?.job_id || null;
+    const seenQualityRead = React.useRef(qualityRead);
+    React.useEffect(() => {
+      if (!qualityRead || qualityRead === seenQualityRead.current) return;
+      seenQualityRead.current = qualityRead;
+      clearSlateCache();
+      onRefreshRef.current();
+    }, [qualityRead]);
 
     async function start(taskName) {
       try {
@@ -9775,6 +9819,7 @@
         { key: "chatVoice", type: "SELECT", default: "friend", options: [{ value: "friend", label: "Friend: warm and casual" }, { value: "clerk", label: "Clerk: dry and understated" }, { value: "connoisseur", label: "Connoisseur: refined" }, { value: "wit", label: "Wit: deadpan" }, { value: "minimalist", label: "Minimalist: just the facts" }, { value: "detective", label: "Detective: hardboiled noir" }, { value: "captain", label: "Captain: ship's log" }, { value: "butler", label: "Butler: at your service" }, { value: "classic", label: "Classic: the original chatty voice" }], label: "Curator's voice", description: "How Curator's comments sound, on its pages, Stash's scene and performer pages, and in ranking plugins. Each voice says the same things its own way." },
         { key: "hideRankingComments", type: "BOOLEAN", label: "Hide comments in ranking plugins", description: "Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default." },
         { key: "pageSize", configKey: "page_size", type: "NUMBER", label: "Results per page", description: "Results per page, or per fetch when endless scrolling is enabled. Applies to recommendations, Similar, and Expand. Default 20." },
+        { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],
     },
@@ -9989,6 +10034,8 @@
           cachedConfigUpdatedAtMs = data.updated_at_ms;
           setConfig(data.config);
           if (field.key === "recommendationEndlessScroll") onConfigSaved?.(data.config);
+          // The floor changes which scenes are eligible; drop cached pages.
+          if (field.key === "minVideoHeight") clearSlateCache();
           setRaw(await getPluginSettings());
         } else {
           setRaw(await getPluginSettings());

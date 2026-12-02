@@ -175,6 +175,10 @@ settings:
     displayName: Include unorganized scenes in New Arrivals
     description: Let New Arrivals recommend recently added scenes that are not marked Organized yet. Off by default, so the lane waits until a scene has been scraped and organized. Takes effect at the next model update.
     type: BOOLEAN
+  minVideoHeight:
+    displayName: Minimum recommended resolution
+    description: "Leave scenes below this resolution out of recommendations: 0 (any, the default), 480, 720, 1080 or 2160. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task."
+    type: NUMBER
   expandHorizonDays:
     displayName: Expand recent-release horizon (days)
     description: Recent-release window used by Expand. Default 90.

@@ -26,6 +26,7 @@ var defaultPluginConfig = jvObj(
 	jvKey("prune_tag_name", jvStr("[Prune]")),
 	jvKey("ignored_tags", jvStr("")),
 	jvKey("new_arrivals_include_unorganized", jvBool(false)),
+	jvKey("min_video_height", jvInt(0)),
 	jvKey("together_excluded_tags", jvArr()),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
 	jvKey("expand_horizon_days", jvInt(90)),
@@ -76,6 +77,7 @@ var settingMapping = []struct {
 	{"pruneTagName", "prune_tag_name", convStr},
 	{"ignoredTags", "ignored_tags", convStr},
 	{"newArrivalsIncludeUnorganized", "new_arrivals_include_unorganized", convBool},
+	{"minVideoHeight", "min_video_height", convInt},
 	{"expandHorizonDays", "expand_horizon_days", convInt},
 	{"expandGender", "expand_gender", convStr},
 	{"expandWildcard", "expand_wildcard", convBool},
@@ -304,6 +306,17 @@ func validateConfig(values jVal) error {
 	}
 	if v := values.get("new_arrivals_include_unorganized"); v.kind != jNull && v.kind != jBool {
 		return fmt.Errorf("new_arrivals_include_unorganized must be true or false")
+	}
+	if v := values.get("min_video_height"); v.kind != jNull {
+		valid := false
+		if isJSONInt(v) {
+			for _, choice := range minVideoHeightChoices {
+				valid = valid || pythonInt(v) == choice
+			}
+		}
+		if !valid {
+			return fmt.Errorf("min_video_height must be 0, 480, 720, 1080 or 2160")
+		}
 	}
 	for _, key := range []string{"schedule_expand_refresh_at_hour", "schedule_sync_build_at_hour", "schedule_backup_at_hour"} {
 		v := values.get(key)

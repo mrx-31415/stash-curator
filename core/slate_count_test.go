@@ -18,7 +18,8 @@ func TestIneligibleLaneScenesMatchesFullEligibility(t *testing.T) {
 	now := nowMs()
 	day := int64(86_400_000)
 	scenes := []string{"ok", "nofile", "unavailable", "down", "up", "notnow", "oldnotnow", "excluded",
-		"expired", "reversed", "review", "keep", "blocked", "bbplayed", "revisitfresh", "revisitold", "otherplayed"}
+		"expired", "reversed", "review", "keep", "blocked", "bbplayed", "revisitfresh", "revisitold", "otherplayed",
+		"lowres", "lowresalt", "unmeasured", "letterbox", "portrait"}
 	sourceLane := map[string]string{"bbplayed": "best_bets", "revisitfresh": "revisit", "revisitold": "revisit", "otherplayed": "stretch"}
 	statements := []string{
 		`INSERT INTO model_version(model_id, status, feature_version, config_json, created_at_ms)
@@ -40,6 +41,14 @@ VALUES ('bad', 'p1', -1, 1, 1), ('fine', 'p2', -1, 1, 0)`,
 ('e1', 'scene', 'excluded', 'hidden', 1, NULL, NULL),
 ('e2', 'scene', 'expired', 'hidden', 1, %d, NULL),
 ('e3', 'scene', 'reversed', 'hidden', 1, NULL, 2)`, now-day),
+		// The 720p floor: one low file hides a scene unless another file
+		// reaches it; unknown dimensions, letterboxed 1080p and portrait 720p pass.
+		`UPDATE curator_config SET config_json='{"min_video_height":720}' WHERE singleton=1`,
+		`UPDATE source_file SET width=640, height=360 WHERE scene_id IN ('lowres', 'lowresalt')`,
+		`INSERT INTO source_file(file_id, scene_id, source_hash, width, height) VALUES ('file-lowresalt-hd', 'lowresalt', 'fixture', 1920, 1080)`,
+		`UPDATE source_file SET width=1920, height=800 WHERE scene_id='letterbox'`,
+		`UPDATE source_file SET width=720, height=1280 WHERE scene_id='portrait'`,
+		`UPDATE source_file SET width=1280, height=720 WHERE scene_id='ok'`,
 		`INSERT INTO pruning_candidate VALUES ('review', 'review', 1, 1, NULL), ('keep', 'keep', 1, 1, NULL)`,
 		fmt.Sprintf(`INSERT INTO play_session(session_id, scene_id, started_at_ms, ended_at_ms, active_seconds, provenance, confidence)
 VALUES ('s1', 'bbplayed', %[1]d, %[1]d, 60, 'direct_player', 1),
@@ -100,7 +109,7 @@ VALUES ('model', 'for_you', 'varied', %d, '%s', '%s', 0)`, i, scene, lane))
 	if strings.Join(gotList, ",") != strings.Join(want, ",") || len(got) != len(want) {
 		t.Fatalf("ineligible = %v, full check = %v", gotList, want)
 	}
-	if expected := "nofile,unavailable,down,notnow,excluded,review,blocked,bbplayed,revisitfresh"; strings.Join(want, ",") != expected {
+	if expected := "nofile,unavailable,down,notnow,excluded,review,blocked,bbplayed,revisitfresh,lowres"; strings.Join(want, ",") != expected {
 		t.Fatalf("fixture no longer covers every reason: %v", want)
 	}
 }

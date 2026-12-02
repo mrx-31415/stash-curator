@@ -117,7 +117,7 @@ func writeOutput(output jVal) {
 // unknown modes error like Python's "unknown Curator task" (runTaskMode).
 func taskModeNative(mode string) bool {
 	switch mode {
-	case "backup", "compact", "vacuum", "prepare", "sync-plays", "expand-refresh", "expand-rebuild", localMatchTask,
+	case "backup", "compact", "vacuum", "prepare", "sync-plays", "expand-refresh", "expand-rebuild", localMatchTask, fileQualityTask,
 		"build", "force-build", "update-model", "sync-build", "full-sync-build", whisparrSearchTask:
 		return true
 	}

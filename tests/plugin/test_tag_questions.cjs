@@ -188,6 +188,37 @@ function createRuntimeFor(app) {
     assert.equal(examples[0].props.children[0].props.src, "/scene/s1/preview");
   }
 
+  // Clip size: Medium by default, remembered per browser, and a bad or
+  // blocked stored value falls back to Medium.
+  {
+    const clipGrid = (tree) => nodes(tree).find((node) => String(node.props?.className || "").includes("curator-tag-question-examples"));
+    const sizeButtons = (tree) => nodes(tree).filter((node) => node.type === "button" && node.props?.title?.endsWith(" clips"));
+    const item = { tag_id: "t3", examples: ["s1"] };
+    const store = new Map();
+    const app = harness({ result: { items: [] }, storage: store });
+    const runtime = createRuntimeFor(app);
+    runtime.render(() => app.context.TagQuestionMedia({ item }));
+    await settle();
+    let tree = runtime.render(() => app.context.TagQuestionMedia({ item }));
+    assert.match(clipGrid(tree).props.className, /\bcurator-tag-clips-medium\b/);
+    assert.deepEqual(sizeButtons(tree).map((button) => button.props["aria-pressed"]), [false, true, false]);
+    sizeButtons(tree).find((button) => button.props.title === "Large clips").props.onClick();
+    tree = runtime.render(() => app.context.TagQuestionMedia({ item }));
+    assert.match(clipGrid(tree).props.className, /\bcurator-tag-clips-large\b/);
+    assert.equal(store.get("stash-curator:tag-clip-size:v1"), "large");
+
+    const again = harness({ result: { items: [] }, storage: store });
+    const second = createRuntimeFor(again);
+    tree = second.render(() => again.context.TagQuestionMedia({ item }));
+    assert.match(clipGrid(tree).props.className, /\bcurator-tag-clips-large\b/);
+
+    for (const blocked of [new Map([["stash-curator:tag-clip-size:v1", "huge"]]), Object.assign(new Map(), { throws: true })]) {
+      const other = harness({ result: { items: [] }, storage: blocked });
+      tree = createRuntimeFor(other).render(() => other.context.TagQuestionMedia({ item }));
+      assert.match(clipGrid(tree).props.className, /\bcurator-tag-clips-medium\b/);
+    }
+  }
+
   // Loading asks for ten and excludes tags skipped in the last 30 days (not
   // older skips). There is no batch: the queue shows everything fetched.
   const now = Date.now();

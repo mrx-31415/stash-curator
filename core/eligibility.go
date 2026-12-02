@@ -4,6 +4,7 @@
 package main
 
 import (
+	"database/sql"
 	"math"
 	"sort"
 	"strings"
@@ -14,6 +15,8 @@ const (
 	cooldownCenterDays = 90.0
 	cooldownWidthDays  = 15.0
 	notNowDays         = 30.0
+	// belowQualityReason: every available file is under min_video_height.
+	belowQualityReason = "below_quality"
 	dormancyCenterDays = 120.0
 	dormancyWidthDays  = 45.0
 )
@@ -167,8 +170,14 @@ AND reversed_at_ms IS NULL AND (expires_at_ms IS NULL OR expires_at_ms > ?)`, re
 		return nil, err
 	}
 	sort.Strings(blockedTagIDs)
+	minHeight, err := minVideoHeight(db)
+	if err != nil {
+		return nil, err
+	}
 	notNowMs := int64(notNowDays * 86_400_000)
 	available := make(map[string]bool)
+	// A scene meets the quality floor when any available file does.
+	meetsQuality := make(map[string]bool)
 	blockedScenes := make(map[string]bool)
 	for start := 0; start < len(scenes); start += 500 {
 		chunk := scenes[start:minInt(start+500, len(scenes))]
@@ -177,17 +186,26 @@ AND reversed_at_ms IS NULL AND (expires_at_ms IS NULL OR expires_at_ms > ?)`, re
 		for i, sceneID := range chunk {
 			args[i] = sceneID
 		}
-		rows, err = db.Query(`SELECT DISTINCT scene_id FROM source_file
+		// Without a floor, keep the covering index probe (no row reads).
+		fileSQL := `SELECT DISTINCT scene_id, NULL, NULL FROM source_file`
+		if minHeight > 0 {
+			fileSQL = `SELECT scene_id, width, height FROM source_file`
+		}
+		rows, err = db.Query(fileSQL+`
 WHERE available=1 AND scene_id IN (`+placeholders+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var sceneID string
-			if err := rows.Scan(&sceneID); err != nil {
+			var width, height sql.NullInt64
+			if err := rows.Scan(&sceneID, &width, &height); err != nil {
 				return nil, err
 			}
 			available[sceneID] = true
+			if meetsMinHeight(width, height, minHeight) {
+				meetsQuality[sceneID] = true
+			}
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -241,6 +259,9 @@ WHERE scene_id IN (`+placeholders+`) AND tag_id IN (`+inClause(len(blockedTagIDs
 		}
 		if referenceAtMs-notNowAt < notNowMs {
 			reasons = append(reasons, "not_now")
+		}
+		if available[sceneID] && !meetsQuality[sceneID] {
+			reasons = append(reasons, belowQualityReason)
 		}
 		if blockedScenes[sceneID] && len(reasons) == 0 {
 			reasons = append(reasons, "blocked_tag")

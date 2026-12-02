@@ -42,7 +42,7 @@ const syncSceneFields = `
       tags { id name updated_at }
       performers { id name updated_at }
       stash_ids { endpoint stash_id }
-      files { id duration fingerprints { type value } }
+      files { id duration width height bit_rate fingerprints { type value } }
       scene_markers {
         id seconds end_seconds
         primary_tag { id name updated_at }
@@ -352,9 +352,15 @@ type syncPerformer struct {
 	tags         []syncTag
 }
 
+// syncSourceFile carries width, height and bitRate for the minimum-quality
+// setting. They stay out of the source hashes, so adding them did not mark
+// every synced scene as changed; backfillFileQuality fills older rows.
 type syncSourceFile struct {
 	id              string
 	durationSeconds *float64
+	width           *int64
+	height          *int64
+	bitRate         *int64
 }
 
 type syncMarker struct {
@@ -526,6 +532,9 @@ func adaptSyncScene(raw jVal) *syncScene {
 			value := pythonFloatOr(duration, 0)
 			sourceFile.durationSeconds = &value
 		}
+		sourceFile.width = syncFileDimension(file.get("width"))
+		sourceFile.height = syncFileDimension(file.get("height"))
+		sourceFile.bitRate = syncFileDimension(file.get("bit_rate"))
 		scene.files = append(scene.files, sourceFile)
 	}
 	for _, marker := range raw.get("scene_markers").arr {
@@ -1554,12 +1563,14 @@ ON CONFLICT(scene_id) DO UPDATE SET title=excluded.title, details=excluded.detai
 			duration = jvFloat(*file.durationSeconds)
 		}
 		if _, err := conn.ExecContext(context.Background(), `
-INSERT INTO source_file(file_id, scene_id, duration_seconds, available, source_hash)
-VALUES (?, ?, ?, 1, ?)
+INSERT INTO source_file(file_id, scene_id, duration_seconds, available, source_hash, width, height, bit_rate)
+VALUES (?, ?, ?, 1, ?, ?, ?, ?)
 ON CONFLICT(file_id) DO UPDATE SET scene_id=excluded.scene_id,
     duration_seconds=excluded.duration_seconds, available=excluded.available,
-    source_hash=excluded.source_hash`,
-			file.id, scene.id, jvOptionalFloatPtr(duration), syncHashFile(file)); err != nil {
+    source_hash=excluded.source_hash, width=excluded.width,
+    height=excluded.height, bit_rate=excluded.bit_rate`,
+			file.id, scene.id, jvOptionalFloatPtr(duration), syncHashFile(file),
+			jvOptionalIntPtr(file.width), jvOptionalIntPtr(file.height), jvOptionalIntPtr(file.bitRate)); err != nil {
 			return err
 		}
 	}
