@@ -124,9 +124,9 @@ truly exempt.
 
 Curator's companion plugins, Auto Seek and Incognito, are developed and released in
 their own repositories, [stash-auto-seek](https://github.com/mrx-31415/stash-auto-seek)
-and [stash-incognito](https://github.com/mrx-31415/stash-incognito). Auto Seek's docs
-pages and assets stay on this site, outside Curator's changelog
-(`release-please-config.json`). `tests/integration/test_incognito.py` stays here too: it
+and [stash-incognito](https://github.com/mrx-31415/stash-incognito). Auto Seek's site and
+guide live in its repository too; `docs/auto-seek.html` and `docs/auto-seek-guide.html`
+here only redirect the old URLs there. `tests/integration/test_incognito.py` stays here too: it
 installs Incognito's latest release beside Curator.
 
 On every push to `main`, release-please compares the merged commits against Curator's

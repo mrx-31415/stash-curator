@@ -35,8 +35,6 @@ img { display: block; height: auto; max-width: 100%; }
 .nav-links { align-items: center; display: flex; gap: 1.25rem; }
 .nav-links a { color: var(--muted); font-size: .9rem; font-weight: 650; text-decoration: none; }
 .nav-links a:hover { color: var(--text); }
-.nav-links a.nav-new { color: #ffc95c; }
-.nav-links a.nav-new::after { background: #ffb81f; border-radius: 999px; color: #1b1208; content: "New"; font-size: .62rem; font-weight: 800; margin-left: .35rem; padding: .05rem .35rem; vertical-align: .15em; }
 .nav-toggle { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--text); display: none; padding: .5rem .7rem; }
 main { min-height: 70vh; padding-block: 4rem; }
 h1, h2, h3 { letter-spacing: -.025em; line-height: 1.16; }

@@ -24,10 +24,10 @@ wide: true
       <span class="hub-more">Explore Curator →</span>
     </div>
   </a>
-  <a class="hub-plugin auto-seek" href="{{ '/auto-seek/' | relative_url }}">
-    <div class="hub-visual"><img src="{{ '/assets/auto-seek-demo.gif' | relative_url }}" alt="" loading="lazy"></div>
+  <a class="hub-plugin auto-seek" href="https://mrx-31415.github.io/stash-auto-seek/">
+    <div class="hub-visual"><img src="https://mrx-31415.github.io/stash-auto-seek/assets/auto-seek-demo.gif" alt="" loading="lazy"></div>
     <div class="hub-body">
-      <div class="hub-title"><img src="{{ '/assets/auto-seek.svg' | relative_url }}" alt="" width="52" height="52"><div><h2>Auto Seek <span class="hub-new">New</span></h2><p>Stop scrubbing. Skip to the part you want.</p></div></div>
+      <div class="hub-title"><img src="https://mrx-31415.github.io/stash-auto-seek/assets/auto-seek.svg" alt="" width="52" height="52"><div><h2>Auto Seek <span class="hub-new">New</span></h2><p>Stop scrubbing. Skip to the part you want.</p></div></div>
       <ul>
         <li>An image model finds where the action starts</li>
         <li><strong>Skip intro</strong> on the player, or skip automatically</li>
@@ -45,7 +45,7 @@ wide: true
   <h2>One plugin source, install what you like</h2>
   <p>In Stash, open <strong>Settings → Plugins → Available Plugins</strong>, select <strong>Add Source</strong>, and add:</p>
   <pre><code>https://mrx-31415.github.io/stash-curator/index.yml</code></pre>
-  <p>Then install <strong>Stash Curator</strong>, <strong>Auto Seek</strong> or both, and reload plugins. They work independently. Both need Stash v0.31 and the <code>python</code> Stash already uses for plugins. Next steps: <a href="{{ '/getting-started/' | relative_url }}">getting started with Curator</a> · <a href="{{ '/auto-seek-guide/' | relative_url }}">the Auto Seek guide</a>.</p>
+  <p>Then install <strong>Stash Curator</strong>, <strong>Auto Seek</strong> or both, and reload plugins. They work independently. Both need Stash v0.31 and the <code>python</code> Stash already uses for plugins. Next steps: <a href="{{ '/getting-started/' | relative_url }}">getting started with Curator</a> · <a href="https://mrx-31415.github.io/stash-auto-seek/guide/">the Auto Seek guide</a>.</p>
 </section>
 
 <section class="card hub-principle"><h3>Runs on your server</h3><p>Your library, history and feedback stay in files you control. Nothing is uploaded. The only network use is Curator's optional StashDB lookups and Auto Seek's one-off model download.</p></section>

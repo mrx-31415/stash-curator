@@ -6,15 +6,7 @@
       "include-component-in-tag": false,
       "exclude-paths": [
         "docs/auto-seek.html",
-        "docs/auto-seek-guide.md",
-        "docs/assets/auto-seek.css",
-        "docs/assets/auto-seek.svg",
-        "docs/assets/auto-seek-demo.gif",
-        "docs/assets/auto-seek-demo-poster.jpg",
-        "docs/assets/auto-seek-demo-intro.mp4",
-        "docs/assets/auto-seek-demo-intro.webm",
-        "docs/assets/auto-seek-demo-action.mp4",
-        "docs/assets/auto-seek-demo-action.webm"
+        "docs/auto-seek-guide.html"
       ],
       "extra-files": [
         {
