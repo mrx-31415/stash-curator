@@ -277,6 +277,9 @@
   const WALL_CAP = 20;
   const RECOMMENDATION_VIEW_KEY = "stash-curator:recommendation-view:v1";
   const FIND_VIEW_KEY = "stash-curator:find-view:v1";
+  // Shown names; the stored values (sleek, cards) stay so saved choices last.
+  const VIEW_LABELS = { sleek: "Gallery", cards: "Detailed", deck: "Deck" };
+  function viewLabel(view) { return VIEW_LABELS[view] || view[0].toUpperCase() + view.slice(1); }
   const FIND_SWEEP_KEY = "stash-curator:find-sweep:v1";
   const ROULETTE_ANIMATION_KEY = "stash-curator:roulette-animation:v1";
   let rouletteAnimationEnabled = true;
@@ -302,13 +305,32 @@
     }
     return [enabled, change];
   }
+  // Thumbnails and Wall became Gallery settings: Thumbnails is Gallery with
+  // the text on hover, Wall adds Motion "All". A saved choice of either
+  // carries over once, without overriding settings already made.
+  function adoptLegacyView(value) {
+    const adopt = (name, setting) => {
+      try {
+        const key = `stash-curator:${name}:v1`;
+        if (window.localStorage.getItem(key) == null) window.localStorage.setItem(key, setting);
+      } catch {
+        // Storage can be unavailable; the defaults apply.
+      }
+    };
+    if (value === "thumbnails" || value === "wall") adopt("text", "hover");
+    if (value === "wall") adopt("motion", "all");
+  }
   function useFindView() {
     const [view, setView] = React.useState(() => {
       try {
         const value = window.localStorage.getItem(FIND_VIEW_KEY);
-        return value === "thumbnails" || value === "deck" ? value : "cards";
+        if (value === "thumbnails") {
+          adoptLegacyView(value);
+          window.localStorage.setItem(FIND_VIEW_KEY, "sleek");
+        }
+        return value === "deck" || value === "cards" ? value : "sleek";
       }
-      catch { return "cards"; }
+      catch { return "sleek"; }
     });
     function changeView(value) {
       setView(value);
@@ -318,10 +340,14 @@
   }
   function readRecommendationView() {
     try {
-      const value = window.localStorage.getItem(RECOMMENDATION_VIEW_KEY);
-      if (["cards", "thumbnails", "wall"].includes(value)) return value;
+      const value = window.localStorage.getItem(RECOMMENDATION_VIEW_KEY) || (readWallMode() ? "wall" : null);
+      if (value === "thumbnails" || value === "wall") {
+        adoptLegacyView(value);
+        window.localStorage.setItem(RECOMMENDATION_VIEW_KEY, "sleek");
+      }
+      if (value === "cards") return value;
     } catch {}
-    return readWallMode() ? "wall" : "cards";
+    return "sleek";
   }
   function writeRecommendationView(value) {
     try {
@@ -345,9 +371,12 @@
       // still works for the session, it just won't persist.
     }
   }
-  const CARD_SIZE_MIN = 14;
-  const CARD_SIZE_MAX = 32;
-  const CARD_SIZE_DEFAULT = 22;
+  // The width of every grid cell (rem): standard cards, Sleek, Thumbnails and
+  // Wall all use it. v2: v1 values meant the wider standard-card width.
+  const CARD_SIZE_MIN = 10;
+  const CARD_SIZE_MAX = 24;
+  const CARD_SIZE_DEFAULT = 14;
+  const CARD_SIZE_STORAGE_KEY = "stash-curator:card-size:v2";
   const TAG_PREFERENCE_QUEUE_KEY = "stash-curator:tag-preference-queue:v1";
   const SCENE_REASON_QUEUE_KEY = "stash-curator:scene-reason-queue:v1";
   const ORIGIN_KEY = "stash-curator:origin:v1";
@@ -4342,9 +4371,56 @@
     );
   }
 
+  // What a Stash-box result's Why this? shows: the server's explanation, or
+  // the plain facts the card carries.
+  function externalExplanation(item, kind) {
+    const payload = item.payload || {};
+    if (payload.explanation) return payload.explanation;
+    const dislikedNames = payload.curator_performer_dislike?.names || [];
+    if (!payload.why?.length && !dislikedNames.length) return null;
+    return {
+      summary: kind === "scene" ? findSceneSummary(item) : (payload.why || []).join(" · "),
+      evidence_rows: [
+        ...(payload.why || []).map((value) => ({ code: "external.fact", label: value, direction: "positive", confidence: 1 })),
+        ...(dislikedNames.length ? [{ code: "external.performer_dislike", label: `Not into ${dislikedNames.join(", ")}`, direction: "negative", confidence: 1 }] : []),
+      ],
+    };
+  }
+
+  // Find's actions on a Sleek card. On hover the top row holds 👎 Not
+  // interested and Shortlist; Not now and Whisparr, the common ones, get the
+  // quick row (labelled buttons along the bottom on desktop, a column on the
+  // right edge on touch screens). The sheet shows them all with labels.
+  const FIND_SLEEK_TOP = ["no", "list"];
+  const FIND_SLEEK_QUICK = ["later", "whisparr", "restore"];
+  function ExternalSleekActions({ item, labels = false, quick = false, only = null, busy, hidden, onDismiss, onShortlist, whisparr, inWhisparr = false, whisparrEnabled, onWhisparr }) {
+    const sent = whisparr?.status === "sent" || whisparr?.status === "already_exists";
+    // Sent in an earlier session: lit like a fresh send, but still clickable
+    // in case Whisparr dropped it.
+    const whisparrLabel = !whisparrEnabled ? "Whisparr requires the StashDB endpoint and configured Whisparr credentials" : sent ? "Sent to Whisparr" : inWhisparr ? "In Whisparr: send again if it isn't there" : "Send to Whisparr";
+    const logo = () => React.createElement("span", { className: "curator-whisparr-logo", "aria-hidden": "true" }, React.createElement("span", { className: "curator-whisparr-fallback" }, "W"), React.createElement("img", { src: WHISPARR_LOGO, alt: "", onError: (event) => event.currentTarget.remove() }));
+    const cross = () => React.createElement("span", { "aria-hidden": "true" }, "✕");
+    const specs = hidden
+      ? [onDismiss && ["restore", { disabled: busy, title: "Show this scene in Find again", onClick: () => onDismiss(null) }, () => React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), "Show again"]]
+      : [
+        onDismiss && ["no", { disabled: busy, title: "Not interested: hide this scene from Find", onClick: () => onDismiss("not_interested") }, () => React.createElement(FontAwesomeIcon, { icon: faThumbsDown }), "Not interested"],
+        onDismiss && ["later", { disabled: busy, title: "Not now: hide this scene from Find for 30 days", onClick: () => onDismiss("not_now") }, cross, "Not now"],
+      ];
+    specs.push(
+      onShortlist && ["list", { className: item.shortlisted ? "is-on" : undefined, "aria-pressed": Boolean(item.shortlisted), onClick: onShortlist }, () => React.createElement(FontAwesomeIcon, { icon: faList }), item.shortlisted ? "Shortlisted" : "Shortlist"],
+      onWhisparr && ["whisparr", { className: `curator-whisparr-action${whisparr?.status === "adding" ? " is-sending" : sent || inWhisparr ? " is-on" : ""}`, disabled: !whisparrEnabled || whisparr?.status === "adding" || sent, title: whisparrLabel, onClick: onWhisparr }, logo, sent || inWhisparr ? "In Whisparr" : "Whisparr", sent || inWhisparr ? "✓ Sent" : null],
+    );
+    const shown = specs.filter((spec) => spec && (!only || only.includes(spec[0]))).map(([key, props, icon, label, short]) => React.createElement(Button, { key, variant: "link", size: "sm", title: label, "aria-label": label, ...props },
+      labels && key === "later" ? null : icon(),
+      labels ? ` ${label}` : quick ? React.createElement("span", { className: "is-label" }, short || label) : null));
+    if (labels) return React.createElement("div", { className: "curator-sleek-sheet-actions" }, shown);
+    return React.createElement(React.Fragment, null, shown);
+  }
+
   const ExternalCard = Api.register.component("stash-curator.ExternalCard", function ExternalCard(props) {
     const { HoverPopover } = Api.components;
-    const { item, kind, gender, onShortlist, onDismiss, dismissal, followUp, sweep, onShowScenes, onWhisparr, whisparrEnabled, thumbnails = false } = transformComponentProps("stash-curator.ExternalCard", props);
+    const { item, kind, gender, onShortlist, onDismiss, dismissal, followUp, sweep, onShowScenes, onWhisparr, whisparrEnabled, thumbnails = false, sleek = false } = transformComponentProps("stash-curator.ExternalCard", props);
+    const [tagsOpen, setTagsOpen] = React.useState(false);
     const [whisparr, setWhisparr] = React.useState(null);
     const [dismissBusy, setDismissBusy] = React.useState(false);
     const [dismissError, setDismissError] = React.useState("");
@@ -4391,10 +4467,12 @@
     // Dismissed in this view: a stub until the next fetch, so the grid does not
     // reflow under the pointer and Undo stays one tap away. Dismissed earlier
     // (shown with Hide dismissed scenes off): a full card with Show again.
+    const sleekScene = sleek && kind === "scene";
     if (stubKind) {
       return React.createElement(
         "article",
-        { ref: setStub, className: `curator-card curator-compact-card curator-external-card curator-external-dismissed grid-card ${kind}-card` },
+        { ref: setStub, className: sleekScene ? "curator-sleek-card scene-card curator-sleek-stub curator-external-dismissed" : `curator-card curator-compact-card curator-external-card curator-external-dismissed grid-card ${kind}-card` },
+        sleekScene && image && React.createElement("img", { ...imageProps, className: "scene-card-image", alt: "" }),
         followUp && stub && React.createElement(libraries.Bootstrap.Overlay, {
           show: true, target: stub, placement: "bottom", flip: true,
           popperConfig: { modifiers: [{ name: "preventOverflow", options: { padding: 8 } }] },
@@ -4467,6 +4545,60 @@
       submitTagPreference(row.tag_id, {value, blocked});
       setTagChoices((current) => current.map((item) => item.tag_id === row.tag_id ? { ...item, direct_value: value, direct_blocked: !!blocked } : item));
     }
+    const shortlistAction = sweepable ? (value, ...rest) => { sweep.keep(value.id, value.shortlisted ? null : "Shortlisted"); return onShortlist(value, ...rest); } : onShortlist;
+    const whisparrState = whisparr || (item.in_whisparr ? { status: "recorded", message: "Sent to Whisparr." } : null);
+    const explanation = externalExplanation(item, kind);
+    if (sleekScene) {
+      const minutes = Math.round(Number(payload.duration || 0) / 60);
+      // The studio has the top-left chip; the line under the title is date and length.
+      const meta = [sleekDate(payload.release_date), minutes > 0 && `${minutes} min`].filter(Boolean).join(" · ");
+      const sheetMeta = [payload.studio?.name, meta].filter(Boolean).join(" · ");
+      const names = people.slice(0, 3).map((person) => person.name).join(", ");
+      const appealKnown = item.appeal !== undefined;
+      const score = appealKnown
+        ? { text: formatAppealValue((Number(item.appeal) * 2) - 1), fraction: Number(item.appeal), title: `Appeal ${formatSigned((Number(item.appeal) * 2) - 1)}` }
+        : { text: Number(item.score || 0).toFixed(2), fraction: Number(item.score || 0), title: `${item.similarity === undefined ? "Match" : "Similarity"} ${Number(item.score || 0).toFixed(2)}` };
+      const status = hiddenKind ? sleekBadge("is-hidden", "Hidden", hiddenKind === "not_now" ? "You marked this Not now" : "You marked this Not interested")
+        : inWhisparr ? sleekBadge("is-whisparr", "In Whisparr", "Sent to Whisparr")
+        : payload.curator_local ? sleekBadge("is-local", "In library", "Already in your local library")
+        : payload.curator_local_match?.type === "phash" ? sleekBadge("is-local", "Likely local", "A local scene has the same exact PHash.")
+        : item.shortlisted ? sleekBadge("is-shortlisted", "Shortlisted", "On your Find shortlist")
+        : item.sources?.includes("wildcard") ? sleekBadge("is-wildcard", "Wildcard", "Popularity wildcard: selected outside preference-derived seeds.") : null;
+      const badge = React.createElement(React.Fragment, null,
+        payload.studio?.name && React.createElement("span", { className: "curator-sleek-lane is-studio", title: payload.studio.name }, React.createElement("span", null, payload.studio.name)),
+        status && React.createElement("span", { className: `curator-sleek-status-chip${payload.studio?.name ? "" : " is-alone"}` }, status));
+      const renderWhy = ({ className, onClose }) => React.createElement(SleekWhyPanel, { className, onClose },
+        explanation ? React.createElement(ExplanationView, { explanation }) : React.createElement(FindSceneReason, { item }));
+      const actions = (labels, onDone, extra = {}) => React.createElement(ExternalSleekActions, {
+        ...extra, item, labels, busy: dismissBusy, hidden: Boolean(hiddenKind),
+        onDismiss: onDismiss && ((value) => { dismiss(value); onDone?.(); }),
+        onShortlist: shortlistAction && (() => shortlistAction(item, kind)),
+        whisparr: whisparrState, inWhisparr, whisparrEnabled, onWhisparr: onWhisparr && addToWhisparr,
+      });
+      const message = dismissError || (whisparr?.status !== "adding" && whisparr?.message) || "";
+      const reason = findSceneSummary(item);
+      return React.createElement(SleekFrame, {
+        cardRef: setCardElement,
+        className: `curator-sleek-find${hiddenKind ? " curator-external-hidden" : ""}`,
+        hoverId: item.id, href, external: true, image: imageProps, title, badge, score,
+        meta, people: names, reason, keepMeta: true,
+        actions: actions(false, null, { only: FIND_SLEEK_TOP }),
+        quick: actions(false, null, { only: FIND_SLEEK_QUICK, quick: true }),
+        status: message,
+        renderWhy,
+        renderSheet: (onClose) => React.createElement(SleekSheet, { title, href, external: true, image: imageProps, badge: status, meta: sheetMeta, people: names, reason, renderWhy, status: message, onClose },
+          tags.length > 0 && React.createElement("div", { className: "curator-sleek-sheet-tags" }, tags.map((tag) => React.createElement("a", { key: tag.id, className: "tag-item badge badge-secondary", href: stashboxEntityURL(payload, "tags", tag.id), target: "_blank", rel: "noreferrer" }, tag.name))),
+          tags.length > 0 && React.createElement(Button, { className: "curator-sleek-sheet-why", variant: "link", size: "sm", "aria-expanded": tagsOpen, onClick: () => { if (!tagsOpen && tagChoices === null) rateTags({ currentTarget: null }); setTagsOpen(!tagsOpen); } }, tagsOpen ? "Hide tag ratings" : "Rate tags"),
+          tagsOpen && React.createElement("div", { className: "curator-external-tag-rating" },
+            tagLoading && React.createElement("small", { role: "status" }, "Matching local tags…"),
+            tagError && React.createElement("small", { className: "text-danger", role: "status" }, tagError),
+            !tagLoading && !tagError && tagChoices && React.createElement(RatingSection, { title: "Matching local tags", rows: tagChoices.map((tag) => ({ key: tag.tag_id, tag_id: tag.tag_id, name: tag.name, direct_value: tag.direct_value, direct_blocked: tag.direct_blocked })), onAnswer: answerTag, emptyLabel: "No matching local tags." })),
+          React.createElement("div", { className: "curator-sleek-sheet-links" },
+            payload.curator_local && React.createElement("a", { className: "btn btn-light", href: `/scenes/${payload.curator_local.id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Open in library"),
+            React.createElement("a", { className: `btn ${payload.curator_local ? "btn-secondary" : "btn-light"}`, href, target: "_blank", rel: "noreferrer" }, "Open on Stash-box")),
+          actions(true, onClose)),
+      });
+    }
     return React.createElement(
       "article",
       { ref: setCardElement, className: `curator-card curator-compact-card curator-external-card curator-external-${kind} grid-card ${kind}-card${payload.curator_local ? " curator-external-local" : ""}${hiddenKind ? " curator-external-hidden" : ""}`, onMouseEnter: kind === "scene" ? () => announcePageChatHover(item.id) : undefined, onMouseLeave: kind === "scene" ? () => announcePageChatHover(null) : undefined },
@@ -4492,7 +4624,7 @@
         stickyScene && cast.length > people.length && React.createElement("small", null, `+${cast.length - people.length} other performers`)
       ),
       stickyScene && React.createElement("div", { className: "sticky-card-footer" }, React.createElement(ExternalMetadataRow, { payload, items: tags, kind: "tag" })),
-      React.createElement("div", { className: "curator-card-body" }, (() => { const score = Number(item.score || 0); const label = item.similarity === undefined ? "Match" : "Similarity"; const detail = item.similarity === undefined ? `Match ${score.toFixed(2)} (0..1) · found via ${item.sources.join(", ")}` : `Similarity ${Number(item.similarity).toFixed(2)} (0..1) · Appeal ${formatSigned((Number(item.appeal || 0) * 2) - 1)}`; const dislikedNames = payload.curator_performer_dislike?.names || []; const fallbackExplanation = payload.why?.length || dislikedNames.length ? { summary: kind === "scene" ? findSceneSummary(item) : (payload.why || []).join(" · "), evidence_rows: [...(payload.why || []).map((value) => ({ code: "external.fact", label: value, direction: "positive", confidence: 1 })), ...(dislikedNames.length ? [{ code: "external.performer_dislike", label: `Not into ${dislikedNames.join(", ")}`, direction: "negative", confidence: 1 }] : [])] } : null; return React.createElement("div", { className: "curator-card-details" }, React.createElement(EvidenceScore, { evidenceContent: payload.explanation ? React.createElement(ExplanationView, { explanation: payload.explanation }) : fallbackExplanation ? React.createElement(ExplanationView, { explanation: fallbackExplanation }) : kind === "scene" ? React.createElement(FindSceneReason, { item }) : null, dateContent: !stickyScene && React.createElement("span", { className: "curator-card-date" }, payload.release_date || payload.birth_date || ""), metadataContent: metadataControls, descriptionContent: kind === "scene" && payload.details && React.createElement("p", { className: "card-section curator-card-description" }, payload.details), actionsContent: React.createElement(React.Fragment, null, React.createElement(ExternalActions, { item, kind, onShortlist: sweepable ? (value, ...rest) => { sweep.keep(value.id, value.shortlisted ? null : "Shortlisted"); return onShortlist(value, ...rest); } : onShortlist, onDismiss: onDismiss && !hiddenKind ? dismiss : undefined, onRestore: onDismiss && hiddenKind ? () => dismiss(null) : undefined, dismissBusy, tagsAvailable: tags.length > 0, tagsActive: tagChoices !== null, tagLoading, onRateTags: rateTags, onShowScenes, whisparrEnabled, canWhisparr: Boolean(onWhisparr), whisparr: whisparr || (item.in_whisparr ? { status: "recorded", message: "Sent to Whisparr." } : null), onAddToWhisparr: addToWhisparr }), dismissError && React.createElement("small", { className: "text-danger", role: "status" }, dismissError)), scoreBarContent: null, scoreLabel: label, scoreSummary: score.toFixed(2), scoreContent: React.createElement("p", null, detail) })); })()),
+      React.createElement("div", { className: "curator-card-body" }, (() => { const score = Number(item.score || 0); const label = item.similarity === undefined ? "Match" : "Similarity"; const detail = item.similarity === undefined ? `Match ${score.toFixed(2)} (0..1) · found via ${item.sources.join(", ")}` : `Similarity ${Number(item.similarity).toFixed(2)} (0..1) · Appeal ${formatSigned((Number(item.appeal || 0) * 2) - 1)}`; return React.createElement("div", { className: "curator-card-details" }, React.createElement(EvidenceScore, { evidenceContent: explanation ? React.createElement(ExplanationView, { explanation }) : kind === "scene" ? React.createElement(FindSceneReason, { item }) : null, dateContent: !stickyScene && React.createElement("span", { className: "curator-card-date" }, payload.release_date || payload.birth_date || ""), metadataContent: metadataControls, descriptionContent: kind === "scene" && payload.details && React.createElement("p", { className: "card-section curator-card-description" }, payload.details), actionsContent: React.createElement(React.Fragment, null, React.createElement(ExternalActions, { item, kind, onShortlist: shortlistAction, onDismiss: onDismiss && !hiddenKind ? dismiss : undefined, onRestore: onDismiss && hiddenKind ? () => dismiss(null) : undefined, dismissBusy, tagsAvailable: tags.length > 0, tagsActive: tagChoices !== null, tagLoading, onRateTags: rateTags, onShowScenes, whisparrEnabled, canWhisparr: Boolean(onWhisparr), whisparr: whisparrState, onAddToWhisparr: addToWhisparr }), dismissError && React.createElement("small", { className: "text-danger", role: "status" }, dismissError)), scoreBarContent: null, scoreLabel: label, scoreSummary: score.toFixed(2), scoreContent: React.createElement("p", null, detail) })); })()),
       kind === "scene" && tagChoices !== null && React.createElement(RatingPopover, { anchor: ratingAnchor, onClose: () => { setTagChoices(null); } }, React.createElement("div", { className: "curator-external-tag-rating" }, React.createElement("div", { className: "curator-external-tag-rating-header" }, React.createElement("strong", null, "Rate tags")), tagLoading && React.createElement("small", { role: "status" }, "Matching local tags…"), tagError && React.createElement("small", { className: "text-danger", role: "status" }, tagError), !tagLoading && !tagError && React.createElement(React.Fragment, null, React.createElement(RatingSection, { title: "Matching local tags", rows: tagChoices.map((tag) => ({ key: tag.tag_id, tag_id: tag.tag_id, name: tag.name, direct_value: tag.direct_value, direct_blocked: tag.direct_blocked })), onAnswer: answerTag, emptyLabel: "No matching local tags." }))))
     );
   });
@@ -4959,26 +5091,8 @@
     const [busy, setBusy] = React.useState(false);
     async function send(feedbackType, value) {
       setBusy(true);
-      const feedbackId = uuid();
       try {
-        await operation({
-          operation: "submit_feedback",
-          entries: [
-            {
-              feedback_id: feedbackId,
-              scene_id: item.scene_id,
-              feedback_type: feedbackType,
-              value,
-              occurred_at_ms: Date.now(),
-              impression_id: item.impression_id,
-            },
-          ],
-        });
-        scheduleModelUpdate();
-        announcePageChat({ kind: "feedback", type: feedbackType, scene: String(item.scene_id) });
-        if ((feedbackType === "thumb_up" || feedbackType === "thumb_down") && onReaction) {
-          onReaction({ scene_id: String(item.scene_id), polarity: feedbackType === "thumb_up" ? 1 : -1 });
-        }
+        const feedbackId = await submitSceneFeedback(item, feedbackType, value, onReaction);
         setSaved(feedbackType === "thumb_up" ? (compact ? "Saved" : "More like this") : !onRemove ? "Saved" : "Removed from this view");
         setReaction(feedbackType);
         setPulse((count) => count + 1);
@@ -5012,8 +5126,33 @@
     );
   }
 
-  // Welcome back: what is new since the last visit, a pick for tonight, and
-  // the week with Curator, at the top of For You (get_home_recap).
+  // Saves one feedback entry for a recommended scene and tells the page.
+  async function submitSceneFeedback(item, feedbackType, value, onReaction) {
+    const feedbackId = uuid();
+    await operation({
+      operation: "submit_feedback",
+      entries: [
+        {
+          feedback_id: feedbackId,
+          scene_id: item.scene_id,
+          feedback_type: feedbackType,
+          value,
+          occurred_at_ms: Date.now(),
+          impression_id: item.impression_id,
+        },
+      ],
+    });
+    scheduleModelUpdate();
+    announcePageChat({ kind: "feedback", type: feedbackType, scene: String(item.scene_id) });
+    if ((feedbackType === "thumb_up" || feedbackType === "thumb_down") && onReaction) {
+      onReaction({ scene_id: String(item.scene_id), polarity: feedbackType === "thumb_up" ? 1 : -1 });
+    }
+    return feedbackId;
+  }
+
+  // Welcome back: what is new since the last visit and the week with
+  // Curator, on one line at the top of For You (get_home_recap), and a pick
+  // for tonight as the first cell of the card grid.
   const LAST_VISIT_KEY = "stash-curator:last-visit:v1";
   const RECAP_HIDDEN_KEY = "stash-curator:recap-hidden-week:v1";
   const WELCOME_AWAY_MS = 2 * 3600000;
@@ -5053,9 +5192,9 @@
   function welcomeTiles(since) {
     if (!since) return [];
     return [
-      since.new_scenes > 0 && { key: "new", value: since.new_scenes, text: since.new_scenes === 1 ? "new scene in your library" : "new scenes in your library", href: "/plugins/stash-curator?view=new_arrivals", action: "See New Arrivals" },
-      since.whisparr_landed > 0 && { key: "whisparr", value: since.whisparr_landed, text: since.whisparr_landed === 1 ? "arrived from Whisparr" : "arrived from Whisparr", href: "/plugins/stash-curator?view=whisparr", action: "Open Whisparr" },
-      since.model_updates > 0 && { key: "model", value: since.model_updates, text: since.model_updates === 1 ? "model update to your picks" : "model updates to your picks", href: "/plugins/stash-curator?view=curate&section=progress", action: "What changed" },
+      since.new_scenes > 0 && { key: "new", value: since.new_scenes, text: since.new_scenes === 1 ? "new scene" : "new scenes", href: "/plugins/stash-curator?view=new_arrivals", action: "See New Arrivals" },
+      since.whisparr_landed > 0 && { key: "whisparr", value: since.whisparr_landed, text: "from Whisparr", href: "/plugins/stash-curator?view=whisparr", action: "Open Whisparr" },
+      since.model_updates > 0 && { key: "model", value: since.model_updates, text: since.model_updates === 1 ? "model update" : "model updates", href: "/plugins/stash-curator?view=curate&section=progress", action: "What changed" },
     ].filter(Boolean);
   }
 
@@ -5086,7 +5225,7 @@
   // The lane remounts this strip on every reload (a hidden card, New picks),
   // so the previous visit is read once per page load and the recap is kept
   // for a few minutes.
-  const welcomeSession = { previous: null, recap: null, fetchedAt: 0 };
+  const welcomeSession = { previous: null, recap: null, fetchedAt: 0, dismissed: false };
   const WELCOME_RECAP_TTL_MS = 5 * 60000;
   function welcomePrevious() {
     if (welcomeSession.previous === null) {
@@ -5096,11 +5235,17 @@
     return welcomeSession.previous;
   }
 
-  function WelcomeBack({ items, scenes }) {
+  // One line above the lane: what is new since the last visit, the week so
+  // far (opens the full recap), and, in views without a card grid, the
+  // current pick. Hiding it lasts for this page load and hides the recap
+  // for the week.
+  function WelcomeBack({ items, scenes, pick = false }) {
     const [previous] = React.useState(welcomePrevious);
     const fresh = welcomeSession.recap && Date.now() - welcomeSession.fetchedAt < WELCOME_RECAP_TTL_MS;
     const [recap, setRecap] = React.useState(fresh ? welcomeSession.recap : null);
     const [hiddenWeek, setHiddenWeek] = React.useState(() => readStored(RECAP_HIDDEN_KEY));
+    const [dismissed, setDismissed] = React.useState(() => welcomeSession.dismissed);
+    const [recapOpen, setRecapOpen] = React.useState(false);
     React.useEffect(() => {
       if (fresh) return undefined;
       let current = true;
@@ -5118,24 +5263,40 @@
     const tiles = away ? welcomeTiles(recap?.since) : [];
     const weekKey = recapWeekKey(now);
     const showRecap = recap && hiddenWeek !== weekKey && (recap.picks_watched > 0 || recap.learned?.answers > 0 || recap.learned?.feedback > 0);
+    const hideWeek = () => { writeStored(RECAP_HIDDEN_KEY, weekKey); setHiddenWeek(weekKey); setRecapOpen(false); };
+    const pickItem = pick ? items[0] : null;
+    const pickScene = pickItem && scenes.get(String(pickItem.scene_id));
+    const days = showRecap ? recapDays(recap.sessions, now) : [];
+    const tallest = Math.max(1, ...days.map((day) => day.minutes));
+    const line = !dismissed && (tiles.length > 0 || showRecap || pickItem);
     return React.createElement(
       "div",
       { className: "curator-welcome" },
-      tiles.length > 0 && React.createElement(
+      line && React.createElement(
         "section",
-        { className: "curator-welcome-since", "aria-label": "Since you were last here" },
-        React.createElement("p", { className: "curator-welcome-head" }, React.createElement("strong", null, "Welcome back."), ` Since you were last here, ${formatTimeAgo(previous)}:`),
-        React.createElement("div", { className: "curator-welcome-tiles" }, tiles.map((tile, index) => React.createElement(
+        { className: "curator-welcome-line", "aria-label": "Welcome back" },
+        tiles.length > 0 && React.createElement("span", { className: "curator-welcome-head" }, React.createElement("strong", null, "Welcome back."), ` Since ${formatTimeAgo(previous)}:`),
+        tiles.map((tile, index) => React.createElement(
           "a",
-          { key: tile.key, className: "curator-welcome-tile", href: tile.href, style: { "--curator-enter-i": index } },
+          { key: tile.key, className: "curator-welcome-chip", href: tile.href, title: tile.action, style: { "--curator-enter-i": index } },
           React.createElement("strong", null, React.createElement(CountUp, { value: tile.value })),
-          React.createElement("span", null, tile.text),
-          React.createElement("small", null, `${tile.action} →`)
-        )))
+          ` ${tile.text}`
+        )),
+        showRecap && React.createElement(
+          "button",
+          { type: "button", className: "curator-welcome-week", "aria-expanded": recapOpen, onClick: () => setRecapOpen((value) => !value), title: recapOpen ? "Hide your week" : "Show your week with Curator" },
+          "This week: ",
+          React.createElement("strong", null, recap.picks_watched),
+          recap.picks_watched === 1 ? " pick" : " picks",
+          recap.picks_watched > 0 && [", ", React.createElement("strong", { key: "rated" }, recap.rated_well), " rated well"],
+          React.createElement("span", { className: "curator-welcome-spark", "aria-hidden": "true" }, days.map((day) => React.createElement("i", { key: day.start, className: day.minutes === tallest && day.minutes > 0 ? "is-top" : undefined, style: { "--h": `${Math.max(12, Math.round((day.minutes / tallest) * 100))}%` } }))),
+          React.createElement("span", { className: "curator-welcome-caret", "aria-hidden": "true" }, recapOpen ? "▴" : "▾")
+        ),
+        pickItem && React.createElement("a", { className: "curator-welcome-pick", href: `/scenes/${pickItem.scene_id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), ` ${tonightLabel()}: `, React.createElement("strong", null, pickScene?.title || `Scene ${pickItem.scene_id}`)),
+        React.createElement(Button, { className: "curator-welcome-hide", size: "sm", variant: "link", "aria-label": "Hide until next visit", title: "Hide until next visit", onClick: () => { welcomeSession.dismissed = true; setDismissed(true); setRecapOpen(false); if (showRecap) hideWeek(); } }, "×")
       ),
       React.createElement(RewindTeaser, { pick: items[0] || null, scenes }),
-      items.length > 0 && React.createElement(TonightsPick, { items, scenes }),
-      showRecap && React.createElement(WeeklyRecap, { recap, now, onHide: () => { writeStored(RECAP_HIDDEN_KEY, weekKey); setHiddenWeek(weekKey); } })
+      showRecap && recapOpen && React.createElement(WeeklyRecap, { recap, now, onHide: hideWeek })
     );
   }
 
@@ -5334,43 +5495,627 @@
       rise("", React.createElement("a", { className: "btn btn-light btn-sm", href: `/scenes/${card.pick.scene_id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Play")));
   }
 
-  // One of For You's top picks, dealt like a card; Deal again moves on.
-  function TonightsPick({ items, scenes }) {
-    const [index, setIndex] = React.useState(0);
-    const [dealing, setDealing] = React.useState(false);
-    const timer = React.useRef(0);
-    React.useEffect(() => () => clearTimeout(timer.current), []);
-    const item = items[index % items.length];
+  // For You's top pick, named for the time of day.
+  function tonightLabel(hour = new Date().getHours()) {
+    return hour >= 17 || hour < 4 ? "Tonight's pick" : hour < 12 ? "This morning's pick" : "This afternoon's pick";
+  }
+  // The lane's first grid cell: the current pick, two cards wide where the
+  // grid has room, one where it does not.
+  function TonightsPick({ item, scenes, sleek = false }) {
+    const [columns, setColumns] = React.useState(1);
+    const box = React.useRef(null);
+    React.useEffect(() => {
+      const grid = box.current?.parentElement;
+      if (!grid || !window.ResizeObserver) return undefined;
+      const update = () => setColumns(getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 1);
+      update();
+      const observer = new ResizeObserver(update);
+      observer.observe(grid);
+      return () => observer.disconnect();
+    }, []);
     const scene = scenes.get(String(item.scene_id));
     const reason = cardReason(item, scene)?.teaser || "";
-    function deal() {
-      if (dealing) return;
-      const next = () => { setDealing(false); setIndex((value) => value + 1); };
-      if (reducedMotion()) return next();
-      setDealing(true);
-      timer.current = setTimeout(next, TONIGHT_DEAL_MS);
-    }
-    const hour = new Date().getHours();
-    const label = hour >= 17 || hour < 4 ? "Tonight's pick" : hour < 12 ? "This morning's pick" : "This afternoon's pick";
+    const label = tonightLabel();
+    const span = Math.min(2, columns);
+    const evening = label === tonightLabel(21);
     return React.createElement(
-      "section",
-      { className: "curator-tonight", "aria-label": label },
-      React.createElement("div", { className: "curator-tonight-deck" },
-        React.createElement("span", { className: "curator-tonight-back curator-tonight-back-2", "aria-hidden": "true" }),
-        React.createElement("span", { className: "curator-tonight-back curator-tonight-back-1", "aria-hidden": "true" }),
-        React.createElement("a", { key: index, className: `curator-tonight-card scene-card${dealing ? " is-dealing" : ""}`, href: `/scenes/${item.scene_id}` },
-          React.createElement("img", { className: "scene-card-image", src: `/scene/${item.scene_id}/screenshot`, alt: "", loading: "lazy" }),
-          React.createElement("span", { className: "curator-tonight-ribbon" }, label))),
-      React.createElement("div", { className: "curator-tonight-copy" },
-        React.createElement("div", { className: "card-section" },
-          React.createElement("small", null, `Pick ${(index % items.length) + 1} of ${items.length}`),
+      "article",
+      { ref: box, className: `curator-tonight${columns < 2 ? " is-solo" : ""}${sleek ? " is-sleek" : ""}`, style: { gridColumn: `span ${span}`, gridRow: sleek && columns >= 3 ? "span 2" : undefined }, "aria-label": label },
+      React.createElement("a", { key: item.scene_id, className: "curator-tonight-card scene-card", href: `/scenes/${item.scene_id}` },
+        React.createElement("img", { className: "scene-card-image", src: `/scene/${item.scene_id}/screenshot`, alt: "", loading: "lazy" }),
+        React.createElement("span", { className: "curator-tonight-ribbon" }, React.createElement(FontAwesomeIcon, { icon: evening ? faMoon : faSun }), ` ${label}`),
+        React.createElement("div", { className: "card-section curator-tonight-copy" },
           React.createElement("h3", { className: "card-section-title" }, scene?.title || `Scene ${item.scene_id}`),
           scene?.studio?.name && React.createElement("span", { className: "curator-tonight-meta" }, scene.studio.name),
-          reason && React.createElement("p", { className: "curator-tonight-reason" }, reason)),
-        React.createElement("div", { className: "curator-tonight-actions" },
-          React.createElement("a", { className: "btn btn-light btn-sm", href: `/scenes/${item.scene_id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Play"),
-          items.length > 1 && React.createElement(Button, { size: "sm", variant: "secondary", onClick: deal }, React.createElement(FontAwesomeIcon, { icon: faClone }), " Deal again")))
+          reason && React.createElement("p", { className: "curator-tonight-reason" }, reason))),
+      React.createElement("div", { className: "curator-tonight-actions" },
+        React.createElement("a", { className: "btn btn-light btn-sm", href: `/scenes/${item.scene_id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Play"))
     );
+  }
+
+  // Sleek view: the image fills the card and the text sits on it. Hover or
+  // keyboard focus swaps the meta line for the performers and the score for
+  // the card's actions; touch screens get a ⋯ button that opens SleekSheet.
+  // SleekFrame is the one layout every Sleek card uses (recommendations and
+  // Find), so the views stay alike; each caller supplies its own actions.
+  function sleekDate(value) {
+    const date = value && new Date(`${value}T00:00:00`);
+    return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  }
+  function sleekMeta(scene) {
+    const minutes = Math.round(Number(scene?.files?.[0]?.duration || 0) / 60);
+    return [scene?.studio?.name, sleekDate(scene?.date), minutes > 0 && `${minutes} min`].filter(Boolean).join(" · ");
+  }
+  function sleekPeople(scene) {
+    return (scene?.performers || []).slice(0, 3).map((performer) => performer.name).join(", ");
+  }
+  // The top-left chip: a lane, or what Find knows about a scene.
+  function sleekBadge(className, label, title = label) {
+    return React.createElement("span", { className: `curator-sleek-lane ${className}`, title, "aria-label": title },
+      React.createElement("i", { "aria-hidden": "true" }), React.createElement("span", null, label));
+  }
+  function sleekLinkProps(href, external) {
+    return external ? { href, target: "_blank", rel: "noreferrer" } : { href };
+  }
+
+  function useSceneFeedback(item, onRemove, onReaction) {
+    const [busy, setBusy] = React.useState(false);
+    const [reaction, setReaction] = React.useState("");
+    const [message, setMessage] = React.useState("");
+    async function send(feedbackType) {
+      if (busy) return;
+      setBusy(true);
+      setMessage("");
+      try {
+        const feedbackId = await submitSceneFeedback(item, feedbackType, undefined, onReaction);
+        setReaction(feedbackType);
+        if (feedbackType === "thumb_up") setMessage("More like this");
+        else onRemove?.(item.scene_id, { feedbackId, feedbackType });
+      } catch (failure) {
+        setMessage(failure.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+    return { busy, reaction, message, send };
+  }
+
+  // The reactions as buttons: icons on the card, labelled in the sheet.
+  function SleekReactions({ feedback, className, labels = false, onSent }) {
+    const { busy, reaction, send } = feedback;
+    const action = (type) => async () => { await send(type); onSent?.(type); };
+    const liked = reaction === "thumb_up";
+    const buttons = [
+      React.createElement(Button, { key: "up", variant: "link", size: "sm", className: liked ? "is-on" : undefined, disabled: busy, title: "Useful: strengthen recommendations like this one.", "aria-label": "Useful", "aria-pressed": liked, onClick: action("thumb_up") },
+        React.createElement(FontAwesomeIcon, { icon: faThumbsUp }), labels && " More"),
+      React.createElement(Button, { key: "down", variant: "link", size: "sm", disabled: busy, title: "Not for me: treat this recommendation as a poor match.", "aria-label": "Not for me", onClick: action("thumb_down") },
+        React.createElement(FontAwesomeIcon, { icon: faThumbsDown }), labels && " Less"),
+      React.createElement(Button, { key: "later", variant: "link", size: "sm", disabled: busy, title: "Not now: hide this scene for a while without treating it as a dislike.", "aria-label": "Not now", onClick: action("not_now") },
+        labels ? "Not now" : React.createElement("span", { "aria-hidden": "true" }, "✕")),
+    ];
+    return className ? React.createElement("div", { className }, buttons) : React.createElement(React.Fragment, null, buttons);
+  }
+
+  function SleekWhyPanel({ className, onClose, children }) {
+    return React.createElement("div", { className, role: "region", "aria-label": "Why this?" },
+      onClose && React.createElement(Button, { className: "curator-sleek-why-close", variant: "link", size: "sm", "aria-label": "Close", title: "Close", onClick: onClose }, "×"),
+      children);
+  }
+
+  function SleekWhy({ item, scene, evidenceScenes, className, onClose }) {
+    const [explanation, setExplanation] = React.useState(null);
+    const [error, setError] = React.useState("");
+    React.useEffect(() => {
+      let live = true;
+      operation({ operation: "get_explanation", scene_id: item.scene_id }, 60000).then(
+        (value) => { if (live) setExplanation(value); },
+        (failure) => { if (live) setError(failure.message); }
+      );
+      return () => { live = false; };
+    }, [item.scene_id]);
+    return React.createElement(SleekWhyPanel, { className, onClose },
+      !explanation && !error && React.createElement("small", { role: "status" }, "Explaining…"),
+      error && React.createElement("small", { className: "text-danger", role: "alert" }, error),
+      explanation && React.createElement(ExplanationView, { explanation, item, scene, evidenceScenes })
+    );
+  }
+
+  // Stash's own star rating, saved straight to the scene.
+  function SleekRating({ scene }) {
+    const [updateScene] = Api.utils.StashService.useSceneUpdate();
+    const [value, setValue] = React.useState(scene.rating100 ?? null);
+    const loading = Api.hooks.useLoadComponents([Api.loadableComponents.Scene]);
+    function rate(rating100) {
+      const before = value;
+      setValue(rating100);
+      updateScene({ variables: { input: { id: scene.id, rating100 } } }).catch(() => setValue(before));
+    }
+    return React.createElement("div", { className: "curator-sleek-sheet-rating" },
+      React.createElement("span", null, "Your rating"),
+      !loading && Api.components.RatingSystem && React.createElement(Api.components.RatingSystem, { value, clickToRate: true, withoutContext: true, onSetRating: rate }));
+  }
+
+  // The details sheet: the card's text in full, Why this?, and whatever the
+  // caller adds (rating, play, actions).
+  function SleekSheet({ title, href, external = false, image, badge, meta, people, reason, renderWhy, status, onClose, children }) {
+    const dialog = React.useRef(null);
+    const [why, setWhy] = React.useState(false);
+    React.useEffect(() => {
+      const node = dialog.current;
+      if (node && !node.open && node.showModal) node.showModal();
+    }, []);
+    return ReactDOM.createPortal(React.createElement("dialog", {
+      ref: dialog, className: "curator-sleek-sheet", "aria-label": title,
+      onCancel: (event) => { event.preventDefault(); onClose(); },
+      onClick: (event) => { if (event.target === event.currentTarget) onClose(); },
+    },
+      React.createElement("div", { className: "curator-sleek-sheet-body scene-card" },
+        React.createElement("span", { className: "curator-sleek-sheet-handle", "aria-hidden": "true" }),
+        React.createElement("a", { className: "curator-sleek-sheet-image", ...sleekLinkProps(href, external) },
+          image?.src && React.createElement("img", { className: "scene-card-image", src: image.src, onError: image.onError, alt: "" }),
+          badge),
+        React.createElement("div", { className: "card-section curator-sleek-sheet-copy" },
+          React.createElement("h3", { className: "card-section-title" }, title),
+          meta && React.createElement("p", { className: "curator-sleek-sheet-meta" }, meta),
+          people && React.createElement("p", { className: "curator-sleek-sheet-meta" }, people),
+          reason && React.createElement("p", { className: "curator-sleek-sheet-reason" }, reason)),
+        renderWhy && React.createElement(Button, { className: "curator-sleek-sheet-why", variant: "link", size: "sm", "aria-expanded": why, onClick: () => setWhy(!why) }, why ? "Hide why" : "Why this?"),
+        renderWhy && why && renderWhy({ className: "curator-sleek-sheet-explanation" }),
+        children,
+        status && React.createElement("small", { role: "status" }, status),
+        React.createElement(Button, { className: "curator-sleek-sheet-close", variant: "link", onClick: onClose }, "Close"))
+    ), document.body);
+  }
+
+  // Display preferences, shared by every page like the card size: Motion
+  // (still, slideshow, all, on every card style) with the slideshow's Slides
+  // and Pace; Gallery's Text (on the card, or only on hover) and Hover.
+  const DISPLAY_PREF_EVENT = "stash-curator:display-pref";
+  const DISPLAY_PREFS = { motion: ["still", "slideshow", "all"], slides: ["fade", "pan", "cut", "live"], pace: ["slow", "medium", "fast"], text: ["card", "hover"], hover: ["play", "scrub"] };
+  const DISPLAY_PREF_DEFAULTS = { pace: "medium" };
+  function readDisplayPref(name) {
+    const options = DISPLAY_PREFS[name];
+    const fallback = DISPLAY_PREF_DEFAULTS[name] || options[0];
+    try {
+      const value = window.localStorage.getItem(`stash-curator:${name}:v1`);
+      return options.includes(value) ? value : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function writeDisplayPref(name, value) {
+    try { window.localStorage.setItem(`stash-curator:${name}:v1`, value); } catch {
+      // Storage can be unavailable; the choice still applies this session.
+    }
+    window.dispatchEvent(new Event(DISPLAY_PREF_EVENT));
+  }
+  function useDisplayPref(name) {
+    const [value, setValue] = React.useState(() => readDisplayPref(name));
+    React.useEffect(() => {
+      const update = () => setValue(readDisplayPref(name));
+      window.addEventListener(DISPLAY_PREF_EVENT, update);
+      return () => window.removeEventListener(DISPLAY_PREF_EVENT, update);
+    }, [name]);
+    return [value, (next) => { setValue(next); writeDisplayPref(name, next); }];
+  }
+
+  // Which Sleek cards are on screen, for Slideshow and All. One observer for
+  // every card; off-screen cards never animate or play.
+  const sleekVisibility = (() => {
+    const cards = new Map();
+    let observer = null;
+    return {
+      register(node, setVisible) {
+        if (!observer && window.IntersectionObserver) {
+          observer = new window.IntersectionObserver((entries) => {
+            for (const entry of entries) cards.get(entry.target)?.(entry.isIntersecting);
+          }, { threshold: 0.25 });
+        }
+        cards.set(node, setVisible);
+        if (observer) observer.observe(node);
+        else setVisible(true);
+        return () => { cards.delete(node); observer?.unobserve(node); };
+      },
+    };
+  })();
+  function useSleekVisible(node, enabled) {
+    const [visible, setVisible] = React.useState(false);
+    React.useEffect(() => {
+      if (!enabled || !node) return undefined;
+      return sleekVisibility.register(node, setVisible);
+    }, [node, enabled]);
+    return enabled && visible;
+  }
+
+  // Stash's sprite sheet: small frames from across the scene, indexed by its
+  // thumbnails VTT ("sprite.jpg#xywh=x,y,w,h" per cue). Parsed once per scene.
+  const SLIDESHOW_FRAMES = 6;
+  // How long each frame shows, per Pace.
+  const SLIDESHOW_MS = { slow: 5200, medium: 3200, fast: 1700 };
+  const spriteCache = new Map();
+  function parseSpriteVtt(text) {
+    const frames = [];
+    for (const match of String(text).matchAll(/#xywh=(\d+),(\d+),(\d+),(\d+)/g)) {
+      frames.push({ x: Number(match[1]), y: Number(match[2]), w: Number(match[3]), h: Number(match[4]) });
+    }
+    if (!frames.length) return null;
+    const width = Math.max(...frames.map((frame) => frame.x + frame.w));
+    const height = Math.max(...frames.map((frame) => frame.y + frame.h));
+    return { frames, width, height };
+  }
+  function loadSceneSprite(sprite) {
+    if (!sprite?.vtt || !sprite?.image) return Promise.resolve(null);
+    if (!spriteCache.has(sprite.vtt)) {
+      spriteCache.set(sprite.vtt, fetch(sprite.vtt, { credentials: "same-origin" })
+        .then((response) => (response.ok ? response.text() : ""))
+        .then((text) => { const sheet = parseSpriteVtt(text); return sheet && { ...sheet, image: sprite.image }; })
+        .catch(() => null));
+    }
+    return spriteCache.get(sprite.vtt);
+  }
+  function useSceneSprite(sprite, wanted) {
+    const [sheet, setSheet] = React.useState(null);
+    React.useEffect(() => {
+      if (!wanted || !sprite) return undefined;
+      let live = true;
+      loadSceneSprite(sprite).then((value) => { if (live) setSheet(value); });
+      return () => { live = false; };
+    }, [wanted, sprite?.vtt]);
+    return sheet;
+  }
+  // One frame of the sheet, sized to cover the card like the screenshot.
+  function spriteFrameStyle(sheet, frame) {
+    const columns = sheet.width / frame.w;
+    const rows = sheet.height / frame.h;
+    return {
+      aspectRatio: `${frame.w} / ${frame.h}`,
+      backgroundImage: `url("${sheet.image}")`,
+      backgroundSize: `${columns * 100}% ${rows * 100}%`,
+      backgroundPosition: `${columns > 1 ? (frame.x / (sheet.width - frame.w)) * 100 : 0}% ${rows > 1 ? (frame.y / (sheet.height - frame.h)) * 100 : 0}%`,
+    };
+  }
+  // Frames spread across the scene, skipping the first and last few percent.
+  function slideshowFrames(sheet, count = SLIDESHOW_FRAMES) {
+    const { frames } = sheet;
+    if (frames.length <= count) return frames;
+    return Array.from({ length: count }, (_, index) => frames[Math.floor(frames.length * (0.06 + (0.88 * index) / (count - 1)))] || frames.at(-1));
+  }
+  // Slides: fade (crossfade, slight zoom), pan (slow drift across a larger
+  // frame) or cut (hard cuts, no movement).
+  function SleekSlideshow({ sheet, stagger = 0, slides = "fade", pace = "medium" }) {
+    const shown = React.useMemo(() => slideshowFrames(sheet), [sheet]);
+    const [step, setStep] = React.useState(-1);
+    const ms = SLIDESHOW_MS[pace] || SLIDESHOW_MS.medium;
+    React.useEffect(() => {
+      let timer = setTimeout(function next() {
+        setStep((value) => (value + 1) % shown.length);
+        timer = setTimeout(next, ms);
+      }, 600 + (stagger % 6) * (ms / 6));
+      return () => clearTimeout(timer);
+    }, [shown, stagger, ms]);
+    return React.createElement("span", { className: `curator-sleek-slides is-${slides}`, style: { "--curator-slide-ms": `${ms}ms` }, "aria-hidden": "true" },
+      shown.map((frame, index) => React.createElement("i", { key: index, className: index === step ? "is-on" : step >= 0 && index === (step + shown.length - 1) % shown.length ? "is-leaving" : undefined, style: spriteFrameStyle(sheet, frame) })));
+  }
+  let sleekStagger = 0;
+  // Slideshow from the scene's preview video (640 px wide, against the
+  // sprite's 160): Stash builds the preview from short clips spread across the
+  // scene, so the middle of each clip is one moment. Two muted copies of the
+  // preview sit on the card: the hidden one seeks to the next moment, then
+  // fades in over the other, like the sprite slides. (Copying frames to a
+  // canvas instead came out blank on Android, which decodes in hardware.)
+  // Live plays each clip instead of holding its middle frame.
+  const PREVIEW_CLIP_SECONDS = 0.75;
+  function previewMoments(duration, live = false) {
+    if (!Number.isFinite(duration) || duration <= 0) return [];
+    const count = Math.max(1, Math.round(duration / PREVIEW_CLIP_SECONDS));
+    const clip = duration / count;
+    return Array.from({ length: count }, (_, index) => ({ start: index * clip + (live ? 0 : clip / 2), end: (index + 1) * clip }));
+  }
+  function PreviewSlideshow({ src, stagger = 0, slides = "fade", pace = "medium", onError }) {
+    const players = [React.useRef(null), React.useRef(null)];
+    const ms = SLIDESHOW_MS[pace] || SLIDESHOW_MS.medium;
+    const live = slides === "live";
+    React.useEffect(() => {
+      const videos = players.map((ref) => ref.current);
+      if (videos.some((video) => !video)) return undefined;
+      let moments = [];
+      let step = -1;
+      let timer = 0;
+      let frame = 0;
+      let stopped = false;
+      let shown = false;
+      let ready = 0;
+      // Some browsers (iOS Safari, data savers) never load these; without a
+      // first moment soon, use the sprite instead.
+      const watchdog = setTimeout(() => { if (!shown && !stopped) onError?.(); }, 5000 + (stagger % 6) * (ms / 6));
+      function next() {
+        if (stopped || !moments.length) return;
+        step = (step + 1) % moments.length;
+        const moment = moments[step];
+        const video = videos[step % 2];
+        const other = videos[(step + 1) % 2];
+        video.addEventListener("seeked", () => {
+          if (stopped) return;
+          video.className = "is-on";
+          other.className = step > 0 || moments.length > 1 ? "is-leaving" : "";
+          other.pause();
+          shown = true;
+          if (live) {
+            video.play().catch(() => {});
+            const stop = () => {
+              if (stopped) return;
+              if (!video.paused && video.currentTime < moment.end - 0.03) frame = requestAnimationFrame(stop);
+              else video.pause();
+            };
+            frame = requestAnimationFrame(stop);
+          }
+          timer = setTimeout(next, ms);
+        }, { once: true });
+        video.currentTime = moment.start;
+      }
+      function onMeta() {
+        ready += 1;
+        if (ready < videos.length || stopped) return;
+        moments = previewMoments(videos[0].duration, live);
+        timer = setTimeout(next, 300 + (stagger % 6) * (ms / 6));
+      }
+      function onFail() {
+        if (stopped) return;
+        stopped = true;
+        onError?.();
+      }
+      for (const video of videos) {
+        if (video.readyState >= 1) onMeta();
+        else video.addEventListener("loadedmetadata", onMeta, { once: true });
+        video.addEventListener("error", onFail, { once: true });
+      }
+      return () => {
+        stopped = true;
+        clearTimeout(watchdog);
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        for (const video of videos) {
+          video.removeEventListener("loadedmetadata", onMeta);
+          video.removeEventListener("error", onFail);
+          video.pause();
+        }
+      };
+    }, [src, ms, live, stagger]);
+    return React.createElement("span", { className: `curator-sleek-slides is-${live ? "fade" : slides}`, style: { "--curator-slide-ms": `${ms}ms` }, "aria-hidden": "true" },
+      players.map((ref, index) => React.createElement("video", {
+        key: index,
+        ref: (node) => { ref.current = node; keepPreviewMuted(node); },
+        src, muted: true, playsInline: true, preload: "auto", disableRemotePlayback: true, tabIndex: -1,
+      })));
+  }
+  // Slideshow for one card: preview frames while a video slot is free (the
+  // same limit as Motion "All"), else the sprite sheet.
+  function SceneSlideshow({ previewSrc, sprite, stagger, slides, pace }) {
+    const [source, setSource] = React.useState(null);
+    const release = React.useRef(null);
+    React.useEffect(() => {
+      if (!previewSrc) { setSource("sprite"); return undefined; }
+      let granted = false;
+      release.current = videoSlots.request(() => { granted = true; setSource("preview"); });
+      if (!granted) setSource("sprite");
+      return () => { release.current?.(); release.current = null; };
+    }, [previewSrc]);
+    // A preview that fails gives its slot back and stays on the sprite.
+    function fallBack() {
+      release.current?.();
+      release.current = null;
+      setSource("sprite");
+    }
+    const sheet = useSceneSprite(sprite, source === "sprite");
+    if (source === "preview") return React.createElement(PreviewSlideshow, { src: previewSrc, stagger, slides, pace, onError: fallBack });
+    return source === "sprite" && sheet ? React.createElement(SleekSlideshow, { sheet, stagger, slides: slides === "live" ? "fade" : slides, pace }) : null;
+  }
+  // Motion "All" plays at most WALL_CAP previews at once; the rest wait,
+  // showing their screenshot, until one leaves the screen.
+  const videoSlots = (() => {
+    const held = new Set();
+    const queue = [];
+    return {
+      request(grant) {
+        const id = {};
+        if (held.size < WALL_CAP) { held.add(id); grant(true); }
+        else queue.push([id, grant]);
+        return () => {
+          if (held.delete(id)) {
+            const next = queue.shift();
+            if (next) { held.add(next[0]); next[1](true); }
+          } else {
+            const index = queue.findIndex(([waiting]) => waiting === id);
+            if (index >= 0) queue.splice(index, 1);
+          }
+        };
+      },
+      get playing() { return held.size; },
+      get waiting() { return queue.length; },
+    };
+  })();
+  function useVideoSlot(active) {
+    const [granted, setGranted] = React.useState(false);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      const release = videoSlots.request(setGranted);
+      return () => { release(); setGranted(false); };
+    }, [active]);
+    return active && granted;
+  }
+  // Motion on a Detailed card: the same slideshow or preview, laid over the
+  // image of Stash's own scene card. It hides on hover, where Stash's own
+  // preview and scrubber take over, and sits inside the image so the SFW
+  // switch blurs it too.
+  // Rendered next to the SceneCard; it finds the card's image through its parent.
+  function DetailedMotion({ scene }) {
+    const anchor = React.useRef(null);
+    const [motion] = useDisplayPref("motion");
+    const [slides] = useDisplayPref("slides");
+    const [pace] = useDisplayPref("pace");
+    const [stagger] = React.useState(() => sleekStagger++);
+    const [target, setTarget] = React.useState(null);
+    const previewSrc = scene?.paths?.preview || null;
+    const sprite = sleekSprite(scene);
+    // Motion is an explicit choice in the menu, so it runs even when the device
+    // asks for reduced motion; the slides then cut without fading or zooming.
+    const animated = motion === "all" ? Boolean(previewSrc) : motion === "slideshow" && Boolean(previewSrc || sprite);
+    React.useEffect(() => {
+      const parent = anchor.current?.parentElement;
+      if (!animated || !parent) { setTarget(null); return undefined; }
+      // Stash's card can render after this effect; wait for its image.
+      const find = () => setTarget(parent.querySelector(".scene-card-preview"));
+      find();
+      if (!window.MutationObserver) return undefined;
+      const observer = new window.MutationObserver(find);
+      observer.observe(parent, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    }, [animated, scene?.id]);
+    const visible = useSleekVisible(target, animated);
+    const playing = useVideoSlot(visible && motion === "all");
+    const marker = React.createElement("span", { ref: anchor, hidden: true });
+    if (!target || !visible) return marker;
+    const layer = motion === "slideshow"
+      ? React.createElement(SceneSlideshow, { previewSrc, sprite, stagger, slides, pace })
+      : playing && React.createElement("video", { className: "curator-sleek-video", src: previewSrc, ref: keepPreviewMuted, muted: true, loop: true, playsInline: true, autoPlay: true, preload: "auto" });
+    return React.createElement(React.Fragment, null, marker, layer && ReactDOM.createPortal(React.createElement("span", { className: "curator-detailed-motion", "aria-hidden": "true" }, layer), target));
+  }
+
+  function SleekFrame({ cardRef, className = "", style, attrs, hoverId, href, external = false, image, previewSrc, sprite = null, title, badge, score, overlays, meta, people, reason, keepMeta = false, quick = null, progress = 0, actions, status, renderWhy, renderSheet }) {
+    const [preview, setPreview] = React.useState(false);
+    const [why, setWhy] = React.useState(false);
+    const [sheet, setSheet] = React.useState(false);
+    const [node, setNode] = React.useState(null);
+    const [scrub, setScrub] = React.useState(null);
+    const [hoverMode] = useDisplayPref("hover");
+    const [motion] = useDisplayPref("motion");
+    const [slides] = useDisplayPref("slides");
+    const [pace] = useDisplayPref("pace");
+    const [stagger] = React.useState(() => sleekStagger++);
+    const video = React.useRef(null);
+    // Motion is an explicit choice in the menu, so it runs even when the device
+    // asks for reduced motion; the slides then cut without fading or zooming.
+    const animated = motion === "all" ? Boolean(previewSrc) : motion === "slideshow" && Boolean(previewSrc || sprite);
+    const visible = useSleekVisible(node, animated);
+    const scrubbing = preview && hoverMode === "scrub";
+    // Scrub seeks the preview (sharper); sprite frames only without one.
+    const frames = useSceneSprite(sprite, scrubbing && !previewSrc);
+    const playing = useVideoSlot(visible && motion === "all");
+    const setRef = React.useCallback((value) => {
+      setNode(value);
+      if (typeof cardRef === "function") cardRef(value);
+      else if (cardRef) cardRef.current = value;
+    }, [cardRef]);
+    const videoRef = React.useCallback((value) => { keepPreviewMuted(value); video.current = value; }, []);
+    // Scrub: the pointer's position across the card picks the moment in the
+    // preview, which samples the whole scene.
+    function onScrub(event) {
+      const player = video.current;
+      const box = event.currentTarget.getBoundingClientRect();
+      const fraction = clamp01((event.clientX - box.left) / Math.max(1, box.width));
+      setScrub(fraction);
+      if (player && Number.isFinite(player.duration) && player.duration > 0) player.currentTime = fraction * player.duration;
+    }
+    // Without a preview, Scrub steps through the sprite's frames instead.
+    const scrubFrame = scrubbing && frames && scrub !== null ? frames.frames[Math.min(frames.frames.length - 1, Math.floor(scrub * frames.frames.length))] : null;
+    const showVideo = previewSrc && !(scrubbing && frames) && (preview || playing);
+    const more = (extra) => React.createElement("button", { type: "button", className: extra, "aria-label": `Details: ${title}`, title: "Details", onClick: () => setSheet(true) }, "⋯");
+    return React.createElement("article", {
+      ref: setRef,
+      className: `curator-sleek-card scene-card${quick ? " has-quick" : ""}${playing && !preview ? " is-playing" : ""} ${className}`.trim(),
+      style,
+      ...attrs,
+      onMouseMove: scrubbing ? onScrub : undefined,
+      onMouseEnter: () => {
+        if (hoverId != null) announcePageChatHover(hoverId);
+        if (previewSrc && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) setPreview(true);
+      },
+      onMouseLeave: () => { if (hoverId != null) announcePageChatHover(null); setPreview(false); setScrub(null); },
+    },
+      React.createElement("a", { className: "curator-sleek-media", "aria-label": title, ...sleekLinkProps(href, external) },
+        image?.src
+          ? React.createElement("img", { key: image.key, className: "scene-card-image", src: image.src, onError: image.onError, alt: "", loading: "lazy" })
+          : React.createElement("span", { className: "scene-card-image curator-sleek-placeholder" }),
+        visible && motion === "slideshow" && !preview && React.createElement(SceneSlideshow, { previewSrc, sprite, stagger, slides, pace }),
+        scrubFrame && React.createElement("span", { className: "curator-sleek-slides is-scrub", "aria-hidden": "true" }, React.createElement("i", { className: "is-on", style: spriteFrameStyle(frames, scrubFrame) })),
+        showVideo && React.createElement("video", { key: scrubbing ? "scrub" : "play", className: "curator-sleek-video", src: previewSrc, ref: videoRef, muted: true, loop: !scrubbing, playsInline: true, autoPlay: !scrubbing, preload: "auto",
+          // The pointer can move before the preview loads; catch up once it has.
+          onLoadedMetadata: scrubbing ? (event) => { if (scrub !== null) event.currentTarget.currentTime = scrub * event.currentTarget.duration; } : undefined }),
+        scrubbing && scrub !== null && React.createElement("span", { className: "curator-sleek-scrub", "aria-hidden": "true" }, React.createElement("i", { style: { left: `${Math.round(scrub * 100)}%` } }))),
+      badge,
+      score && React.createElement("span", { className: "curator-sleek-score", title: score.title }, score.text,
+        React.createElement("i", { "aria-hidden": "true", style: { "--v": `${Math.round(clamp01(score.fraction) * 100)}%` } })),
+      overlays,
+      React.createElement("div", { className: "card-section curator-sleek-copy" },
+        React.createElement("h3", { className: "card-section-title" }, title),
+        // keepMeta (Find): studio and date stay put, everywhere; the
+        // performers get a line of their own on hover instead of replacing them.
+        keepMeta
+          ? [meta && React.createElement("p", { key: "meta", className: "curator-sleek-meta is-kept" }, meta),
+            people && React.createElement("p", { key: "people", className: "curator-sleek-meta curator-sleek-people" }, people)]
+          : (meta || people) && React.createElement("p", { className: `curator-sleek-meta${meta && people ? " has-people" : ""}` },
+            React.createElement("span", { className: "is-meta" }, meta || people),
+            meta && people && React.createElement("span", { className: "is-people" }, people)),
+        reason && (renderWhy
+          ? React.createElement("button", { type: "button", className: "curator-sleek-reason", title: "Why this?", "aria-expanded": why, onClick: () => setWhy(!why) }, reason)
+          : React.createElement("span", { className: "curator-sleek-reason" }, reason))),
+      progress > 0.02 && React.createElement("span", { className: "curator-sleek-progress", style: { width: `${Math.round(progress * 100)}%` } }),
+      React.createElement("div", { className: "curator-sleek-actions" }, actions, renderSheet && more("curator-sleek-actions-more")),
+      quick
+        ? React.createElement("div", { className: "curator-sleek-quick" }, quick, renderSheet && more("curator-sleek-quick-more"))
+        : renderSheet && more("curator-sleek-more"),
+      status && React.createElement("small", { className: "curator-sleek-status", role: "status", key: status }, status),
+      why && renderWhy && renderWhy({ className: "curator-sleek-why", onClose: () => setWhy(false) }),
+      sheet && renderSheet && renderSheet(() => setSheet(false))
+    );
+  }
+
+  // The scene's sprite sheet and its index, from Stash's scene paths (keyed
+  // by file hash). A missing sheet just leaves the card still.
+  function sleekSprite(scene) {
+    return scene?.paths?.sprite && scene?.paths?.vtt ? { image: scene.paths.sprite, vtt: scene.paths.vtt } : null;
+  }
+  // A recommendation (or a library Find result) as a Sleek card.
+  function SleekCard({ item, scene, slate, onRemove, onReaction, evidenceScenes, enterIndex = 0, movement = null, score = null, laneLabel: laneName = null, trackImpression = true }) {
+    const card = React.useRef(null);
+    const [leaving, setLeaving] = React.useState(false);
+    const leaveTimer = React.useRef(0);
+    React.useEffect(() => () => clearTimeout(leaveTimer.current), []);
+    const leave = onRemove && ((sceneId, info) => {
+      setLeaving(true);
+      leaveTimer.current = setTimeout(() => onRemove(sceneId, info), reducedMotion() ? 0 : CARD_LEAVE_MS);
+    });
+    const feedback = useSceneFeedback(item, leave, onReaction);
+    useQualifiedImpression(card, trackImpression ? item : null);
+    const laneLabel = laneName || (item.source_lane === "score_review" ? "Sentiment review" : (laneByValue.get(item.source_lane)?.label || item.source_lane));
+    const title = scene?.title || `Scene ${item.scene_id}`;
+    const reason = cardReason(item, scene)?.teaser || "";
+    const meta = sleekMeta(scene);
+    const people = sleekPeople(scene);
+    const duration = Number(scene?.files?.[0]?.duration) || 0;
+    const progress = duration > 0 ? clamp01((Number(scene?.resume_time) || 0) / duration) : 0;
+    const appeal = formatAppealValue(item.appeal);
+    const href = `/scenes/${item.scene_id}`;
+    const image = { src: scene?.paths?.screenshot || `/scene/${item.scene_id}/screenshot` };
+    const badge = sleekBadge(`curator-lane-${item.source_lane}`, laneLabel, `Selected from ${laneLabel}`);
+    const renderWhy = ({ className, onClose }) => React.createElement(SleekWhy, { item, scene, evidenceScenes, className, onClose });
+    return React.createElement(SleekFrame, {
+      cardRef: card,
+      className: `curator-card-enter curator-source-${item.source_lane}${leaving ? " curator-card-leaving" : ""}`,
+      style: { "--curator-enter-i": Math.min(Math.max(0, enterIndex), CARD_ENTER_STAGGER_MAX) },
+      attrs: { "data-endless-item": String(item.scene_id), onClickCapture: (event) => rememberRecommendationOrigin(event, item, slate) },
+      hoverId: item.scene_id, href, image, previewSrc: scene?.paths?.preview, sprite: sleekSprite(scene), title, badge,
+      score: score || { text: appeal, fraction: item.appeal, title: `Appeal ${appeal}` },
+      overlays: movement && React.createElement(MovementBadge, { movement }),
+      meta, people, reason, progress,
+      actions: React.createElement(SleekReactions, { feedback }),
+      status: feedback.message,
+      renderWhy,
+      renderSheet: (onClose) => React.createElement(SleekSheet, { title, href, image, badge, meta, people, reason, renderWhy, status: feedback.message, onClose },
+        scene && React.createElement(SleekRating, { scene }),
+        React.createElement("a", { className: "btn btn-light curator-sleek-sheet-play", href }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Play"),
+        React.createElement(SleekReactions, { feedback, labels: true, className: "curator-sleek-sheet-actions", onSent: (type) => { if (type !== "thumb_up") onClose(); } })),
+    });
   }
 
   function WeeklyRecap({ recap, now, onHide }) {
@@ -5478,7 +6223,6 @@
   }
 
   const UNDO_TOAST_MS = 6000;
-  const TONIGHT_DEAL_MS = 420;
 
   // What the undo toast says after a removing reaction.
   const FEEDBACK_UNDO_TEXT = {
@@ -5742,7 +6486,104 @@
       views.map((value) => React.createElement(Button, {
         key: value, variant: view === value ? "primary" : "secondary",
         "aria-pressed": view === value, onClick: () => onChange(value),
-      }, value[0].toUpperCase() + value.slice(1)))
+      }, viewLabel(value)))
+    );
+  }
+  // View and order behind one button, so the lane bar stays on one row.
+  // Card size: one width for every grid and view, so switching views keeps
+  // the layout. Shared through storage and a window event so Recommendations
+  // and Find stay in step.
+  const CARD_SIZE_EVENT = "stash-curator:card-size";
+  // On a phone the width barely changes, so the size picks a column count
+  // instead: the largest size shows one card across, the smallest four.
+  function phoneColumns(size) {
+    if (size >= 20) return 1;
+    if (size >= 14) return 2;
+    if (size >= 12) return 3;
+    return 4;
+  }
+  function readCardSize() {
+    try {
+      const stored = Number(window.localStorage.getItem(CARD_SIZE_STORAGE_KEY));
+      return stored >= CARD_SIZE_MIN && stored <= CARD_SIZE_MAX ? stored : CARD_SIZE_DEFAULT;
+    } catch {
+      return CARD_SIZE_DEFAULT;
+    }
+  }
+  function useCardSize() {
+    const [size, setSize] = React.useState(readCardSize);
+    React.useEffect(() => {
+      const update = () => setSize(readCardSize());
+      window.addEventListener(CARD_SIZE_EVENT, update);
+      return () => window.removeEventListener(CARD_SIZE_EVENT, update);
+    }, []);
+    function change(value) {
+      setSize(value);
+      try { window.localStorage.setItem(CARD_SIZE_STORAGE_KEY, String(value)); } catch {
+        // Storage can be unavailable; the change still applies this session.
+      }
+      window.dispatchEvent(new Event(CARD_SIZE_EVENT));
+    }
+    return [size, change];
+  }
+  // The slider follows the finger at once; the grid (every card on the page)
+  // resizes at most once per frame, so dragging stays smooth on a phone.
+  function DisplaySize() {
+    const [size, change] = useCardSize();
+    const [draft, setDraft] = React.useState(null);
+    const frame = React.useRef(0);
+    React.useEffect(() => () => cancelAnimationFrame(frame.current), []);
+    function onChange(event) {
+      const value = Number(event.target.value);
+      setDraft(value);
+      cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(() => { change(value); setDraft(null); });
+    }
+    return React.createElement("label", { className: "curator-display-size" },
+      React.createElement("span", null, "Size"),
+      React.createElement("input", { type: "range", className: "curator-range", min: CARD_SIZE_MIN, max: CARD_SIZE_MAX, step: 1, value: draft ?? size, "aria-label": "Card size", onChange }));
+  }
+  const DISPLAY_CHOICE_LABELS = {
+    motion: ["Motion", { still: "Still", slideshow: "Slideshow", all: "All" }, { still: "Screenshots only.", slideshow: "Each card shows moments from across its scene.", all: "Every visible card plays its preview." }],
+    slides: ["Slides", { fade: "Fade", pan: "Pan", cut: "Cut", live: "Live" }, { fade: "Crossfade with a slight zoom.", pan: "Drift slowly across each moment.", cut: "Hard cuts, no movement.", live: "Each moment plays its short clip, then fades to the next." }],
+    pace: ["Pace", { slow: "Slow", medium: "Medium", fast: "Fast" }, { slow: "About 5 seconds a moment.", medium: "About 3 seconds a moment.", fast: "Under 2 seconds a moment." }],
+    text: ["Text", { card: "On card", hover: "On hover" }, { card: "Title, details and reason on the image.", hover: "Just the image; the text shows on hover." }],
+    hover: ["Hover", { play: "Play", scrub: "Scrub" }, { play: "Hovering a card plays its preview.", scrub: "Move the pointer across a card to skim through the scene." }],
+  };
+  function DisplayChoice({ name }) {
+    const [value, change] = useDisplayPref(name);
+    const [label, names, hints] = DISPLAY_CHOICE_LABELS[name];
+    return React.createElement("div", { className: "curator-display-choice" },
+      React.createElement("span", null, label),
+      React.createElement("div", { className: "btn-group", role: "group", "aria-label": label },
+        DISPLAY_PREFS[name].map((option) => React.createElement(Button, { key: option, size: "sm", variant: value === option ? "primary" : "secondary", "aria-pressed": value === option, title: hints[option], onClick: () => change(option) }, names[option]))));
+  }
+  // View, size and (for Recommendations) order, in one menu on every page.
+  // Motion applies to Gallery and Detailed; Gallery adds Text and Hover.
+  function DisplayMenu({ view, diversityEnabled, children }) {
+    const [motion] = useDisplayPref("motion");
+    const moving = view === "sleek" || view === "cards";
+    const name = viewLabel(view);
+    const summary = diversityEnabled === null || diversityEnabled === undefined ? name : `${name} · ${diversityEnabled ? "Balanced" : "Score-first"}`;
+    // The options open leftward from the button; near the left edge (as in
+    // Performer Hunt's toolbar) they would leave the screen, so open rightward.
+    function place(event) {
+      const menu = event.currentTarget;
+      menu.classList.remove("is-left");
+      if (!menu.open) return;
+      const options = menu.querySelector(".curator-display-options");
+      if (options && options.getBoundingClientRect().left < 8) menu.classList.add("is-left");
+    }
+    return React.createElement("details", { className: "curator-display-menu", onToggle: place, onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }, onKeyDown: (event) => { if (event.key === "Escape") { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } } },
+      React.createElement("summary", { className: "btn btn-sm btn-secondary", title: "View and order", "aria-label": `View and order: ${summary}` }, React.createElement(FontAwesomeIcon, { icon: faThLarge, "aria-hidden": "true" }), React.createElement("span", null, summary)),
+      React.createElement("div", { className: "curator-display-options" }, children,
+        view === "sleek" && React.createElement(DisplayChoice, { name: "text" }),
+        moving && React.createElement(DisplayChoice, { name: "motion" }),
+        moving && motion !== "still" && reducedMotion() && React.createElement("small", { className: "curator-display-note" }, "Your device asks for reduced motion, so slides change without fading or zooming."),
+        moving && motion === "slideshow" && React.createElement(DisplayChoice, { name: "slides" }),
+        moving && motion === "slideshow" && React.createElement(DisplayChoice, { name: "pace" }),
+        view === "sleek" && React.createElement(DisplayChoice, { name: "hover" }),
+        React.createElement(DisplaySize))
     );
   }
   function ThumbnailTile({ entry }) {
@@ -5860,7 +6701,7 @@
     return JSON.stringify([identity, cachedConfigUpdatedAtMs, first.model_id, first.mood_id, first.config_updated_at_ms, first.page_size, first.fetched_at_ms, first.total,
       first.items.map((item) => item.id || item.scene_id || item.entity_id)]);
   }
-  function EndlessFindResults({ first, page = 1, pageSize, cacheKey, clientItems = null, loadPage, renderPage, metadata = false }) {
+  function EndlessFindResults({ first, page = 1, pageSize, cacheKey, clientItems = null, loadPage, renderPage, metadata = false, tiles = false }) {
     const initial = React.useRef(readEndlessCache(cacheKey));
     const clientBatch = (number) => ({ ...first, page: number, items: clientItems.slice((number - 1) * pageSize, number * pageSize), has_more: number * pageSize < clientItems.length });
     const [pages, setPages] = React.useState(() => initial.current?.pages || [clientItems ? clientBatch(page) : { ...first, page }]);
@@ -5957,7 +6798,7 @@
       if (pages[0].page > page) observer.observe(before.current);
       return () => observer.disconnect();
     }, [pages, loading, ready, restoring, error]);
-    return React.createElement("div", { ref: root, className: "curator-grid curator-endless-results curator-find-endless" },
+    return React.createElement("div", { ref: root, className: `curator-grid curator-endless-results curator-find-endless${tiles ? " curator-grid-tiles" : ""}` },
       pages[0].page > page && React.createElement("div", { ref: before }, React.createElement(Button, { disabled: loading || restoring || !ready, onClick: () => more(-1) }, "Load earlier results")),
       pages.map((batch) => React.createElement("div", { key: batch.page, "data-endless-page": batch.page }, renderPage(clientItems ? clientBatch(batch.page) : batch, markReady))),
       error && React.createElement("div", { role: "alert", className: "alert alert-danger" }, error),
@@ -5992,7 +6833,7 @@
       if (event.target.closest("a")) sessionStorage.setItem(ORIGIN_KEY, JSON.stringify({ scene_id: entry.scene_id, impression_id: entry.item.impression_id, lane: entry.slate.lane, impression_position: entry.item.position, model_id: entry.slate.model_id }));
     } }, React.createElement(thumbnails ? ThumbnailTile : PreviewTile, { entry, index }));
   }
-  function EndlessRecommendations({ slate, visibleItems, scenes, lane, filters, thumbnails, cards = false, onRestart, onRemove, onReaction, movement = null }) {
+  function EndlessRecommendations({ slate, visibleItems, scenes, lane, filters, thumbnails, cards = false, sleek = false, lead = null, leadId = null, onRestart, onRemove, onReaction, movement = null }) {
     // Key by the lane the slate was served for: on a lane switch this renders
     // once with the new lane prop but the previous lane's slate, and keying by
     // the prop saved those items as the new lane's restore point.
@@ -6155,8 +6996,11 @@
     }, [lastPage, startPage, loading, error, restoring, entries]);
     const range = virtualWallRange(entries.length, geometry.columns, geometry.rowHeight, geometry.top, geometry.viewportHeight);
     return React.createElement("div", { style: { position: "relative", paddingTop: startPage > slate.page ? "2.5rem" : 0 } },
-      cards ? React.createElement("section", { ref: root, className: "curator-grid curator-endless-cards", "aria-label": "Recommendations" },
-        entries.map((entry, index) => React.createElement(RecommendationCard, { key: String(entry.scene_id), item: entry.item, scene: entry.scene, slate: entry.slate, onRemove, onReaction, enterIndex: index % (entry.slate.page_size || 20), movement: movement?.scenes.get(String(entry.scene_id)) || null }))
+      cards ? React.createElement("section", { ref: root, className: `curator-grid curator-endless-cards${sleek ? " curator-grid-tiles" : ""}`, "aria-label": "Recommendations" },
+        [
+          ...(lead && startPage === slate.page ? [lead] : []),
+          ...(lead && startPage === slate.page && leadId ? entries.filter((entry) => String(entry.scene_id) !== leadId) : entries).map((entry, index) => React.createElement(sleek ? SleekCard : RecommendationCard, { key: String(entry.scene_id), item: entry.item, scene: entry.scene, slate: entry.slate, onRemove, onReaction, enterIndex: index % (entry.slate.page_size || 20), movement: movement?.scenes.get(String(entry.scene_id)) || null })),
+        ]
       ) : React.createElement("div", { ref: root, style: { position: "relative", height: range.height }, "aria-label": "Recommendations" },
         React.createElement("div", { ref: grid, className: "curator-preview-wall", style: { position: "absolute", top: range.offset, width: "100%" } },
           entries.slice(range.first, range.last).map((entry, index) => React.createElement(EndlessRecommendationTile, { key: String(entry.scene_id), entry, index, thumbnails, seen: seen.current }))
@@ -6343,6 +7187,7 @@
       scene
         ? React.createElement(SceneCard, { scene, curatorAppeal: item.appeal })
         : React.createElement("div", { className: "curator-card-placeholder" }, `Scene ${item.scene_id}`),
+      scene && React.createElement(DetailedMotion, { scene }),
       React.createElement(
         "div",
         { className: "curator-card-body" },
@@ -6724,7 +7569,7 @@
       return React.createElement("span", { className: "curator-chips" }, ...chips);
     }
 
-  function SimilarLibraryResults({ result, entityType, findView, wall, endless, onRemove, onReaction, onReady }) {
+  function SimilarLibraryResults({ result, entityType, findView, endless, onRemove, onReaction, onReady }) {
     const { SceneCard, PerformerCard } = Api.components;
     const items = result.items || [];
     const ids = items.map((item) => item.entity_id);
@@ -6735,13 +7580,20 @@
     React.useEffect(() => { if (!ids.length || (!query.loading && !query.error && query.data)) onReady?.(result.page); }, [result.page, query.loading, query.error, query.data, onReady]);
     if (query.error) return React.createElement("div", { className: "alert alert-danger", role: "alert" }, "Could not load library details. ", React.createElement(Button, { size: "sm", onClick: () => query.refetch() }, "Retry details"));
     if (query.loading) return React.createElement("div", { className: "curator-loading", role: "status" }, "Loading library details…");
-    if (entityType === "scene" && (findView === "thumbnails" || wall)) return React.createElement(PreviewWall, { entries: items.flatMap((item) => {
-      const scene = entities.get(String(item.entity_id));
-      return scene ? [{ scene_id: item.entity_id, scene, affinity: (item.appeal * 2) - 1, lane: "similar" }] : [];
-    }), thumbnails: findView === "thumbnails" });
-    return React.createElement("div", { className: `curator-grid${endless && findView === "cards" ? " curator-endless-cards" : ""}` }, items.map((item) => {
+    const sleek = entityType === "scene" && findView === "sleek";
+    return React.createElement("div", { className: `curator-grid${findView !== "cards" ? " curator-grid-tiles" : ""}${endless && findView !== "thumbnails" ? " curator-endless-cards" : ""}` }, items.map((item) => {
       const entity = entities.get(String(item.entity_id));
       if (!entity) return null;
+      if (sleek) {
+        const appeal = (item.appeal * 2) - 1;
+        return React.createElement(SleekCard, {
+          key: item.entity_id, scene: entity, evidenceScenes: entities, onRemove, onReaction,
+          item: { ...item, scene_id: item.entity_id, impression_id: result.impression_id, source_lane: "similar" },
+          slate: { lane: "similar", impression_id: result.impression_id, model_id: result.model_id },
+          laneLabel: "Similar", trackImpression: false,
+          score: { text: formatAppealValue(appeal), fraction: item.appeal, title: `Similarity ${Number(item.similarity).toFixed(2)} · Appeal ${formatSigned(appeal)}` },
+        });
+      }
       if (entityType === "performer" && findView === "thumbnails") return React.createElement(FindThumbnail, { key: item.entity_id, image: entity.image_path, title: entity.name || String(item.entity_id), href: `/performers/${item.entity_id}`, kind: "performer", external: false });
       const feedbackItem = { ...item, scene_id: item.entity_id, impression_id: result.impression_id };
       const body = React.createElement("div", { className: "curator-card-body" }, React.createElement("div", { className: "curator-card-details" }, React.createElement(EvidenceScore, { descriptionContent: entityType === "scene" && entity.details && React.createElement("p", { className: "card-section curator-card-description curator-card-description-local" }, entity.details), actionsContent: entityType === "scene" && React.createElement(React.Fragment, null, React.createElement(LocalRatingPanel, { sceneId: item.entity_id }), React.createElement(Feedback, { item: feedbackItem, onRemove, onReaction })), scoreHeadline: entityType === "scene" ? null : "Appeal", scoreHeadlineValue: entityType === "scene" ? null : formatAppealValue((item.appeal * 2) - 1), scoreHeadlineBar: entityType === "scene" ? null : scoreBar((item.appeal * 2) - 1, true), evidenceContent: item.explanation ? React.createElement(ExplanationView, { explanation: item.explanation, item }) : React.createElement(React.Fragment, null, entityType === "scene" && React.createElement(FindSceneReason, { item }), relationshipChips(item)), scoreBarContent: null, scoreLabel: "Similarity", scoreSummary: item.similarity.toFixed(2), scoreContent: React.createElement("p", null, `Similarity ${item.similarity.toFixed(2)} (0..1) · Appeal ${formatSigned((item.appeal * 2) - 1)} (−1..1)`) })));
@@ -6749,7 +7601,7 @@
       function rememberOrigin(event) {
         if (event.target.closest("a")) sessionStorage.setItem(ORIGIN_KEY, JSON.stringify({ scene_id: item.entity_id, impression_id: result.impression_id, lane: "similar", impression_position: item.position, model_id: result.model_id }));
       }
-      return React.createElement("article", { key: item.entity_id, className: "curator-card curator-compact-card", onClickCapture: rememberOrigin, onMouseEnter: () => announcePageChatHover(item.entity_id), onMouseLeave: () => announcePageChatHover(null) }, React.createElement(SceneCard, { scene: entity, curatorAppeal: (item.appeal * 2) - 1 }), body);
+      return React.createElement("article", { key: item.entity_id, className: "curator-card curator-compact-card", onClickCapture: rememberOrigin, onMouseEnter: () => announcePageChatHover(item.entity_id), onMouseLeave: () => announcePageChatHover(null) }, React.createElement(SceneCard, { scene: entity, curatorAppeal: (item.appeal * 2) - 1 }), React.createElement(DetailedMotion, { scene: entity }), body);
     }));
   }
 
@@ -6820,20 +7672,14 @@
     const [filtersOpen, setFiltersOpen] = React.useState(false);
     const [whisparrEnabled, setWhisparrEnabled] = React.useState(false);
     const [followUps, setFollowUps] = React.useState([]);
-    const [wall, setWall] = React.useState(readWallMode);
-    function toggleWall() {
-      setWall((value) => {
-        const next = !value;
-        writeWallMode(next);
-        return next;
-      });
-    }
     const codeVersionRef = React.useRef("");
     const [findView, changeFindView] = useFindView();
     // Deck covers Stash-box scenes only; elsewhere a stored "deck" shows cards.
     const deck = findView === "deck" && source === "stashdb" && entityType === "scene";
-    const gridView = findView === "thumbnails" ? "thumbnails" : "cards";
-    const endless = endlessSetting && (gridView === "thumbnails" || source !== "library" || entityType !== "scene" || !wall);
+    // Gallery: scenes get the Gallery card, performers their image tiles.
+    const gridView = findView === "sleek" ? (entityType === "scene" ? "sleek" : "thumbnails") : "cards";
+    const endless = endlessSetting;
+    const similarView = deck ? "deck" : findView === "sleek" ? "sleek" : "cards";
     useCuratorActivity("similar", loading, "Finding close matches…");
     const sceneSearch = GQL.useFindScenesQuery({
       variables: { filter: { q: search, per_page: 8 } },
@@ -6981,8 +7827,8 @@
     const chatFeed = React.useMemo(() => chatKey && pageChatSimilarFeed(chatKey, { source, entityType, seedId: selected?.id, items }), [chatKey]);
     usePageChatFeed("similar", chatFeed);
     function renderSimilarPage(batch, onReady) {
-      if (source === "library") return React.createElement(SimilarLibraryResults, { result: batch, entityType, findView: gridView, wall, endless, onRemove: removeSimilar, onReaction: showFollowUp, onReady });
-      return React.createElement("div", { className: `curator-grid curator-external-grid${endless && gridView === "cards" ? " curator-endless-cards" : ""}` }, batch.items.map((item) => React.createElement(ExternalCard, { key: item.id, item, kind: entityType, gender, thumbnails: gridView === "thumbnails", onShortlist: shortlistExternal, onDismiss: externalDismissals.dismiss, dismissal: externalDismissals.dismissals[item.id], followUp: externalDismissals.followUpFor(item.id), sweep: externalDismissals.sweep, onShowScenes: (item) => location.assign(`/plugins/stash-curator?view=hunt&performer=${item.id}&label=${encodeURIComponent(item.payload?.name || "")}`), onWhisparr: sendWhisparr, whisparrEnabled })));
+      if (source === "library") return React.createElement(SimilarLibraryResults, { result: batch, entityType, findView: gridView, endless, onRemove: removeSimilar, onReaction: showFollowUp, onReady });
+      return React.createElement("div", { className: `curator-grid curator-external-grid${gridView !== "cards" ? " curator-grid-tiles" : ""}${endless && gridView !== "thumbnails" ? " curator-endless-cards" : ""}` }, batch.items.map((item) => React.createElement(ExternalCard, { key: item.id, item, kind: entityType, gender, thumbnails: gridView === "thumbnails", sleek: gridView === "sleek", onShortlist: shortlistExternal, onDismiss: externalDismissals.dismiss, dismissal: externalDismissals.dismissals[item.id], followUp: externalDismissals.followUpFor(item.id), sweep: externalDismissals.sweep, onShowScenes: (item) => location.assign(`/plugins/stash-curator?view=hunt&performer=${item.id}&label=${encodeURIComponent(item.payload?.name || "")}`), onWhisparr: sendWhisparr, whisparrEnabled })));
     }
     return React.createElement(
       "section",
@@ -7005,7 +7851,7 @@
         source === "stashdb" && React.createElement(Button, { className: "curator-include-owned", size: "sm", variant: includeOwned ? "primary" : "secondary", "aria-pressed": includeOwned, title: `Include ${entityType}s already in your library so the remote ranking can be compared with the local search`, "aria-label": includeOwned ? `Hide library ${entityType}s` : `Include library ${entityType}s`, onClick: () => updateUrl((s) => ({ ...s, includeOwned: !s.includeOwned, page: 1, excludedIds: [] })) }, "Local"),
         React.createElement(Button, { size: "sm", variant: filtersOpen ? "primary" : "secondary", "aria-expanded": filtersOpen, onClick: () => setFiltersOpen((value) => !value) }, React.createElement(FontAwesomeIcon, { icon: faFilter }), " Filters", activeFilterCount > 0 && React.createElement("span", { className: "curator-filter-count" }, activeFilterCount)),
         !deck && source === "stashdb" && entityType === "scene" && externalDismissals.sweepToggle(),
-        React.createElement(RecommendationViewSelector, { label: "Find view", views: source === "library" && entityType === "scene" ? ["cards", "thumbnails", "wall"] : source === "stashdb" && entityType === "scene" ? ["cards", "thumbnails", "deck"] : ["cards", "thumbnails"], view: deck ? "deck" : gridView === "thumbnails" ? "thumbnails" : source === "library" && entityType === "scene" && wall ? "wall" : "cards", onChange: (value) => { changeFindView(value === "thumbnails" || value === "deck" ? value : "cards"); if (wall !== (value === "wall")) toggleWall(); } }),
+        React.createElement(DisplayMenu, { view: similarView, diversityEnabled: null }, React.createElement(RecommendationViewSelector, { label: "Find view", views: source === "stashdb" && entityType === "scene" ? ["sleek", "cards", "deck"] : ["sleek", "cards"], view: similarView, onChange: changeFindView })),
         React.createElement(SavedFilters, { scope: "similar", current: { gender, favoriteOnly, hidePhashMatches, includeTags, excludeTags, performers: filterPerformers, studios: filterStudios, excludeStudios: filterExcludeStudios, minimum: minimumSimilarity }, onApply: applySaved })
       ),
       filtersOpen && React.createElement(FilterBar, {
@@ -7038,7 +7884,7 @@
       followUps.slice(-1).map((followUp) => React.createElement(SceneReasonFollowUp, { key: followUp.scene_id, followUp, onDismiss: () => setFollowUps((current) => current.filter((item) => item.scene_id !== followUp.scene_id)) })),
       result && deck && !loading && React.createElement(TriageDeck, { key: requestKey, first: result, clientItems: externalItems, gender, whisparrEnabled, onWhisparr: sendWhisparr, onItemChange: patchExternal }),
       result && !deck && (endless
-        ? !loading && React.createElement(EndlessFindResults, { key: requestKey, cacheKey: endlessBatchKey(result, ["similar", continuationRequest.current, gridView, wall, pageSize]), first: result, page, pageSize: source === "stashdb" ? pageSize : result.page_size || pageSize, clientItems: source === "stashdb" ? externalItems : null, metadata: source === "library", loadPage: (nextPage) => operation({ ...continuationRequest.current, page: nextPage }, 30000), renderPage: renderSimilarPage })
+        ? !loading && React.createElement(EndlessFindResults, { tiles: gridView !== "cards", key: requestKey, cacheKey: endlessBatchKey(result, ["similar", continuationRequest.current, gridView, pageSize]), first: result, page, pageSize: source === "stashdb" ? pageSize : result.page_size || pageSize, clientItems: source === "stashdb" ? externalItems : null, metadata: source === "library", loadPage: (nextPage) => operation({ ...continuationRequest.current, page: nextPage }, 30000), renderPage: renderSimilarPage })
         : renderSimilarPage({ ...result, page, items })),
       result && !deck && source === "stashdb" && entityType === "scene" && externalDismissals.sweepBar(!endless),
       result && !deck && !endless && React.createElement(Pager, { page, total: source === "stashdb" ? externalItems.length : result.total, pageSize: source === "stashdb" ? pageSize : result.page_size, hasMore: source === "stashdb" ? page * pageSize < externalItems.length : result.has_more, loading, onPage: changePage, label: "Similar pages" })
@@ -7655,7 +8501,9 @@
     const [findView, changeFindView] = useFindView();
     const deckAvailable = entityType === "scene" || entityType === "hunt";
     const deck = deckAvailable && findView === "deck";
-    const gridView = findView === "thumbnails" ? "thumbnails" : "cards";
+    // Gallery: scenes get the Gallery card, performers their image tiles.
+    const gridView = findView === "sleek" ? (deckAvailable ? "sleek" : "thumbnails") : "cards";
+    const menuView = deck ? "deck" : findView === "sleek" ? "sleek" : "cards";
     const continuationRequest = React.useRef(null);
     React.useEffect(() => {
       let active = true;
@@ -7773,9 +8621,9 @@
     const chatFeed = React.useMemo(() => chatKey && pageChatExpandFeed(chatKey, entityType, hunting ? data : { items: chatItems }), [chatKey]);
     usePageChatFeed(huntOnly ? "hunt" : "expand", chatFeed);
     function renderExpandPage(batch) {
-      return React.createElement("div", { className: `curator-grid curator-external-grid${endless && gridView === "cards" ? " curator-endless-cards" : ""}` }, batch.items.map((item) => {
+      return React.createElement("div", { className: `curator-grid curator-external-grid${gridView !== "cards" ? " curator-grid-tiles" : ""}${endless && gridView !== "thumbnails" ? " curator-endless-cards" : ""}` }, batch.items.map((item) => {
         const kind = entityType === "shortlist" ? item.entity_type : entityType === "hunt" ? "scene" : entityType;
-        return React.createElement(ExternalCard, { key: `${kind}-${item.id}`, item, kind, gender, thumbnails: gridView === "thumbnails", onShortlist: shortlist, onDismiss: listView ? undefined : externalDismissals.dismiss, dismissal: externalDismissals.dismissals[item.id], followUp: externalDismissals.followUpFor(item.id), sweep: listView ? undefined : externalDismissals.sweep, onShowScenes: showPerformerScenes, onWhisparr: sendWhisparr, whisparrEnabled });
+        return React.createElement(ExternalCard, { key: `${kind}-${item.id}`, item, kind, gender, thumbnails: gridView === "thumbnails", sleek: gridView === "sleek", onShortlist: shortlist, onDismiss: listView ? undefined : externalDismissals.dismiss, dismissal: externalDismissals.dismissals[item.id], followUp: externalDismissals.followUpFor(item.id), sweep: listView ? undefined : externalDismissals.sweep, onShowScenes: showPerformerScenes, onWhisparr: sendWhisparr, whisparrEnabled });
       }));
     }
     const pager = data?.ready && !endless && !deck && React.createElement(Pager, { page, total: entityType === "hunt" ? huntItems.length : data.total, pageSize: entityType === "hunt" ? pageSize : data.page_size, hasMore: entityType === "hunt" ? huntHasMore : data.has_more, loading, onPage: (value) => updateUrl((s) => ({ ...s, page: value })), label: entityType === "hunt" ? "Performer Hunt pages" : entityType === "shortlist" ? "Shortlist pages" : "Expand pages" });
@@ -7786,11 +8634,11 @@
       React.createElement(
         "div",
         { className: "curator-expand-toolbar" },
-        React.createElement(RecommendationViewSelector, { view: deck ? "deck" : gridView, onChange: changeFindView, views: deckAvailable ? ["cards", "thumbnails", "deck"] : ["cards", "thumbnails"], label: "Find view" }),
         !huntOnly && React.createElement("div", { className: "btn-group", role: "group", "aria-label": "Explore external content" }, [["scene", "Scenes", faPlayCircle], ["performer", "Performers", faUser]].map(([value, label, icon]) => React.createElement(Button, { key: value, size: "sm", variant: entityType === value ? "primary" : "secondary", onClick: () => updateUrl((s) => ({ ...s, entityType: value, performerId: null })) }, React.createElement(FontAwesomeIcon, { icon }), ` ${label}`))),
         !huntOnly && React.createElement(Button, { className: "curator-shortlist-tab", size: "sm", variant: entityType === "shortlist" ? "primary" : "secondary", onClick: () => updateUrl((s) => ({ ...s, entityType: "shortlist", performerId: null })) }, React.createElement(FontAwesomeIcon, { icon: faList }), " Shortlist"),
         entityType === "scene" && React.createElement("label", { className: "curator-toolbar-select" }, React.createElement(FontAwesomeIcon, { icon: faSortAmountDown }), React.createElement("select", { value: sort, onChange: (event) => updateUrl((s) => ({ ...s, page: 1, sort: event.target.value })), "aria-label": "Sort Expand results" }, React.createElement("option", { value: "match" }, "Best match"), React.createElement("option", { value: "newest" }, "Newest"))),
         !listView && React.createElement(Button, { size: "sm", variant: filtersOpen ? "primary" : "secondary", "aria-expanded": filtersOpen, onClick: () => setFiltersOpen((value) => !value) }, React.createElement(FontAwesomeIcon, { icon: faFilter }), " Filters", activeFilterCount > 0 && React.createElement("span", { className: "curator-filter-count" }, activeFilterCount)),
+        React.createElement(DisplayMenu, { view: menuView, diversityEnabled: null }, React.createElement(RecommendationViewSelector, { view: menuView, onChange: changeFindView, views: deckAvailable ? ["sleek", "cards", "deck"] : ["sleek", "cards"], label: "Find view" })),
         !deck && !listView && entityType !== "performer" && externalDismissals.sweepToggle(),
         entityType === "hunt" && React.createElement(SavedFilters, { scope: "hunt", current: { hidePhashMatches, includeTags, excludeTags, studios, excludeStudios }, onApply: (value) => { updateUrl((s) => ({ ...s, page: 1, hidePhashMatches: value.hidePhashMatches !== false, includeTags: value.includeTags || [], excludeTags: value.excludeTags || [], studios: value.studios || [], excludeStudios: value.excludeStudios || [] })); setFilterVersion((count) => count + 1); } }),
         !listView && entityType !== "hunt" && React.createElement(SavedFilters, { scope: "expand", current: { gender, favoriteOnly, hidePhashMatches, includeTags, excludeTags, performers, studios, excludeStudios, minimum: minimumScore }, onApply: applySaved }),
@@ -7846,7 +8694,7 @@
       pager,
       data?.ready && deck && !loading && React.createElement(TriageDeck, { key: JSON.stringify([entityType, sort, performerId, favoriteOnly, hidePhashMatches, gender, filterVersion, version, page, huntPerformer?.id, huntView, huntSort]), first: data, clientItems: entityType === "hunt" ? huntItems : null, loadPage: (nextPage) => operation({ ...continuationRequest.current, page: nextPage }), gender, whisparrEnabled, onWhisparr: sendWhisparr, onItemChange: patchItem }),
       data?.ready && !deck && (endless
-        ? !loading && React.createElement(EndlessFindResults, { key: JSON.stringify([entityType, sort, performerId, favoriteOnly, hidePhashMatches, hideDismissed, hideWhisparr, gender, filterVersion, version, page, huntPerformer?.id, huntView, huntSort, pageSize]), cacheKey: endlessBatchKey(data, ["expand", continuationRequest.current, gridView, huntView, huntSort, pageSize]), first: data, page, pageSize: entityType === "hunt" ? pageSize : data.page_size || pageSize, clientItems: entityType === "hunt" ? huntItems : null, loadPage: (nextPage) => operation({ ...continuationRequest.current, page: nextPage }), renderPage: renderExpandPage })
+        ? !loading && React.createElement(EndlessFindResults, { tiles: gridView !== "cards", key: JSON.stringify([entityType, sort, performerId, favoriteOnly, hidePhashMatches, hideDismissed, hideWhisparr, gender, filterVersion, version, page, huntPerformer?.id, huntView, huntSort, pageSize]), cacheKey: endlessBatchKey(data, ["expand", continuationRequest.current, gridView, huntView, huntSort, pageSize]), first: data, page, pageSize: entityType === "hunt" ? pageSize : data.page_size || pageSize, clientItems: entityType === "hunt" ? huntItems : null, loadPage: (nextPage) => operation({ ...continuationRequest.current, page: nextPage }), renderPage: renderExpandPage })
         : renderExpandPage({ ...data, items: visibleItems })),
       data?.ready && !deck && !listView && entityType !== "performer" && externalDismissals.sweepBar(!endless),
       pager
@@ -8643,7 +9491,7 @@
     );
   }
 
-  function CuratorControls({ onRefresh, theme, onToggleTheme, cardSize, onChangeCardSize, onOpenManage, manageDescription }) {
+  function CuratorControls({ onRefresh, theme, onToggleTheme, onOpenManage, manageDescription }) {
     const routeLocation = useLocation();
     const { status, error: statusError, refresh: refreshStatus } = useCuratorStatus();
     const health = status?.health || null;
@@ -8785,29 +9633,6 @@
           healthTrigger
         )
       : healthTrigger;
-    // Native disclosure works with keyboard/touch and on cold loads before
-    // Stash registers HoverPopover.
-    const cardSizeControl = onChangeCardSize && React.createElement(
-      "details",
-      { className: "curator-card-size-trigger" },
-      React.createElement("summary", { className: "curator-icon-button btn btn-sm", title: `Card size (${cardSize}rem)`, "aria-label": `Adjust card size: ${cardSize}rem` }, React.createElement(FontAwesomeIcon, { icon: faThLarge })),
-      React.createElement(
-        "div",
-        { className: "curator-card-size-panel" },
-        React.createElement("div", { className: "curator-card-size-head" }, React.createElement("label", { htmlFor: "curator-card-size-input" }, "Card size"), React.createElement("span", null, `${cardSize}rem`)),
-        React.createElement("input", {
-          id: "curator-card-size-input",
-          type: "range",
-          className: "curator-range",
-          min: CARD_SIZE_MIN,
-          max: CARD_SIZE_MAX,
-          step: 1,
-          value: cardSize,
-          "aria-label": "Card size",
-          onChange: (event) => onChangeCardSize(Number(event.target.value)),
-        })
-      )
-    );
     return React.createElement(
       React.Fragment,
       null,
@@ -8820,7 +9645,6 @@
           { className: "curator-task-buttons" },
           React.createElement(Button, { className: "curator-icon-button", size: "sm", title: manageDescription || "Manage — settings, tasks, taste profile, backups, and diagnostics.", "aria-label": "Open Manage", onClick: onOpenManage }, React.createElement(FontAwesomeIcon, { icon: faWrench })),
           React.createElement(Button, { className: "curator-icon-button", size: "sm", title: theme === "light" ? "Switch to dark theme" : "Switch to light theme", "aria-label": theme === "light" ? "Switch to dark theme" : "Switch to light theme", onClick: onToggleTheme }, React.createElement(FontAwesomeIcon, { icon: theme === "light" ? faMoon : faSun })),
-          cardSizeControl
         )
       ),
       setupChecklist,
@@ -10456,23 +11280,9 @@
         return next;
       });
     }
-    const [cardSize, setCardSize] = React.useState(() => {
-      try {
-        const stored = Number(window.localStorage.getItem(CARD_SIZE_STORAGE_KEY));
-        return stored >= CARD_SIZE_MIN && stored <= CARD_SIZE_MAX ? stored : CARD_SIZE_DEFAULT;
-      } catch {
-        return CARD_SIZE_DEFAULT;
-      }
-    });
-    function changeCardSize(value) {
-      setCardSize(value);
-      try {
-        window.localStorage.setItem(CARD_SIZE_STORAGE_KEY, String(value));
-      } catch {
-        // localStorage can be unavailable (private browsing); the change
-        // still works for the session, it just won't persist.
-      }
-    }
+    const [cardSize] = useCardSize();
+    const [motion] = useDisplayPref("motion");
+    const [textMode] = useDisplayPref("text");
 
     React.useEffect(() => {
       setFollowUps([]);
@@ -10685,9 +11495,15 @@
       }
     }
 
+    // For You opens on the current pick, as the first cell of the card grid.
+    // The top pick leads the grid; the grid leaves it out so it never appears twice.
+    const sleek = recommendationView === "sleek";
+    const tonight = lane === "for_you" && !togetherMode && visibleItems.length > 0
+      && React.createElement(TonightsPick, { key: "tonight", item: visibleItems[0], scenes, sleek });
+    const tonightId = tonight ? String(visibleItems[0].scene_id) : null;
     return React.createElement(
       "main",
-      { className: "curator-page container-fluid", "data-theme": theme, style: { "--curator-card-min-width": `${cardSize}rem` } },
+      { className: `curator-page container-fluid curator-motion-${motion} curator-text-${textMode}`, "data-theme": theme, style: { "--curator-card-min-width": `${cardSize}rem`, "--curator-phone-columns": phoneColumns(cardSize) } },
       roulette && React.createElement(RoulettePlayer, { session: roulette, onClose: closeRoulette }),
       React.createElement(
         "header",
@@ -10717,9 +11533,12 @@
             })
           )
         ),
-        React.createElement(CuratorControls, { onRefresh: refresh, theme, onToggleTheme: toggleTheme, cardSize, onChangeCardSize: changeCardSize, onOpenManage: () => openManage(currentSection || MAINTENANCE_ITEMS[0].value), manageDescription: MANAGE_NAV_ITEM.description })
+        React.createElement(CuratorControls, { onRefresh: refresh, theme, onToggleTheme: toggleTheme, onOpenManage: () => openManage(currentSection || MAINTENANCE_ITEMS[0].value), manageDescription: MANAGE_NAV_ITEM.description })
       ),
       laneByValue.has(lane) && React.createElement(
+        "div",
+        { className: "curator-lane-bar" },
+        React.createElement(
         "div",
         { className: "curator-lane-switcher", role: "tablist", "aria-label": "Recommendation lane" },
         LANES.map((laneItem) => React.createElement(
@@ -10739,6 +11558,34 @@
           React.createElement("span", { className: "curator-lane-card-name" }, laneItem.label),
           React.createElement("span", { className: "curator-lane-card-desc" }, laneItem.description)
         ))
+        ),
+        React.createElement(
+          "div",
+          { className: "curator-view-actions" },
+          laneByValue.has(lane) && slate && React.createElement(Button, { size: "sm", variant: "primary", disabled: loading || queueStarting || !resolved || !visibleItems.length || slate.lane !== lane, onClick: () => { setQueueStarting(true); startLanePlaylist(slate, visibleItems, slateFilters, history).catch((failure) => setError(failure.message)).finally(() => setQueueStarting(false)); }, title: `Queue the top ${LANE_QUEUE_SIZE} recommendations from this lane in Stash's player` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), queueStarting ? " Starting…" : " Play lane"),
+          laneByValue.has(lane) && slate && React.createElement(Button, { className: "curator-roulette-launch", size: "sm", variant: "secondary", disabled: loading || !resolved || !visibleItems.length || slate.lane !== lane, onClick: () => setRoulette(createRouletteSession(slate, visibleItems, slateFilters, scenes)), title: "Spin for a recommendation from this lane" }, React.createElement(FontAwesomeIcon, { icon: faDice, "aria-hidden": "true" }), " Roulette"),
+          laneByValue.has(lane) && slate && React.createElement(Button, { className: "curator-rotate-button", size: "sm", variant: "secondary", disabled: loading || !slate.items.length, onClick: showSomethingElse, "aria-busy": rotatingLane === lane, title: "Show me something else", "aria-label": "Show me something else" }, React.createElement(FontAwesomeIcon, { icon: faSync, className: rotatingLane === lane ? "curator-rotate-icon-spinning" : "curator-rotate-icon" }), " ", rotatingLane === lane ? "Finding…" : "New picks"),
+          laneByValue.has(lane) && React.createElement(MoodMenu, { moods, moodID, disabled: !configReady, onSelect: selectMood, onManage: () => openManage("settings") }),
+          React.createElement(DisplayMenu, { view: recommendationView, diversityEnabled },
+            React.createElement(RecommendationViewSelector, { view: recommendationView, views: ["sleek", "cards"], onChange: changeRecommendationView }),
+            laneByValue.has(lane) && diversityEnabled !== null && React.createElement(
+            Button,
+            {
+              className: "curator-diversity-toggle",
+              size: "sm",
+              variant: diversityEnabled ? "primary" : "secondary",
+              disabled: diversitySaving,
+              "aria-pressed": diversityEnabled,
+              "aria-label": diversityEnabled ? "Disable recommendation variety" : "Enable recommendation variety",
+              title: diversityEnabled ? "Switch to the model's score-first order" : "Vary performers, studios, and similar content",
+              onClick: toggleDiversity,
+            },
+            React.createElement(FontAwesomeIcon, { icon: faBalanceScale }),
+            diversityEnabled ? " Balanced" : " Score-first"
+          )
+          ),
+          laneByValue.has(lane) && React.createElement(Button, { size: "sm", variant: filtersOpen ? "primary" : "secondary", "aria-expanded": filtersOpen, onClick: () => setFiltersOpen((value) => !value) }, React.createElement(FontAwesomeIcon, { icon: faFilter }), " Filters", activeSlateFilterCount > 0 && React.createElement("span", { className: "curator-filter-count" }, activeSlateFilterCount))
+        )
       ),
       FIND_SECTION_VALUES.has(lane) && React.createElement(
         "div",
@@ -10760,61 +11607,49 @@
           React.createElement("span", { className: "curator-lane-card-desc" }, section.description)
         ))
       ),
-      laneOption && lane !== "curate" && React.createElement(
+      laneByValue.has(lane) && React.createElement(
+        "div",
+        { className: "curator-view-guidance curator-lane-guidance" },
+        React.createElement(
+          "div",
+          { className: "curator-view-copy" },
+          React.createElement(
+            "div",
+            { className: "curator-view-line" },
+            React.createElement("span", null, laneOption.description),
+            slate && React.createElement(
+              "span",
+              { className: "curator-view-line-stats", role: "status" },
+              ` · ${slate.total} in rotation`,
+              lastSyncAtMs && ` · refreshed ${formatTimeAgo(lastSyncAtMs)}`,
+              rotationMessage && ` · ${rotationMessage}`
+            ),
+            React.createElement(
+              "details",
+              { className: "curator-view-help" },
+              React.createElement(
+                "summary",
+                { "aria-label": "What do Appeal and Rank mean?", title: "What do Appeal and Rank mean?" },
+                React.createElement(FontAwesomeIcon, { icon: faCircleQuestion })
+              ),
+              React.createElement("p", null, "Appeal is the model's estimate of how much you'll like a scene, on a −1..1 scale. Rank in this lane is relative to the lane's best — 1.00 is the top of the lane, so it measures ordering utility, not probability. A scene can rank high while its appeal is moderate: rank includes recency and cooldown, appeal is how much you'd like it now.")
+            )
+          ),
+          React.createElement(LanePageChat, { lane, slate, items: visibleItems })
+        )
+      ),
+      laneOption && lane !== "curate" && !laneByValue.has(lane) && React.createElement(
         "div",
         { className: "curator-view-guidance" },
         React.createElement(
           "div",
           { className: "curator-view-copy" },
-          React.createElement("h1", null, laneByValue.has(lane) ? "Recommendations" : laneOption.label),
-          laneByValue.has(lane) && React.createElement(LanePageChat, { lane, slate, items: visibleItems }),
+          React.createElement("h1", null, laneOption.label),
           FIND_SECTION_VALUES.has(lane) && React.createElement(FindPageChat, { view: lane }),
-          React.createElement("p", null, laneOption.description),
-          laneByValue.has(lane) && React.createElement(
-            "details",
-            { className: "curator-view-help" },
-            React.createElement(
-              "summary",
-              { "aria-label": "What do Appeal and Rank mean?", title: "What do Appeal and Rank mean?" },
-              React.createElement(FontAwesomeIcon, { icon: faCircleQuestion })
-            ),
-            React.createElement("p", null, "Appeal is the model's estimate of how much you'll like a scene, on a −1..1 scale. Rank in this lane is relative to the lane's best — 1.00 is the top of the lane, so it measures ordering utility, not probability. A scene can rank high while its appeal is moderate: rank includes recency and cooldown, appeal is how much you'd like it now.")
-          ),
-          laneByValue.has(lane) && slate && React.createElement(
-            "p",
-            { className: "curator-view-stats", role: "status" },
-            `${slate.total} in rotation`,
-            lastSyncAtMs && ` · Model refreshed ${formatTimeAgo(lastSyncAtMs)}`,
-            rotationMessage && ` · ${rotationMessage}`
-          )
-        ),
-        React.createElement(
-          "div",
-          { className: "curator-view-actions" },
-          laneByValue.has(lane) && slate && React.createElement(Button, { size: "sm", variant: "primary", disabled: loading || queueStarting || !resolved || !visibleItems.length || slate.lane !== lane, onClick: () => { setQueueStarting(true); startLanePlaylist(slate, visibleItems, slateFilters, history).catch((failure) => setError(failure.message)).finally(() => setQueueStarting(false)); }, title: `Queue the top ${LANE_QUEUE_SIZE} recommendations from this lane in Stash's player` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), queueStarting ? " Starting…" : " Play lane"),
-          laneByValue.has(lane) && slate && React.createElement(Button, { className: "curator-roulette-launch", size: "sm", variant: "secondary", disabled: loading || !resolved || !visibleItems.length || slate.lane !== lane, onClick: () => setRoulette(createRouletteSession(slate, visibleItems, slateFilters, scenes)), title: "Spin for a recommendation from this lane" }, React.createElement(FontAwesomeIcon, { icon: faDice, "aria-hidden": "true" }), " Roulette"),
-          laneByValue.has(lane) && React.createElement(MoodMenu, { moods, moodID, disabled: !configReady, onSelect: selectMood, onManage: () => openManage("settings") }),
-          laneByValue.has(lane) && diversityEnabled !== null && React.createElement(
-            Button,
-            {
-              className: "curator-diversity-toggle",
-              size: "sm",
-              variant: diversityEnabled ? "primary" : "secondary",
-              disabled: diversitySaving,
-              "aria-pressed": diversityEnabled,
-              "aria-label": diversityEnabled ? "Disable recommendation variety" : "Enable recommendation variety",
-              title: diversityEnabled ? "Switch to the model's score-first order" : "Vary performers, studios, and similar content",
-              onClick: toggleDiversity,
-            },
-            React.createElement(FontAwesomeIcon, { icon: faBalanceScale }),
-            diversityEnabled ? " Balanced" : " Score-first"
-          ),
-          laneByValue.has(lane) && slate && React.createElement(Button, { className: "curator-rotate-button", size: "sm", variant: "secondary", disabled: loading || !slate.items.length, onClick: showSomethingElse, "aria-busy": rotatingLane === lane, title: "Show me something else", "aria-label": "Show me something else" }, React.createElement(FontAwesomeIcon, { icon: faSync, className: rotatingLane === lane ? "curator-rotate-icon-spinning" : "curator-rotate-icon" }), " ", rotatingLane === lane ? "Finding…" : "New picks"),
-          laneByValue.has(lane) && React.createElement(RecommendationViewSelector, { view: recommendationView, onChange: changeRecommendationView }),
-          laneByValue.has(lane) && React.createElement(Button, { size: "sm", variant: filtersOpen ? "primary" : "secondary", "aria-expanded": filtersOpen, onClick: () => setFiltersOpen((value) => !value) }, React.createElement(FontAwesomeIcon, { icon: faFilter }), " Filters", activeSlateFilterCount > 0 && React.createElement("span", { className: "curator-filter-count" }, activeSlateFilterCount)),
-          configReady && laneByValue.has(lane) && React.createElement(SavedFilters, { scope: "recommendations", current: { includeTags: filterIncludeTags, excludeTags: filterExcludeTags, performers: filterPerformers, studios: filterStudios, excludeStudios: filterExcludeStudios, gender: filterGender }, onApply: applySavedSlateFilters })
+          React.createElement("p", null, laneOption.description)
         )
       ),
+      configReady && laneByValue.has(lane) && filtersOpen && React.createElement(SavedFilters, { scope: "recommendations", current: { includeTags: filterIncludeTags, excludeTags: filterExcludeTags, performers: filterPerformers, studios: filterStudios, excludeStudios: filterExcludeStudios, gender: filterGender }, onApply: applySavedSlateFilters }),
       laneByValue.has(lane) && filtersOpen && React.createElement(FilterBar, {
         variant: "recommendations",
         entityType: "scene",
@@ -10845,19 +11680,18 @@
         React.createElement(
           React.Fragment,
           null,
-          lane === "for_you" && !togetherMode && React.createElement(WelcomeBack, { items: visibleItems.slice(0, 5), scenes }),
+          lane === "for_you" && !togetherMode && React.createElement(WelcomeBack, { items: visibleItems.slice(0, 1), scenes, pick: false }),
           movement && !movementDismissed && React.createElement(MovementBanner, { movement, onDismiss: () => setMovementDismissed(true) }),
           visibleItems.length === 0 && (togetherMode
             ? React.createElement("div", { className: "alert alert-info" }, React.createElement("p", null, "No recommendations match Mood mode in this lane."))
             : React.createElement(LaneEmpty, { lane, onOpenLane: openView, onRebuild: () => runTask("Rebuild recommendation model") })),
           endless
-            ? resolved && React.createElement(EndlessRecommendations, { key: `${slate.impression_id}:${recommendationView}`, slate, visibleItems, scenes, lane, filters: slateFilters, thumbnails: recommendationView === "thumbnails", cards: recommendationView === "cards", onRestart: refresh, onRemove: remove, onReaction: showFollowUp, movement })
-            : recommendationView !== "cards"
-              ? React.createElement(RecommendationWall, { visibleItems, scenes, lane, thumbnails: recommendationView === "thumbnails" })
+            ? resolved && React.createElement(EndlessRecommendations, { key: `${slate.impression_id}:${recommendationView}`, slate, visibleItems, scenes, lane, filters: slateFilters, lead: tonight, leadId: tonightId, cards: true, sleek, onRestart: refresh, onRemove: remove, onReaction: showFollowUp, movement })
             : React.createElement(
               "section",
-              { className: "curator-grid", role: "tabpanel", "aria-live": "polite" },
-              visibleItems.map((item, index) => React.createElement(RecommendationCard, { key: `${item.impression_id}:${item.scene_id}`, item, scene: scenes.get(String(item.scene_id)), slate, onRemove: remove, onReaction: showFollowUp, enterIndex: index, movement: movement?.scenes.get(String(item.scene_id)) || null }))
+              { className: `curator-grid${sleek ? " curator-grid-tiles" : ""}`, role: "tabpanel", "aria-live": "polite" },
+              page === 1 && tonight,
+              (page === 1 && tonightId ? visibleItems.filter((item) => String(item.scene_id) !== tonightId) : visibleItems).map((item, index) => React.createElement(sleek ? SleekCard : RecommendationCard, { key: `${item.impression_id}:${item.scene_id}`, item, scene: scenes.get(String(item.scene_id)), slate, onRemove: remove, onReaction: showFollowUp, enterIndex: index, movement: movement?.scenes.get(String(item.scene_id)) || null }))
             ),
           !endless && React.createElement(Pager, { page, total: slate.total, pageSize: slate.page_size, hasMore: slate.has_more, loading, onPage: setPage, label: `${laneOption.label} pages` })
         )
@@ -14767,10 +15601,11 @@
     const lastTab = tabs?.lastElementChild;
     const controls = tabs?.closest(".curator-navigation")?.nextElementSibling;
     if (lastTab) lines.push({ text: lastTab.getBoundingClientRect(), blockers: controls ? [controls.getBoundingClientRect()] : [] });
-    const heading = copy.querySelector("h1, h2");
+    // A lane's one-line guidance stands in for a heading.
+    const heading = copy.querySelector("h1, h2, .curator-view-line");
     if (heading) {
       const actions = copy.parentElement?.querySelector(".curator-view-actions");
-      lines.push({ text: pageChatTextBox(heading), blockers: actions ? [...actions.children].map((child) => child.getBoundingClientRect()) : [] });
+      lines.push({ text: pageChatTextBox(heading, heading.querySelector(".curator-view-help summary")), blockers: actions ? [...actions.children].map((child) => child.getBoundingClientRect()) : [] });
     }
     return { box: copy, edge: Math.min(document.documentElement.clientWidth, page.getBoundingClientRect().right) - 16, lines, heading: heading?.getBoundingClientRect() || null };
   }
@@ -14795,9 +15630,12 @@
     if (!host) return null;
     return { box: host, edge: host.getBoundingClientRect().right, lines: [], heading: (host.previousElementSibling || host).getBoundingClientRect() };
   }
-  function pageChatTextBox(element) {
+  // Up to `end` when given: a closed popover after it still has a box in
+  // Chrome, which would stretch the line downward.
+  function pageChatTextBox(element, end = null) {
     const range = document.createRange();
     range.selectNodeContents(element);
+    if (end) range.setEndAfter(end);
     return range.getBoundingClientRect();
   }
   // `lines` is how many lines a comment may wrap to in a slot of its own.
