@@ -16,13 +16,17 @@ const context = {
   Button: "button", ButtonGroup: "group",
 };
 vm.runInNewContext(source.slice(source.indexOf("  const FIND_VIEW_KEY"), source.indexOf("  function readRecommendationView")), context);
-assert.equal(context.useFindView()[0], "cards");
+assert.equal(context.useFindView()[0], "sleek", "Sleek is the default Find view");
+context.useFindView()[1]("cards");
+assert.equal(context.useFindView()[0], "cards", "a stored choice of the standard cards is kept");
+// A saved Thumbnails choice becomes Gallery with the text on hover.
 context.useFindView()[1]("thumbnails");
-assert.equal(state, "thumbnails");
-assert.equal(context.useFindView()[0], "thumbnails");
+assert.equal(context.useFindView()[0], "sleek");
+assert.equal(storage.get("stash-curator:find-view:v1"), "sleek");
+assert.equal(storage.get("stash-curator:text:v1"), "hover");
 assert.equal(storage.get("stash-curator:recommendation-view:v1"), undefined);
 context.window.localStorage = { getItem: () => { throw Error("blocked"); }, setItem: () => { throw Error("blocked"); } };
-assert.equal(context.useFindView()[0], "cards");
+assert.equal(context.useFindView()[0], "sleek");
 context.useFindView()[1]("thumbnails");
 assert.equal(state, "thumbnails");
 
@@ -107,6 +111,7 @@ context.GQL = {
   useFindPerformersQuery: () => ({}),
 };
 context.performerNameFilter = () => ({});
+context.DetailedMotion = "motion";
 vm.runInNewContext(source.slice(source.indexOf("  function relationshipChips("), source.indexOf("  function SimilarityPanel(")), context);
 const localItem = { entity_id: "1", appeal: 0.9, similarity: 0.8, relationships: [], details: { shared_tags: [] }, explanation: { summary: "Shared evidence" } };
 const localCard = context.SimilarLibraryResults({ result: { page: 1, items: [localItem] }, entityType: "scene", findView: "cards" });

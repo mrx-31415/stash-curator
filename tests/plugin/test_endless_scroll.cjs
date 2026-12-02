@@ -199,6 +199,15 @@ const load = (tree) => tree.children[1].children.at(-1).props.onClick();
   assert.equal(cards.at(-1).props.slate.page, 2);
   assert.equal(cards.at(-1).props.item.impression_id, "second");
   assert.equal(tree.children[1].children.at(-1).children[0], "End of recommendations");
+  // Tonight's pick leads the grid, and the scene it shows is not repeated as a card.
+  props.lead = { type: "article", props: { key: "tonight" } };
+  props.leadId = "1";
+  tree = render();
+  const led = tree.children[0].children[0];
+  assert.equal(led[0], props.lead);
+  assert.equal(led.length, 121);
+  assert.ok(!led.slice(1).some((card) => card.props.item.scene_id === "1"));
+  delete props.lead; delete props.leadId;
   for (const hook of hooks) hook?.cleanup?.();
   // Restore a long card list around its visible scene without requesting earlier pages.
   context.clearEndlessCache();

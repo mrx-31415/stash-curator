@@ -32,15 +32,43 @@ excerpts. [Film credits and licenses]({{ '/curator/' | relative_url }}#tour).
 Cards are arranged as a slate. Curator avoids adjacent performer repetition and
 softly varies studios and content, so the page is not merely the top 20 scores.
 Previous and Next continue through that same ranked sequence, preserving earlier
-variety decisions. Use the **Balanced** button beside a recommendation lane's
-description to switch between varied and score-first order. This also updates
+variety decisions. Open the **Display** menu (it shows the current view and order,
+such as **Gallery · Balanced**) to switch between varied and score-first order. This also updates
 **Disable recommendation variety** in Curator's plugin settings. Paging uses the
 current model; new feedback, plays, filters, or a model update can change the results.
-Use the lane filters to narrow the selection. Choose **Cards** for feedback and
-explanations, **Thumbnails** for a compact grid of screenshots without text overlays,
-or **Wall** for muted playing previews. Thumbnails play a muted preview while hovered
-and restore the screenshot when the pointer leaves; touch devices show screenshots.
-The selected recommendation view is remembered in this browser.
+Use the lane filters to narrow the selection. The same menu picks the view:
+**Gallery** (the default) for image-first cards, or **Detailed** for feedback and
+explanations in full. The menu's **Size** slider sets the card width for every
+view and every Curator page, so switching views keeps the layout.
+**Motion** applies to both: **Still** (screenshots), **Slideshow** (each card shows
+moments from across its scene, taken from the scene's preview video), or **All**
+(every visible card plays its muted preview). Slideshow and All share a limit of 20
+previews open at once; further Slideshow cards use the smaller frames of the sprite
+sheet Stash generates for its scrubber. With Slideshow, **Slides** picks **Fade**
+(crossfade with a slight zoom), **Pan** (a slow drift across each moment), **Cut**
+(hard cuts) or **Live** (each moment plays its short clip, then fades to the next),
+and **Pace** picks **Slow**, **Medium** or **Fast**. On a Detailed card the motion stops on hover, where
+Stash's own preview takes over.
+Gallery also has **Text**: **On card**, or **On hover** for just the image until you
+point at it (the former Thumbnails view; with Motion **All** it is the former Wall).
+**Hover** chooses whether hovering a Gallery card plays its preview or lets you
+**Scrub**: move the pointer across the card to skim through the preview, which
+samples the whole scene. Scenes without a generated preview use the sprite frames
+for both; Stash-box results in Find stay still. If your device asks for reduced
+motion, the Motion you choose still runs, but slides change without fading, zooming
+or panning. A Thumbnails or Wall choice saved by an earlier version opens as
+Gallery with those settings.
+
+Gallery cards put the title, one line of studio, date and length, and Curator's
+reason on the image, with the lane and score in the top corners. When cards are small,
+a resting card shows only the title and one line, with the lane as a coloured dot;
+the reason appears on hover. On hover the
+preview plays, the studio line turns into the performers, and the score turns into
+three buttons: Useful, Not for me and Not now, followed by **⋯**. Click the reason to
+see why Curator picked the scene. **⋯** opens a sheet with the details, Why this?,
+your star rating, Play, and the same three reactions; on touch screens it is always
+shown. With Text **On hover**, the ⋯ button stays, so touch screens still reach the
+details. The selected recommendation view is remembered in this browser.
 Curator follows available theme colors and surfaces. With Sticky enabled, external
 scene cards also use its studio/date row, performer names, and tag pills. Other
 themes keep Curator's usual metadata layout. After updating, run **Refresh Expand
@@ -56,11 +84,9 @@ change in Appeal; hover it to see which answer moved it. This shows once per upd
 for updates in the last week, and **What changed** opens the full Impact report.
 For endless scrolling, enable **Virtual endless scrolling** under
 **Manage → Settings → Page settings**, alongside **Results per page** (or Curator's plugin settings).
-It is off by default. All three recommendation views then load the next ranked page
-about four screen heights before the bottom, one request at a time. Thumbnails also
-preload the next batch's screenshots at low priority; videos wait for hover.
-Thumbnails and Wall render only nearby rows. Cards use the browser's
-offscreen rendering support and stay mounted, preserving expanded panels and feedback
+It is off by default. Both recommendation views then load the next ranked page
+about four screen heights before the bottom, one request at a time. Cards use the
+browser's offscreen rendering support and stay mounted, preserving expanded panels and feedback
 state; loaded cards still occupy memory. Returning from another Stash page restores
 your position and nearby loaded batches in the same tab. Deep lists retain up to
 12 nearby batches; earlier results load as you scroll upward. Storage size limits
@@ -81,18 +107,20 @@ single refresh keeps the current cards in place.
 
 ### Welcome back and your week
 
-The top of **For You** greets you after time away. If you have been gone a couple
-of hours or more, tiles count what is new since your last visit in this browser:
-scenes added to your library, how many of them arrived from Whisparr, and model
-updates to your picks. Each tile opens the matching page.
+The top of **For You** greets you after time away with one line. If you have been
+gone a couple of hours or more, it counts what is new since your last visit in this
+browser: scenes added to your library, how many of them arrived from Whisparr, and
+model updates to your picks. Each count opens the matching page.
 
-Below them, one of For You's top five picks is dealt as a card with its reason;
-**Deal again** moves to the next one. **Your week with Curator** sums up the last
-seven days: Curator picks you watched and how many you rated 70 or higher (or gave a
-thumbs up), the minutes you watched from Curator each day, your best find (a pick
-from a studio you had not played before), and what you taught Curator through
-feedback and tag answers. Hide it with **×** until next week. All of this is read
-from Curator's own data and never leaves your machine.
+The same line shows **This week**: Curator picks you watched and how many you rated
+70 or higher (or gave a thumbs up). Click it for **Your week with Curator**: the
+minutes you watched from Curator each day, your best find (a pick from a studio you
+had not played before), and what you taught Curator through feedback and tag
+answers. Hide the line with **×**; the weekly summary stays hidden until next week.
+
+Your top pick leads the grid as a wide card with its reason, framed in all the
+lane colours. All of this
+is read from Curator's own data and never leaves your machine.
 
 In the first ten days of a month, **Your <month>, rewound** offers a short story
 about the month before: picks watched and time spent, your studio of the month, your
@@ -422,10 +450,20 @@ every card is blurred until you hover it.
 Find opens on Expand. Connect StashDB and refresh its candidate cache to see external
 leads; Similar also works with scenes already in your library.
 
-Choose **Cards** or **Thumbnails** in Expand, Similar, Performer Hunt, or Shortlist.
-Find remembers this choice separately from Recommendations. Thumbnails show only
-the image; switch to Cards for match details and actions. Library scene thumbnails
-play previews on hover; external results and performers show still images.
+Choose **Gallery** or **Detailed** from the **Display** menu in Expand,
+Similar, Performer Hunt, or Shortlist; it is the same menu, with the same Size slider,
+as in Recommendations. Find remembers this choice separately from Recommendations. Gallery, the
+default, is the same card as in Recommendations, with the studio in the top-left chip
+and the release date under the title. **Not now** and **Send to Whisparr** are one
+click away: on hover they appear as buttons along the bottom of the card, and on touch
+screens as round buttons on its right edge. Not interested (👎) and Shortlist sit top
+right on hover. The **⋯** sheet adds the scene's tags with Rate tags, and links to
+Stash-box and to your library copy. A second chip says whether the scene is in your
+library, already sent to Whisparr, shortlisted, a popularity wildcard, or one you hid
+earlier; a scene in Whisparr also has its Whisparr button lit (it can still resend).
+In Gallery, performers and the mixed Shortlist show as image tiles; switch to
+Detailed for match details in full. External results and performers show still
+images.
 
 Expand scenes, StashDB Similar scenes, and Performer Hunt also offer **Deck**. Deck shows
 one scene at a time so you can work through candidates quickly. It follows the view's
@@ -447,11 +485,10 @@ can still cancel it. **Undo** steps back one scene at a time and reverses that s
 dismissal or new shortlist entry.
 
 The **Virtual endless scrolling** switch in **Page settings** applies to Find too.
-Both Cards and Thumbnails load the next batch early as you approach the bottom.
+Both views load the next batch early as you approach the bottom.
 They restore your position and nearby batches when you return from another Stash page.
 Loaded cards retain their expanded controls while the browser skips offscreen
 rendering. Turn the switch off to use pagination.
-Library Similar's playing Wall keeps pagination to bound simultaneous videos.
 
 ### Expand
 

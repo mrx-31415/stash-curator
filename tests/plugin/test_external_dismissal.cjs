@@ -70,6 +70,9 @@ function harness() {
     faEyeSlash: "eye-slash",
     // Rendering helpers outside the loaded slices; createElement never calls them.
     EvidenceScore: "evidence", ExplanationView: "explanation", FindSceneReason: "reason", PerformerHuntLink: "hunt-link",
+    SleekFrame: "sleek-frame", SleekSheet: "sleek-sheet", SleekWhyPanel: "why-panel", RatingSection: "rating-section", faPlay: "play",
+    sleekBadge: (className, label) => ({ type: "sleek-badge", props: { className, label, children: [] } }),
+    sleekDate: (value) => value || "", formatAppealValue: (value) => Number(value).toFixed(2),
     formatSigned: String, scoreBar: () => null, utilityBar: () => null,
     libraries: { Bootstrap: { Overlay: "overlay", Popover: "popover" } },
     window: {},
@@ -186,6 +189,55 @@ function harness() {
   tree = hiddenCard("restored");
   assert.ok(!tree.props.className.includes("curator-external-hidden"));
   assert.ok(actionButton(tree, (node) => node.props["aria-label"] === "Not interested"));
+
+  // Sleek: the same Find actions on the shared Sleek frame. Not interested and
+  // Not now sit where a recommendation's reactions do, Shortlist after them.
+  const sleekRuntime = createRuntime();
+  app.context.React = sleekRuntime.React;
+  const sleekDismissed = [];
+  const sleekCard = (props) => sleekRuntime.render(() => app.context.ExternalCard({ item: { ...ITEM, payload: { ...ITEM.payload, release_date: "2026-11-14", duration: 1800 } }, kind: "scene", gender: "FEMALE", sleek: true, onDismiss: async (item, kind) => sleekDismissed.push([item.id, kind]), onShortlist: () => {}, ...props }));
+  tree = sleekCard({});
+  assert.equal(tree.type, "sleek-frame");
+  assert.equal(tree.props.meta, "2026-11-14 · 30 min", "the studio has its own chip");
+  const studioChip = nodes(tree.props.badge).find((node) => /is-studio/.test(node.props?.className || ""));
+  assert.equal(text(studioChip).trim(), "Local Studio");
+  assert.equal(tree.props.people, "Local Performer, Remote Only", "the performers follow the gender filter");
+  assert.equal(tree.props.external, true);
+  assert.equal(tree.props.keepMeta, true, "Find keeps studio and date visible");
+  const sleekButtons = (element) => nodes(element.type(element.props)).filter((node) => node.type === "button");
+  // Hover: 👎 and Shortlist up top; Not now and Whisparr in the quick row.
+  assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Not interested", "Shortlist"]);
+  assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Not now"]);
+  await sleekButtons(tree.props.quick)[0].props.onClick();
+  assert.deepEqual(sleekDismissed, [["ext-1", "not_now"]]);
+  // The sheet labels the same actions and closes after a dismissal.
+  let sheetClosed = 0;
+  const sheet = tree.props.renderSheet(() => { sheetClosed += 1; });
+  const sheetActions = nodes(sheet).find((node) => node.type === app.context.ExternalSleekActions);
+  const labelled = nodes(sheetActions.type(sheetActions.props)).filter((node) => node.type === "button");
+  assert.deepEqual(labelled.map((node) => text(node).trim()), ["Not interested", "Not now", "Shortlist"]);
+  labelled[0].props.onClick();
+  assert.equal(sheetClosed, 1);
+  // A scene hidden earlier offers Show again; one dismissed here becomes a
+  // Sleek-shaped stub with Undo outside the SFW-blurred card-section.
+  tree = sleekCard({ item: { ...ITEM, dismissed: "not_interested" } });
+  assert.ok(nodes(tree.props.badge).some((node) => node.props?.label === "Hidden"), "the status chip sits below the studio");
+  assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Shortlist"]);
+  assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Show again"]);
+  // With Whisparr wired up, it joins Not now in the quick row.
+  const withWhisparr = sleekCard({ onWhisparr: async () => ({ status: "sent" }), whisparrEnabled: true });
+  assert.deepEqual(sleekButtons(withWhisparr.props.quick).map((node) => node.props["aria-label"]), ["Not now", "Whisparr"]);
+  // Sent earlier: an In Whisparr chip, and the quick button lit but clickable.
+  const earlier = sleekCard({ item: { ...ITEM, in_whisparr: true }, onWhisparr: async () => ({ status: "sent" }), whisparrEnabled: true });
+  assert.ok(nodes(earlier.props.badge).some((node) => node.props?.label === "In Whisparr"));
+  const lit = sleekButtons(earlier.props.quick).find((node) => node.props["aria-label"] === "In Whisparr");
+  assert.match(lit.props.className, /is-on/);
+  assert.ok(!lit.props.disabled);
+  tree = sleekCard({ dismissal: "not_now" });
+  assert.match(tree.props.className, /curator-sleek-card scene-card curator-sleek-stub/);
+  const stubSection = nodes(tree).find((node) => node.props?.className === "card-section");
+  assert.ok(!nodes(stubSection).some((node) => node.type === "button"));
+  assert.ok(byText(tree, "Undo"));
 
   // The follow-up offers the scene's local performers, content tags, and
   // studio; Done sends them as one negative external reason answer.

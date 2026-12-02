@@ -634,6 +634,77 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
   overflow: hidden;
 }
 
+/* ---------- Recommendation lane bar: lane pills + lane actions ---------- */
+.curator-lane-bar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.35rem 0 0.4rem;
+}
+/* The pills keep their full width; the actions drop to a second row
+   before a pill is cut off, and the pills scroll only on a phone. */
+.curator-lane-bar .curator-lane-switcher {
+  flex: 0 1 auto;
+  min-width: min(100%, max-content);
+  gap: 0.4rem;
+  margin: 0;
+  min-width: 0;
+  padding: 0.1rem 0;
+  scrollbar-width: none;
+}
+.curator-lane-bar .curator-lane-card {
+  border-radius: 999px;
+  display: inline-flex;
+  gap: 0.4rem;
+  padding: 0.2rem 0.75rem 0.2rem 0.25rem;
+  white-space: nowrap;
+  width: auto;
+}
+.curator-lane-bar .curator-lane-card-icon { border-radius: 50%; font-size: 0.72rem; height: 1.5rem; width: 1.5rem; }
+.curator-lane-bar .curator-lane-card-name { font-size: 0.82rem; }
+.curator-lane-bar .curator-lane-card-desc { display: none; }
+.curator-lane-bar .curator-view-actions { flex: 0 1 auto; gap: 0.4rem; margin-left: auto; }
+.curator-lane-guidance { margin: 0 0 0.6rem; }
+.curator-view-line { color: var(--curator-text-muted); font-size: 0.8rem; }
+.curator-view-line-stats { color: var(--curator-text); font-weight: 600; }
+.curator-display-menu { position: relative; }
+.curator-display-menu summary { align-items: center; display: inline-flex; gap: 0.4rem; list-style: none; white-space: nowrap; }
+.curator-display-menu summary::-webkit-details-marker { display: none; }
+.curator-display-menu summary::after {
+  border-left: 0.25rem solid transparent;
+  border-right: 0.25rem solid transparent;
+  border-top: 0.3rem solid currentColor;
+  content: "";
+  margin-left: 0.25rem;
+}
+.curator-display-menu.is-left .curator-display-options { left: 0; right: auto; }
+.curator-display-choice { align-items: center; display: flex; gap: 0.6rem; width: 100%; }
+.curator-display-choice > span { color: var(--curator-text-muted); font-size: 0.8rem; min-width: 3.2rem; }
+.curator-display-note { color: var(--curator-text-muted); display: block; font-size: 0.75rem; max-width: 18rem; }
+.curator-display-size { align-items: center; display: flex; gap: 0.6rem; margin: 0; width: 100%; }
+.curator-display-size > span { color: var(--curator-text-muted); font-size: 0.8rem; }
+.curator-display-size .curator-range { flex: 1; min-width: 8rem; }
+.curator-display-options {
+  max-width: calc(100vw - 1.5rem);
+  background: var(--curator-surface-raised);
+  border: 1px solid var(--curator-border-strong);
+  border-radius: var(--curator-radius-sm);
+  box-shadow: var(--curator-shadow-sm);
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  margin-top: 0.35rem;
+  padding: 0.6rem;
+  position: absolute;
+  right: 0;
+  z-index: 30;
+}
+@media (max-width: 575.98px) {
+  .curator-lane-bar .curator-lane-switcher { flex-basis: 100%; margin: 0 -1rem; padding: 0.1rem 1rem; }
+  .curator-lane-bar .curator-view-actions { flex-basis: 100%; }
+}
+
 /* ---------- Find + Curate switchers (lane-style card tabs) ---------- */
 /* Both reuse the lane-card classes from the recommendation lane switcher
    above; the containers match the lane switcher's scrollable layout. */
@@ -1269,6 +1340,19 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
   width: 0.9rem;
 }
 
+/* The Display menu's Size slider: a taller hit area that keeps the touch
+   gesture (Firefox on Android otherwise scrolls the page instead of moving
+   the knob), a track that shows on dark themes, and the filled part in the
+   accent colour where the browser supports it. */
+.curator-page .curator-display-size .curator-range { height: 1.75rem; touch-action: none; }
+.curator-page .curator-display-size .curator-range::-webkit-slider-runnable-track { background: color-mix(in srgb, var(--curator-text) 32%, transparent); }
+.curator-page .curator-display-size .curator-range::-moz-range-track { background: color-mix(in srgb, var(--curator-text) 32%, transparent); }
+.curator-page .curator-display-size .curator-range::-moz-range-progress { background: var(--curator-accent); border-radius: var(--curator-radius-lg); height: 0.35rem; }
+@media (pointer: coarse) {
+  .curator-page .curator-display-size .curator-range::-webkit-slider-thumb { height: 1.35rem; margin-top: -0.5rem; width: 1.35rem; }
+  .curator-page .curator-display-size .curator-range::-moz-range-thumb { height: 1.35rem; width: 1.35rem; }
+}
+
 /* Sentiment slider (redesigned to match the GH #150 design mockup's
    .rs-track/.rs-stop/.rs-thumb, which the original native-<input>-styled
    version — round 15's specificity fix — never actually matched: that fix
@@ -1789,59 +1873,6 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
   text-align: right;
 }
 
-.curator-card-size-trigger {
-  position: relative;
-}
-
-.curator-card-size-trigger > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.curator-card-size-trigger > summary::-webkit-details-marker {
-  display: none;
-}
-
-.curator-card-size-trigger > summary:focus-visible {
-  outline: 2px solid var(--curator-accent);
-  outline-offset: 2px;
-}
-
-.curator-card-size-panel {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.4rem);
-  z-index: 20;
-  background: var(--curator-surface);
-  border: 1px solid var(--curator-border);
-  border-radius: var(--curator-radius);
-  box-shadow: var(--curator-shadow-lg);
-  color: var(--curator-text);
-  min-width: 11rem;
-  padding: 0.75rem 0.85rem;
-}
-
-.curator-card-size-head {
-  align-items: center;
-  display: flex;
-  font-size: 0.75rem;
-  justify-content: space-between;
-  margin-bottom: 0.5rem;
-}
-
-.curator-card-size-head label {
-  font-weight: 600;
-  margin: 0;
-}
-
-.curator-card-size-head span {
-  color: var(--curator-text-muted);
-}
-
-.curator-card-size-panel .curator-range {
-  width: 100%;
-}
-
 .curator-task-indicator {
   align-items: stretch;
   display: inline-flex;
@@ -2167,14 +2198,13 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
   color: var(--curator-text-muted);
 }
 
-/* --curator-card-min-width is set inline on .curator-page (see the header's
-   card-size button, CuratorPage's cardSize state) — Compact/Comfortable/
-   Spacious just change this one variable, cycling through 16rem/22rem/
-   28rem. */
+/* --curator-card-min-width is set inline on .curator-page from the Display
+   menu's Size slider. Every view's grid uses it, so cards, Sleek tiles,
+   thumbnails and the wall line up when switching. */
 .curator-grid {
   display: grid;
   gap: 0.8rem;
-  grid-template-columns: repeat(auto-fill, minmax(var(--curator-card-min-width, 22rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--curator-card-min-width, 14rem)), 1fr));
 }
 /* shortcut: loaded cards stay mounted to retain panels; use measured rows if retained card memory becomes a problem. */
 .curator-endless-cards > .curator-card {
@@ -2950,8 +2980,10 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
 }
 
 .curator-whisparr-logo img {
+  height: 100%;
   inset: 0;
   position: absolute;
+  width: 100%;
 }
 
 /* Marks a Find scene Curator has sent to Whisparr: the logo on a dark
@@ -3526,8 +3558,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 }
 .curator-preview-wall {
   display: grid;
-  gap: 0.6rem;
-  grid-template-columns: repeat(auto-fill, minmax(var(--curator-card-min-width, 22rem), 1fr));
+  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--curator-card-min-width, 14rem)), 1fr));
 }
 .curator-preview-tile {
   aspect-ratio: 16 / 9;
@@ -4920,22 +4952,26 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 /* Seen cards: dashed when the sweep would hide them, solid with the reason
    when it keeps them. The outline sits inside the card so the grid does not
    clip it. */
-.curator-external-card[data-curator-sweep] {
+.curator-external-card[data-curator-sweep],
+.curator-sleek-find[data-curator-sweep] {
   outline-offset: -2px;
   outline-width: 2px;
 }
 
-.curator-external-card[data-curator-sweep="hide"] {
+.curator-external-card[data-curator-sweep="hide"],
+.curator-sleek-find[data-curator-sweep="hide"] {
   outline-style: dashed;
   outline-color: var(--curator-insight-less);
 }
 
-.curator-external-card[data-curator-sweep="keep"] {
+.curator-external-card[data-curator-sweep="keep"],
+.curator-sleek-find[data-curator-sweep="keep"] {
   outline-style: solid;
   outline-color: var(--curator-hue-stretch);
 }
 
-.curator-external-card[data-curator-sweep="keep"]::after {
+.curator-external-card[data-curator-sweep="keep"]::after,
+.curator-sleek-find[data-curator-sweep="keep"]::after {
   content: attr(data-curator-sweep-reason);
   position: absolute;
   top: 0.5rem;
@@ -7053,64 +7089,494 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 }
 
 /* ---------- Motion: welcome back, tonight's pick and the week ---------- */
-.curator-welcome { display: grid; gap: 0.9rem; margin: 0.5rem 0 1rem; }
-.curator-welcome-head { margin: 0 0 0.5rem; }
-.curator-welcome-tiles { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
-.curator-welcome-tile {
-  animation: curator-card-enter 0.45s cubic-bezier(0.2, 1.3, 0.4, 1) both;
-  animation-delay: calc(var(--curator-enter-i, 0) * 70ms);
+.curator-welcome { display: grid; gap: 0.6rem; margin: 0 0 0.8rem; }
+.curator-welcome:empty { display: none; }
+/* One line: what's new, the week, and the pick where there is no card grid. */
+.curator-welcome-line {
+  align-items: center;
   background: var(--curator-surface);
   border: 1px solid var(--curator-border);
-  border-radius: var(--curator-radius-lg);
-  color: var(--curator-text);
-  display: grid;
-  gap: 0.2rem;
-  padding: 0.75rem 0.9rem;
-  text-decoration: none;
-  transition: transform 0.22s cubic-bezier(0.3, 1.4, 0.6, 1), border-color 0.2s, box-shadow 0.2s;
-}
-.curator-welcome-tile:hover { border-color: var(--curator-border-strong); box-shadow: var(--curator-card-shadow-lg); color: var(--curator-text); text-decoration: none; transform: translateY(-3px); }
-.curator-welcome-tile strong { color: var(--curator-accent); font-size: 1.8rem; font-variant-numeric: tabular-nums; line-height: 1; }
-.curator-welcome-tile small { color: var(--curator-accent); }
-.curator-tonight {
-  align-items: center;
-  background: var(--curator-wash-raised, var(--curator-surface));
-  border: 1px solid var(--curator-border);
-  border-radius: calc(var(--curator-radius-lg) * 1.4);
+  border-radius: 999px;
+  color: var(--curator-text-muted);
   display: flex;
-  flex-wrap: wrap;
-  gap: 1.1rem 1.5rem;
-  padding: 1rem;
+  font-size: 0.85rem;
+  gap: 0.35rem 0.75rem;
+  min-height: 2.25rem;
+  overflow-x: auto;
+  padding: 0.2rem 0.25rem 0.2rem 0.9rem;
+  scrollbar-width: none;
+  white-space: nowrap;
 }
-.curator-tonight-deck { aspect-ratio: 16 / 9; flex: 1 1 18rem; max-width: 26rem; position: relative; }
-.curator-tonight-back { background: var(--curator-surface); border: 1px solid var(--curator-border); border-radius: var(--curator-radius-lg); inset: 0; position: absolute; }
-.curator-tonight-back-1 { transform: translate(8px, 7px) rotate(2deg); }
-.curator-tonight-back-2 { opacity: 0.6; transform: translate(15px, 13px) rotate(4deg); }
-.curator-tonight-card {
-  animation: curator-tonight-in 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+.curator-welcome-head strong { color: var(--curator-text); }
+.curator-welcome-chip {
+  animation: curator-card-enter 0.45s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+  animation-delay: calc(var(--curator-enter-i, 0) * 70ms);
+  color: var(--curator-text);
+  text-decoration: none;
+}
+.curator-welcome-chip:hover { color: var(--curator-text); text-decoration: underline; }
+.curator-welcome-chip strong { color: var(--curator-accent); font-variant-numeric: tabular-nums; }
+.curator-welcome-week {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--curator-border);
+  color: var(--curator-text);
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0 0 0 0.75rem;
+}
+.curator-welcome-week strong { color: var(--curator-positive, #8fbf4f); font-variant-numeric: tabular-nums; }
+.curator-welcome-spark { align-items: flex-end; display: inline-flex; gap: 2px; height: 0.9rem; margin-left: 0.35rem; }
+.curator-welcome-spark i { background: var(--curator-accent); border-radius: 1px; height: var(--h); width: 3px; }
+.curator-welcome-spark i.is-top { background: var(--curator-accent-secondary); }
+.curator-welcome-caret { color: var(--curator-text-muted); font-size: 0.7rem; margin-left: 0.15rem; }
+.curator-welcome-pick { border-left: 1px solid var(--curator-border); color: var(--curator-text); overflow: hidden; padding-left: 0.75rem; text-overflow: ellipsis; }
+.curator-welcome-pick:hover { color: var(--curator-text); }
+.curator-welcome-pick svg { color: var(--curator-accent-secondary); }
+.curator-welcome-hide.btn-link { color: var(--curator-text-muted); flex: 0 0 auto; margin-left: auto; min-width: 2rem; padding: 0 0.5rem; }
+/* Tonight's pick: the first cell of the card grid. */
+/* The pick's border blends every lane colour: it is the best of all lanes,
+   so it never reads as one of them. */
+.curator-tonight {
+  align-self: stretch;
+  background: conic-gradient(from 210deg, var(--curator-hue-for_you), var(--curator-hue-best_bets), var(--curator-hue-new_arrivals), var(--curator-hue-stretch), var(--curator-hue-revisit), var(--curator-hue-blind_spots), var(--curator-hue-dormant), var(--curator-hue-for_you));
   border-radius: var(--curator-radius-lg);
-  box-shadow: 0 1rem 2.2rem rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0.4rem 1.5rem rgba(0, 0, 0, 0.4);
+  min-height: 14rem;
+  overflow: hidden;
+  position: relative;
+}
+.curator-tonight.is-solo { aspect-ratio: 16 / 9; }
+.curator-tonight-card {
+  animation: curator-tonight-in 0.45s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+  border-radius: calc(var(--curator-radius-lg) - 2px);
+  color: #fff;
   display: block;
-  inset: 0;
+  inset: 2px;
   margin: 0;
   overflow: hidden;
   position: absolute;
 }
+.curator-tonight-card:hover { color: #fff; text-decoration: none; }
 .curator-tonight-card img { display: block; height: 100%; object-fit: cover; width: 100%; }
-.curator-tonight-card.is-dealing { animation: curator-tonight-out 0.42s cubic-bezier(0.6, 0, 0.9, 0.5) forwards; }
 @keyframes curator-tonight-in {
-  from { transform: translate(15px, 13px) rotate(4deg) scale(0.97); }
+  from { opacity: 0; transform: translateX(-6%) scale(0.98); }
 }
-@keyframes curator-tonight-out {
-  to { opacity: 0; transform: translate(115%, -8%) rotate(14deg); }
+.curator-tonight-ribbon { background: #f5f8fa; border-radius: 999px; color: #101216; font-size: 0.7rem; font-weight: 800; left: 0.6rem; letter-spacing: 0.06em; padding: 0.2rem 0.6rem; position: absolute; text-transform: uppercase; top: 0.6rem; }
+.curator-tonight-copy {
+  background: linear-gradient(transparent, rgba(10, 12, 16, 0.92) 45%);
+  bottom: 0;
+  display: grid;
+  gap: 0.2rem;
+  left: 0;
+  padding: 2.5rem 6.5rem 0.8rem 0.9rem;
+  position: absolute;
+  right: 0;
 }
-.curator-tonight-ribbon { background: var(--curator-accent-secondary); border-radius: var(--curator-radius-sm); color: #101216; font-size: 0.7rem; font-weight: 800; left: 0.6rem; letter-spacing: 0.06em; padding: 0.2rem 0.5rem; position: absolute; text-transform: uppercase; top: 0.6rem; }
-.curator-tonight-copy { display: grid; flex: 1 1 18rem; gap: 0.75rem; min-width: 0; }
-.curator-tonight-copy .card-section { display: grid; gap: 0.3rem; padding: 0; }
-.curator-tonight-copy h3 { font-size: 1.35rem; margin: 0; }
-.curator-tonight-copy small, .curator-tonight-meta { color: var(--curator-text-muted); }
-.curator-tonight-reason { border-left: 3px solid var(--curator-accent-secondary); margin: 0.25rem 0 0; padding-left: 0.6rem; }
-.curator-tonight-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.curator-tonight-copy h3 { font-size: 1.2rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.curator-tonight-meta { color: rgba(255, 255, 255, 0.72); font-size: 0.8rem; }
+.curator-tonight-reason { color: #e6cfae; font-size: 0.82rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.curator-tonight-actions { bottom: 0.8rem; display: flex; gap: 0.4rem; position: absolute; right: 0.8rem; }
+
+/* Image-first grids (Sleek, Thumbnails, Wall): the same columns as cards. */
+.curator-grid.curator-grid-tiles {
+  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--curator-card-min-width, 14rem)), 1fr));
+}
+.curator-endless-cards > .curator-sleek-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 9rem;
+}
+.curator-sleek-card {
+  aspect-ratio: 16 / 10;
+  background: #1a2128;
+  border-radius: var(--curator-radius-md, 0.5rem);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  overflow: hidden;
+  position: relative;
+}
+.curator-sleek-card.curator-card-leaving {
+  animation: curator-card-leave 0.34s cubic-bezier(0.5, 0, 0.8, 0.4) forwards;
+  pointer-events: none;
+}
+.curator-sleek-media { inset: 0; position: absolute; }
+.curator-sleek-media img,
+.curator-sleek-video { display: block; height: 100%; inset: 0; object-fit: cover; position: absolute; transition: transform 0.3s ease; width: 100%; }
+.curator-sleek-card:hover .curator-sleek-media img { transform: scale(1.04); }
+.curator-sleek-lane,
+.curator-sleek-score {
+  align-items: center;
+  backdrop-filter: blur(4px);
+  background: rgba(16, 18, 22, 0.62);
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 0.62rem;
+  font-weight: 800;
+  gap: 0.3rem;
+  padding: 0.12rem 0.45rem 0.12rem 0.32rem;
+  pointer-events: none;
+  position: absolute;
+  top: 0.4rem;
+}
+.curator-sleek-lane { left: 0.4rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.curator-sleek-lane i { background: var(--lane-color, var(--curator-accent)); border-radius: 50%; display: block; height: 0.45rem; width: 0.45rem; }
+.curator-sleek-score { font-size: 0.66rem; padding-left: 0.45rem; right: 0.4rem; }
+.curator-sleek-score i { background: rgba(255, 255, 255, 0.25); border-radius: 2px; display: block; height: 0.25rem; overflow: hidden; position: relative; width: 1.1rem; }
+.curator-sleek-score i::after { background: var(--curator-accent); content: ""; inset: 0 auto 0 0; position: absolute; width: var(--v, 0%); }
+.curator-sleek-card .curator-move-badge { left: 0.4rem; position: absolute; top: 1.7rem; }
+.curator-sleek-copy {
+  background: linear-gradient(rgba(10, 12, 16, 0), rgba(10, 12, 16, 0.9) 55%);
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  left: 0;
+  margin: 0;
+  padding: 1.7rem 0.6rem 0.5rem;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  transition: background 0.2s ease;
+}
+.curator-sleek-copy h3 { font-size: 0.82rem; font-weight: 700; line-height: 1.25; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.curator-sleek-meta { color: rgba(255, 255, 255, 0.72); font-size: 0.68rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.curator-sleek-meta .is-people { display: none; }
+.curator-sleek-people { display: none; }
+.curator-sleek-reason {
+  background: none;
+  border: 0;
+  color: #e6cfae;
+  cursor: help;
+  font-size: 0.68rem;
+  overflow: hidden;
+  padding: 0;
+  pointer-events: auto;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.curator-sleek-reason:hover,
+.curator-sleek-reason:focus-visible { text-decoration: underline dotted; text-underline-offset: 2px; }
+.curator-sleek-progress { background: var(--curator-hue-revisit); bottom: 0; height: 3px; left: 0; position: absolute; }
+.curator-sleek-actions { display: none; gap: 0.25rem; position: absolute; right: 0.4rem; top: 0.35rem; }
+.curator-sleek-actions .btn {
+  align-items: center;
+  backdrop-filter: blur(4px);
+  background: rgba(16, 18, 22, 0.62);
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  font-size: 0.7rem;
+  height: 1.65rem;
+  justify-content: center;
+  padding: 0;
+  width: 1.65rem;
+}
+.curator-sleek-actions .btn:hover,
+.curator-sleek-actions .btn:focus-visible { background: rgba(255, 255, 255, 0.3); color: #fff; }
+.curator-sleek-actions .btn.is-on { background: var(--curator-accent); }
+.curator-sleek-more {
+  align-items: center;
+  background: rgba(16, 18, 22, 0.55);
+  border: 0;
+  border-radius: 50%;
+  bottom: 0.25rem;
+  color: #fff;
+  display: none;
+  font-size: 1rem;
+  height: 2rem;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  right: 0.25rem;
+  width: 2rem;
+}
+.curator-sleek-status {
+  animation: curator-card-enter 0.3s ease both;
+  background: rgba(16, 18, 22, 0.8);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  left: 50%;
+  padding: 0.15rem 0.6rem;
+  position: absolute;
+  top: 40%;
+  transform: translateX(-50%);
+}
+.curator-sleek-why {
+  background: rgba(16, 18, 22, 0.96);
+  font-size: 0.75rem;
+  inset: 0;
+  overflow: auto;
+  padding: 0.6rem 2rem 0.6rem 0.7rem;
+  position: absolute;
+}
+.curator-sleek-why-close { color: #fff; font-size: 1.1rem; line-height: 1; position: absolute; right: 0.3rem; top: 0.2rem; }
+@media (hover: hover) {
+  .curator-sleek-card:hover .curator-sleek-meta.has-people .is-meta,
+  .curator-sleek-card:focus-within .curator-sleek-meta.has-people .is-meta { display: none; }
+  .curator-sleek-card:hover .curator-sleek-meta .is-people,
+  .curator-sleek-card:focus-within .curator-sleek-meta .is-people { display: inline; }
+  .curator-sleek-card:hover .curator-sleek-people,
+  .curator-sleek-card:focus-within .curator-sleek-people { display: block; }
+  .curator-sleek-card:hover .curator-sleek-score,
+  .curator-sleek-card:focus-within .curator-sleek-score { visibility: hidden; }
+  .curator-sleek-card:hover .curator-sleek-actions,
+  .curator-sleek-card:focus-within .curator-sleek-actions { display: flex; }
+  .curator-sleek-card:hover .curator-sleek-copy { background: linear-gradient(rgba(10, 12, 16, 0), rgba(10, 12, 16, 0.94) 45%); }
+}
+@media (hover: none) {
+  .curator-sleek-more { display: flex; }
+  .curator-sleek-copy { padding-right: 2.3rem; }
+}
+@media (max-width: 575.98px) {
+  /* Phones: the Size setting picks the column count (phoneColumns): one card
+     across at the largest size, four at the smallest. */
+  .curator-grid.curator-grid-tiles,
+  .curator-preview-wall { gap: 0.5rem; grid-template-columns: repeat(var(--curator-phone-columns, 2), minmax(0, 1fr)); }
+  .curator-sleek-lane { padding: 0.2rem; }
+  .curator-sleek-lane span,
+  .curator-sleek-meta { display: none; }
+  .curator-sleek-copy { padding: 1.4rem 2.3rem 0.4rem 0.5rem; }
+  .curator-sleek-copy h3 { font-size: 0.76rem; }
+}
+.curator-tonight.is-sleek .curator-tonight-copy h3 { font-size: 1.3rem; }
+/* Motion: Slideshow crossfades between sprite frames from across the scene,
+   each zooming in slightly while it shows; the leaving frame holds its zoom
+   while it fades. Scrub shows one frame with no transition. */
+.curator-sleek-slides { inset: 0; overflow: hidden; pointer-events: none; position: absolute; }
+.curator-sleek-slides > * {
+  background-repeat: no-repeat;
+  height: 100%;
+  left: 50%;
+  min-width: 100%;
+  opacity: 0;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(1.02);
+  transition: opacity min(1.2s, calc(var(--curator-slide-ms, 3200ms) * 0.35)) ease;
+}
+.curator-sleek-slides > *.is-on { animation: curator-slide-zoom calc(var(--curator-slide-ms, 3200ms) + 1.2s) ease-out both; opacity: 1; }
+.curator-sleek-slides > *.is-leaving { transform: translate(-50%, -50%) scale(1.08); }
+/* Pan: a larger frame drifting sideways, alternating direction. */
+.curator-sleek-slides.is-pan > * { transform: translate(-53%, -50%) scale(1.16); }
+.curator-sleek-slides.is-pan > *.is-on { animation-name: curator-slide-pan; animation-timing-function: linear; }
+.curator-sleek-slides.is-pan > *:nth-child(even).is-on { animation-direction: reverse; }
+.curator-sleek-slides.is-pan > *.is-leaving { transform: translate(-47%, -50%) scale(1.16); }
+.curator-sleek-slides.is-pan > *:nth-child(even).is-leaving { transform: translate(-53%, -50%) scale(1.16); }
+/* Cut: hard cuts, no movement. */
+.curator-sleek-slides.is-cut > *,
+.curator-sleek-slides.is-cut > *.is-on,
+.curator-sleek-slides.is-cut > *.is-leaving { animation: none; transform: translate(-50%, -50%); transition: none; }
+.curator-sleek-slides.is-scrub > * { animation: none; transform: translate(-50%, -50%); transition: none; }
+@keyframes curator-slide-zoom {
+  from { transform: translate(-50%, -50%) scale(1.02); }
+  to { transform: translate(-50%, -50%) scale(1.08); }
+}
+@keyframes curator-slide-pan {
+  from { transform: translate(-53%, -50%) scale(1.16); }
+  to { transform: translate(-47%, -50%) scale(1.16); }
+}
+/* Motion on a Detailed card: over the image of Stash's own card, hidden on
+   hover so Stash's preview and scrubber work as usual. */
+.curator-card .scene-card-preview { position: relative; }
+.curator-detailed-motion { inset: 0; overflow: hidden; pointer-events: none; position: absolute; transition: opacity 0.2s ease; }
+.curator-detailed-motion .curator-sleek-video { animation: curator-fade-in 0.6s ease both; }
+.curator-card:hover .curator-detailed-motion { opacity: 0; }
+/* Gallery, Text "On hover": just the image until the card is hovered or
+   focused. The ⋯ button and quick actions stay, so touch keeps its details. */
+.curator-text-hover .curator-sleek-card .curator-sleek-copy,
+.curator-text-hover .curator-sleek-card .curator-sleek-score,
+.curator-text-hover .curator-sleek-card .curator-sleek-lane,
+.curator-text-hover .curator-sleek-card .curator-sleek-status-chip,
+.curator-text-hover .curator-sleek-card .curator-move-badge { opacity: 0; transition: opacity 0.2s ease; }
+.curator-text-hover .curator-sleek-card:is(:hover, :focus-within) :is(.curator-sleek-copy, .curator-sleek-score, .curator-sleek-lane, .curator-sleek-status-chip, .curator-move-badge) { opacity: 1; }
+/* A card playing on its own (All) fades its video in. */
+.curator-sleek-card.is-playing .curator-sleek-video { animation: curator-fade-in 0.6s ease both; }
+@keyframes curator-fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* Scrub: where the pointer is in the scene. */
+.curator-sleek-scrub { background: rgba(255, 255, 255, 0.25); bottom: 0; height: 3px; left: 0; position: absolute; right: 0; z-index: 1; }
+.curator-sleek-scrub i { background: #fff; border-radius: 2px; height: 5px; position: absolute; top: -1px; transform: translateX(-50%); width: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .curator-sleek-slides > *,
+  .curator-sleek-slides > *.is-on { animation: none; transition: none; }
+}
+/* Narrow Sleek cards on desktop: the lane chip keeps only its dot and the
+   reason waits for hover, so a resting card shows the title and one line. */
+.curator-sleek-card { container: sleek / inline-size; }
+@media (hover: hover) {
+  @container sleek (max-width: 16rem) {
+    .curator-sleek-card > .curator-sleek-lane:not(.is-studio) { padding: 0.2rem; }
+    .curator-sleek-card > .curator-sleek-lane:not(.is-studio) > span { display: none; }
+    .curator-sleek-reason { display: none; }
+    .curator-sleek-card:hover .curator-sleek-reason,
+    .curator-sleek-card:focus-within .curator-sleek-reason { display: block; }
+  }
+}
+/* Find keeps studio and date on the card even at phone width. */
+@media (max-width: 575.98px) {
+  .curator-sleek-meta.is-kept { display: block; font-size: 0.64rem; }
+}
+/* Shared by every Sleek card: the desktop ⋯ sits with the hover actions. */
+.curator-sleek-actions .curator-sleek-actions-more {
+  align-items: center;
+  backdrop-filter: blur(4px);
+  background: rgba(16, 18, 22, 0.62);
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  display: flex;
+  font-size: 0.85rem;
+  height: 1.65rem;
+  justify-content: center;
+  padding: 0;
+  width: 1.65rem;
+}
+.curator-sleek-actions .curator-sleek-actions-more:hover,
+.curator-sleek-actions .curator-sleek-actions-more:focus-visible { background: rgba(255, 255, 255, 0.3); }
+.curator-sleek-placeholder { background: linear-gradient(135deg, #3d5466, #24323c); display: block; inset: 0; position: absolute; }
+/* Find's chips: what Curator knows about a Stash-box scene. */
+.curator-sleek-lane.is-local { --lane-color: var(--curator-hue-new_arrivals); }
+.curator-sleek-lane.is-wildcard { --lane-color: var(--curator-hue-stretch); }
+.curator-sleek-lane.is-hidden { --lane-color: #a7b6c2; }
+/* Find: the studio has the top-left chip, plain case and no dot; what
+   Curator knows about the scene (In library, Wildcard, Hidden) sits below. */
+.curator-sleek-lane.is-studio {
+  font-size: 0.66rem;
+  letter-spacing: 0;
+  max-width: calc(100% - 4.6rem);
+  padding: 0.12rem 0.5rem;
+  text-transform: none;
+}
+.curator-sleek-lane.is-studio span { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.curator-sleek-status-chip .curator-sleek-lane { top: 1.65rem; }
+.curator-sleek-status-chip.is-alone .curator-sleek-lane { top: 0.4rem; }
+@media (hover: hover) {
+  .curator-sleek-find:hover .curator-sleek-lane.is-studio,
+  .curator-sleek-find:focus-within .curator-sleek-lane.is-studio { max-width: calc(100% - 6.6rem); }
+  /* The quick row's Whisparr button takes over from the badge on hover. */
+  .curator-sleek-find:hover .curator-whisparr-badge,
+  .curator-sleek-find:focus-within .curator-whisparr-badge { display: none; }
+}
+.curator-sleek-find .curator-whisparr-badge { bottom: auto; right: 0.4rem; top: 1.9rem; }
+/* The sweep's Keep label is left out on Sleek cards: the outline marks the
+   card as kept and the chips and Whisparr badge already say why. */
+.curator-sleek-find[data-curator-sweep="keep"]::after { display: none; }
+.curator-sleek-lane.is-shortlisted { --lane-color: var(--curator-accent); }
+.curator-sleek-lane.is-whisparr { --lane-color: #a66cff; }
+.curator-sleek-quick .btn.curator-whisparr-action.is-on { background: rgba(166, 108, 255, 0.75); }
+/* Find's status chip keeps its words at phone width, unlike the lane dot. */
+@media (max-width: 575.98px) {
+  .curator-sleek-status-chip .curator-sleek-lane { padding: 0.12rem 0.45rem 0.12rem 0.32rem; }
+  .curator-sleek-status-chip .curator-sleek-lane span { display: inline; }
+}
+/* Find's quick row: Not now and Whisparr. Desktop: labelled buttons along
+   the bottom on hover, with the text lifted above them. Touch: a column of
+   round buttons on the right edge, ⋯ last. */
+.curator-sleek-quick { display: none; gap: 0.35rem; position: absolute; }
+.curator-sleek-quick .btn,
+.curator-sleek-quick-more {
+  align-items: center;
+  backdrop-filter: blur(4px);
+  background: rgba(16, 18, 22, 0.7);
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  display: inline-flex;
+  font-size: 0.72rem;
+  gap: 0.35rem;
+  justify-content: center;
+  padding: 0;
+}
+.curator-sleek-quick .btn:hover,
+.curator-sleek-quick .btn:focus-visible,
+.curator-sleek-quick-more:hover { background: rgba(255, 255, 255, 0.3); color: #fff; }
+.curator-sleek-quick .btn.is-on { background: var(--curator-accent); opacity: 1; }
+.curator-sleek-quick .curator-whisparr-logo { height: 0.95rem; width: 0.95rem; }
+.curator-sleek-quick-more { display: none; }
+@media (hover: hover) {
+  .curator-sleek-card.has-quick:hover .curator-sleek-quick,
+  .curator-sleek-card.has-quick:focus-within .curator-sleek-quick { bottom: 0.45rem; display: flex; left: 0.6rem; right: 0.6rem; }
+  .curator-sleek-quick .btn { flex: 1 1 0; font-weight: 700; min-height: 1.75rem; padding: 0 0.5rem; white-space: nowrap; }
+  /* The text rises over the status chip on hover; the buttons say it then. */
+  .curator-sleek-card.has-quick:hover .curator-sleek-status-chip,
+  .curator-sleek-card.has-quick:focus-within .curator-sleek-status-chip { display: none; }
+  .curator-sleek-card.has-quick:hover .curator-sleek-copy,
+  .curator-sleek-card.has-quick:focus-within .curator-sleek-copy { padding-bottom: 2.65rem; }
+}
+@media (hover: none) {
+  .curator-sleek-quick { bottom: 0.25rem; display: flex; flex-direction: column; right: 0.25rem; }
+  .curator-sleek-quick .btn,
+  .curator-sleek-quick-more { display: inline-flex; font-size: 0.8rem; height: 1.75rem; width: 1.75rem; }
+  .curator-sleek-quick .is-label { display: none; }
+  .curator-sleek-find .curator-whisparr-badge { display: none; }
+}
+.curator-sleek-card .curator-whisparr-action .curator-whisparr-logo { height: 0.95rem; width: 0.95rem; }
+.curator-sleek-card .curator-whisparr-action.is-on { opacity: 1; }
+/* A Find scene hidden in this view: dimmed until the next fetch, Undo on top. */
+.curator-sleek-stub > .scene-card-image { filter: grayscale(0.6); height: 100%; inset: 0; object-fit: cover; opacity: 0.25; position: absolute; width: 100%; }
+.curator-sleek-stub .card-section {
+  display: grid;
+  gap: 0.2rem;
+  inset: 0;
+  padding: 0.7rem;
+  place-content: center;
+  position: absolute;
+  text-align: center;
+}
+.curator-sleek-stub .card-section-title { color: #fff; font-family: var(--curator-font-ui, inherit); font-size: 0.82rem; }
+.curator-sleek-stub small { color: rgba(255, 255, 255, 0.72); }
+.curator-sleek-stub .curator-external-dismissed-actions { bottom: 0.4rem; justify-content: center; left: 0; position: absolute; right: 0; }
+.curator-sleek-sheet-tags,
+.curator-sleek-sheet-links { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.curator-sleek-sheet-tags .badge { color: inherit; text-decoration: none; }
+.curator-sleek-sheet-links .btn { flex: 1 1 auto; }
+.curator-sleek-copy h3,
+.curator-tonight-copy h3,
+.curator-sleek-sheet-copy h3 { font-family: var(--curator-font-ui, inherit); }
+.curator-sleek-sheet .curator-sleek-lane span { display: inline; }
+.curator-sleek-sheet-image .curator-sleek-lane { color: #fff; }
+.curator-sleek-sheet-rating { align-items: center; display: flex; gap: 0.8rem; }
+.curator-sleek-sheet-rating > span { color: var(--curator-text-muted, #a7b6c2); font-size: 0.85rem; }
+.curator-sleek-sheet {
+  background: transparent;
+  border: 0;
+  inset: auto 0 0 0;
+  margin: 0 auto;
+  max-height: 92dvh;
+  max-width: 34rem;
+  padding: 0;
+  width: 100%;
+}
+.curator-sleek-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
+.curator-sleek-sheet-body {
+  animation: curator-sleek-sheet-in 0.28s cubic-bezier(0.2, 1, 0.4, 1) both;
+  background: var(--curator-surface-raised, #2b3a45);
+  border-radius: 1rem 1rem 0 0;
+  color: var(--curator-text, #f5f8fa);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  max-height: 92dvh;
+  overflow: auto;
+  padding: 0.5rem 1rem 1.4rem;
+}
+@keyframes curator-sleek-sheet-in { from { transform: translateY(100%); } }
+.curator-sleek-sheet-handle { align-self: center; background: rgba(255, 255, 255, 0.3); border-radius: 2px; height: 4px; width: 2.5rem; }
+.curator-sleek-sheet-image { aspect-ratio: 16 / 9; border-radius: 0.6rem; display: block; overflow: hidden; position: relative; }
+.curator-sleek-sheet-image img { height: 100%; object-fit: cover; width: 100%; }
+.curator-sleek-sheet-copy { display: flex; flex-direction: column; gap: 0.25rem; }
+.curator-sleek-sheet-copy h3 { font-size: 1.15rem; margin: 0; }
+.curator-sleek-sheet-meta { color: var(--curator-text-muted, #a7b6c2); font-size: 0.85rem; margin: 0; }
+.curator-sleek-sheet-reason { border-left: 3px solid var(--curator-accent); color: inherit; font-size: 0.88rem; margin: 0.3rem 0 0; padding-left: 0.6rem; }
+.curator-sleek-sheet-why { align-self: flex-start; padding: 0; }
+.curator-sleek-sheet-explanation { font-size: 0.85rem; }
+.curator-sleek-sheet-play { font-weight: 700; padding: 0.6rem; }
+.curator-sleek-sheet-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.curator-sleek-sheet-actions .btn { background: var(--curator-surface, #394b59); border-radius: 0.5rem; color: inherit; flex: 1 1 7rem; min-height: 2.75rem; }
+.curator-sleek-sheet-actions .btn.is-on { background: var(--curator-accent); color: #fff; }
+.curator-sleek-sheet-close { align-self: center; color: var(--curator-text-muted, #a7b6c2); }
 .curator-recap {
   animation: curator-card-enter 0.5s cubic-bezier(0.2, 1.2, 0.4, 1) both;
   background: var(--curator-surface);
@@ -7161,14 +7627,14 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-recap-chip.is-down { color: #e48b8b; }
 
 @media (prefers-reduced-motion: reduce) {
-  .curator-welcome-tile,
+  .curator-welcome-chip,
   .curator-tonight-card,
-  .curator-tonight-card.is-dealing,
+  .curator-sleek-card.curator-card-leaving,
+  .curator-sleek-sheet-body,
+  .curator-sleek-status,
   .curator-recap,
   .curator-recap-day i,
   .curator-recap-chip { animation: none; }
-  .curator-welcome-tile,
-  .curator-welcome-tile:hover { transform: none; transition: none; }
 }
 
 /* ---------- Motion: the monthly Rewind ---------- */

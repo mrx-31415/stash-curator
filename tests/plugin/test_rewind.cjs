@@ -9,7 +9,7 @@ const context = {
   FontAwesomeIcon: "icon", faPlay: "play", Date, Math, Number, String,
 };
 vm.runInNewContext(source.slice(source.indexOf("  // Monthly Rewind: during the first days of a month"), source.indexOf("  function RewindTeaser(")), context);
-vm.runInNewContext(source.slice(source.indexOf("  function RewindCard("), source.indexOf("  // One of For You's top picks, dealt like a card")), context);
+vm.runInNewContext(source.slice(source.indexOf("  function RewindCard("), source.indexOf("  // For You's top pick, named for the time of day.")), context);
 const text = (node) => typeof node === "string" || typeof node === "number" ? String(node) : (node?.children || []).map(text).join("");
 
 // The month before, its length, and the month before that for comparison.

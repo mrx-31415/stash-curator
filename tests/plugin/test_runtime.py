@@ -934,11 +934,14 @@ def test_header_controls_work_without_hover_and_settings_switches_have_labels() 
     health = controls.split("const healthTrigger =", 1)[1].split("const healthControl =", 1)[0]
     assert "NavLink" in health
     assert "?view=manage&section=tasks" in health
-    size = controls.split("const cardSizeControl =", 1)[1].split("return React.createElement", 1)[0]
-    assert '"details"' in size and '"summary"' in size
-    assert 'type: "range"' in size
-    assert "HoverPopover" not in size
-    assert "onChangeCardSize(Number(event.target.value))" in size
+    # Card size lives in the Display menu, a native disclosure shared by
+    # Recommendations and Find, so it works without hover too.
+    assert "cardSizeControl" not in controls
+    menu = source.split("  function DisplaySize(", 1)[1].split("  function ThumbnailTile(", 1)[0]
+    assert '"details"' in menu and '"summary"' in menu
+    assert 'type: "range"' in menu
+    assert "HoverPopover" not in menu
+    assert "React.createElement(DisplaySize)" in menu
 
     # Render the actual shared settings control with a minimal React stub:
     # each visible label must target its input, including boolean switches.
