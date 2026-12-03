@@ -1214,3 +1214,20 @@ def test_build_model_cli_publishes_complete_model(
     assert payload["scene_count"] == 6
     assert payload["labeled_scene_count"] == 3
     assert payload["model_id"].startswith("model-")
+
+
+def test_performer_aggregation_does_not_reward_more_performers() -> None:
+    """A liked performer plus a weaker liked one must not beat the liked one alone.
+
+    Taking the best performer (plus a bonus for the rest) gave every extra
+    performer another chance to match, so group scenes outranked solo scenes
+    with the same favourite and the share of group scenes in picks grew.
+    """
+    aggregate = PreferenceModelBuilder._asymmetric
+    assert aggregate([0.4]) == pytest.approx(0.4)
+    assert aggregate([0.4, 0.1]) == pytest.approx(0.25)
+    assert aggregate([0.4, 0.1]) < aggregate([0.4])
+    # Unknown performers (zero) neither help nor dilute; dislikes still drag.
+    assert aggregate([0.4, 0.0]) == pytest.approx(0.4)
+    assert aggregate([0.4, -0.2]) == pytest.approx(0.4 - 0.05)
+    assert aggregate([]) == 0.0

@@ -307,7 +307,9 @@ func studioNames(db dbx) (map[string]string, error) {
 	return result, nil
 }
 
-// asymmetric mirrors _asymmetric.
+// asymmetric mirrors _asymmetric: the mean of the liked performers plus a
+// damped mean of the disliked ones. A mean, not the best performer, so a
+// scene does not rank higher merely because it has more performers.
 func asymmetric(values []float64) float64 {
 	var positives []float64
 	var negatives []float64
@@ -318,11 +320,9 @@ func asymmetric(values []float64) float64 {
 			negatives = append(negatives, value)
 		}
 	}
-	sort.Sort(sort.Reverse(sort.Float64Slice(positives)))
 	positive := 0.0
 	if len(positives) > 0 {
-		positive = positives[0]
-		positive += 0.25 * sumFloats(positives[1:])
+		positive = sumFloats(positives) / float64(len(positives))
 	}
 	friction := 0.0
 	if len(negatives) > 0 {
