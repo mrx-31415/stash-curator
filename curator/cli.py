@@ -54,12 +54,15 @@ def _stashdb_api_key(host: str = "stashdb.org") -> str | None:
 
 
 def _status_payload(status: MigrationStatus) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "current_version": status.current_version,
         "latest_version": status.latest_version,
         "applied_versions": list(status.applied_versions),
         "pending_versions": list(status.pending_versions),
     }
+    if status.ahead_versions:
+        payload["newer_versions"] = list(status.ahead_versions)
+    return payload
 
 
 def _print_result(payload: dict[str, object], *, as_json: bool) -> None:

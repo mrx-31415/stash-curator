@@ -409,18 +409,41 @@ def test_cascade_migration_survives_attached_generation_temp_views(tmp_path: Pat
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_unknown_future_migration_is_rejected(tmp_path: Path) -> None:
+def _add_future_migration(connection, version: int) -> None:
+    connection.execute(
+        "INSERT INTO schema_migration(version, name, checksum, applied_at_ms)"
+        " VALUES (?, 'future', 'unknown', 1234)",
+        (version,),
+    )
+
+
+def test_newer_compatible_schema_still_opens(tmp_path: Path) -> None:
     connection = connect_database(tmp_path / "curator.sqlite3")
     try:
         runner = MigrationRunner(connection)
-        runner.migrate(applied_at_ms=1234)
+        latest = runner.migrate(applied_at_ms=1234).latest_version
+        _add_future_migration(connection, latest + 1)
+        status = runner.migrate(applied_at_ms=1235)
+        assert status.current_version == latest
+        assert status.ahead_versions == (latest + 1,)
+        assert status.schema_version == latest + 1
+        assert status.pending_versions == ()
+    finally:
+        connection.close()
+
+
+def test_newer_incompatible_schema_is_refused(tmp_path: Path) -> None:
+    connection = connect_database(tmp_path / "curator.sqlite3")
+    try:
+        runner = MigrationRunner(connection)
+        future = runner.migrate(applied_at_ms=1234).latest_version + 1
+        _add_future_migration(connection, future)
         connection.execute(
-            """
-            INSERT INTO schema_migration(version, name, checksum, applied_at_ms)
-            VALUES (99, 'future', 'unknown', 1234)
-            """
+            "CREATE TABLE schema_compat (id INTEGER PRIMARY KEY CHECK (id = 1),"
+            " min_reader_version INTEGER NOT NULL) STRICT"
         )
-        with pytest.raises(MigrationError, match="unknown migration"):
+        connection.execute("INSERT INTO schema_compat VALUES (1, ?)", (future,))
+        with pytest.raises(MigrationError, match=r"needs a newer Curator.*Update Curator"):
             runner.status()
     finally:
         connection.close()

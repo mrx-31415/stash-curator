@@ -682,8 +682,9 @@ def _health(payload: dict[str, Any]) -> dict[str, object]:
         "curator_version": __version__,
         "stash_version": stash["version"]["version"],
         "database": str(_database_path(payload, settings)),
-        "database_schema": migration.current_version,
+        "database_schema": migration.schema_version,
         "database_schema_latest": migration.latest_version,
+        "database_schema_ahead": bool(migration.ahead_versions),
         "sidecar_ready": not migration.pending_versions,
         "model_id": str(current[0]) if current else None,
         "ready": current is not None,
@@ -1699,9 +1700,10 @@ def _diagnostics(connection: Any) -> dict[str, object]:
         "curator_version": __version__,
         "api_schema_version": SCHEMA_VERSION,
         "migration": {
-            "current_version": migration.current_version,
+            "current_version": migration.schema_version,
             "latest_version": migration.latest_version,
             "pending_count": len(migration.pending_versions),
+            "newer_versions": len(migration.ahead_versions),
         },
         "readiness": {
             "sidecar": not migration.pending_versions,
