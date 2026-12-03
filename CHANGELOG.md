@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.61.0](https://github.com/mrx-31415/stash-curator/compare/v0.60.0...v0.61.0) (2026-12-02)
+
+
+### Features
+
+* add a minimum recommended resolution and larger tag-question clips ([#506](https://github.com/mrx-31415/stash-curator/issues/506)) ([687ff16](https://github.com/mrx-31415/stash-curator/commit/687ff16d70860a51b2a05fbad7503924dd7aef55))
+
 ## [0.60.0](https://github.com/mrx-31415/stash-curator/compare/v0.59.0...v0.60.0) (2026-12-02)
 
 
