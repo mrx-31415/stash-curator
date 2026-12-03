@@ -793,8 +793,8 @@ func TestIsSchemaSkewError(t *testing.T) {
 		want bool
 	}{
 		{"nil is not skew", nil, false},
-		{"unknown migration versions", errors.New("database contains unknown migration versions: [33]"), true},
-		{"unknown multiple migrations", errors.New("database contains unknown migration versions: [33 34]"), true},
+		{"schema too new to read", errors.New(readerTooOldError + ": it was updated to schema 34, which needs schema 34 or later"), true},
+		{"compatible newer schema is not skew", errors.New("database contains unknown migration versions: [33]"), false},
 		{"checksum mismatch", errors.New("migration 33 does not match the packaged checksum"), true},
 		{"unrelated open error", errors.New("database disk image is malformed"), false},
 		{"busy error", errors.New("database is locked"), false},
@@ -814,7 +814,7 @@ func TestRunWorkerJobRetiresOnSchemaSkew(t *testing.T) {
 	payload := taskPayload(path, "update-model")
 	previous := openTaskSidecarFn
 	openTaskSidecarFn = func(string, jVal, jVal, string) (dbx, error) {
-		return nil, errors.New("database contains unknown migration versions: [33]")
+		return nil, errors.New(readerTooOldError + ": it was updated to schema 34")
 	}
 	defer func() { openTaskSidecarFn = previous }()
 
@@ -836,7 +836,7 @@ func TestRunWorkerJobRetiresOnSchemaSkew(t *testing.T) {
 		t.Fatalf("job left in %q, want failed", got)
 	}
 	row := jobRow(t, db, "job-1")
-	if !strings.Contains(asDBString(row["error"]), "unknown migration versions") {
+	if !strings.Contains(asDBString(row["error"]), readerTooOldError) {
 		t.Fatalf("job error not recorded: %q", asDBString(row["error"]))
 	}
 }
