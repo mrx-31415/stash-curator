@@ -2,8 +2,9 @@
 
 update_external_dismissal and get_external_dismissals run through both
 backends; get_expand, get_performer_hunt and get_external_similar must drop
-dismissed scenes identically, and an expired Not now must reappear. Synthetic
-sidecars only.
+dismissed scenes identically, and an expired Not now (a row from before
+migration 0056; Find no longer writes them) must reappear. Synthetic sidecars
+only.
 """
 
 from __future__ import annotations
@@ -80,10 +81,11 @@ def _dismiss(sidecar: Path, rows: list[tuple[str, str, int, int | None]]) -> Non
 def test_update_external_dismissal_matches(binary: Path, stub_stash: str, sidecar: Path) -> None:
     for args in [
         {"external_id": "cand-1", "kind": "not_interested"},
+        # Not now is no longer a Find dismissal: both backends reject it.
         {"external_id": "cand-1", "kind": "not_now"},
         {"external_id": "cand-1", "kind": None},
         {"external_id": "cand-1", "kind": "never"},
-        {"external_id": "not-in-cache", "kind": "not_now"},
+        {"external_id": "not-in-cache", "kind": "not_interested"},
     ]:
         raw = payload("update_external_dismissal", sidecar, stub_stash, **args)
         assert_slice2_identical(binary, PLUGIN_DIR, raw, sidecar, stub_stash)
@@ -94,15 +96,20 @@ def test_dismissal_hides_scene_until_undone(binary: Path, stub_stash: str, sidec
     assert "cand-1" in before
     # The first query caches Expand's ordering; the dismissal must invalidate it.
     raw = payload(
-        "update_external_dismissal", sidecar, stub_stash, external_id="cand-1", kind="not_now"
+        "update_external_dismissal",
+        sidecar,
+        stub_stash,
+        external_id="cand-1",
+        kind="not_interested",
     )
-    assert _output(binary, raw, stub_stash)["kind"] == "not_now"
+    assert _output(binary, raw, stub_stash)["kind"] == "not_interested"
     assert _expand_ids(binary, sidecar, stub_stash) == [id for id in before if id != "cand-1"]
     with sqlite3.connect(sidecar) as connection:
         created, expires, stored = connection.execute(
             "SELECT created_at_ms, expires_at_ms, payload_json FROM external_dismissal"
         ).fetchone()
-    assert expires - created == 30 * DAY_MS
+    assert created > 0
+    assert expires is None, "Not interested never expires"
     assert json.loads(stored)["title"]
 
     history = _output(binary, payload("get_external_dismissals", sidecar, stub_stash), stub_stash)
@@ -124,13 +131,13 @@ def test_batch_dismissal_matches_and_skips_uncached(
     binary: Path, stub_stash: str, sidecar: Path
 ) -> None:
     for args in [
-        {"external_ids": ["cand-1", "not-in-cache", "cand-2"], "kind": "not_now"},
-        {"external_ids": ["cand-1"], "kind": "not_interested"},
+        {"external_ids": ["cand-1", "not-in-cache", "cand-2"], "kind": "not_interested"},
+        {"external_ids": ["cand-1"], "kind": "not_now"},
         {"external_ids": ["cand-1", "cand-2"], "kind": None},
-        {"external_ids": [], "kind": "not_now"},
+        {"external_ids": [], "kind": "not_interested"},
         {"external_ids": ["cand-1"], "kind": "never"},
-        {"external_ids": "cand-1", "kind": "not_now"},
-        {"external_ids": ["x"] * 501, "kind": "not_now"},
+        {"external_ids": "cand-1", "kind": "not_interested"},
+        {"external_ids": ["x"] * 501, "kind": "not_interested"},
     ]:
         raw = payload("update_external_dismissal", sidecar, stub_stash, **args)
         assert_slice2_identical(binary, PLUGIN_DIR, raw, sidecar, stub_stash)
@@ -142,12 +149,12 @@ def test_batch_dismissal_matches_and_skips_uncached(
         sidecar,
         stub_stash,
         external_ids=[*swept, "not-in-cache"],
-        kind="not_now",
+        kind="not_interested",
     )
     assert _output(binary, raw, stub_stash) == {
         "schema_version": 2,
         "external_ids": swept,
-        "kind": "not_now",
+        "kind": "not_interested",
     }
     assert set(_expand_ids(binary, sidecar, stub_stash)) == set(before) - set(swept)
     raw = payload("update_external_dismissal", sidecar, stub_stash, external_ids=swept)

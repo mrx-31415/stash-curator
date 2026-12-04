@@ -109,31 +109,28 @@ function harness() {
 }
 
 (async () => {
-  // Scene cards offer both dismissals; performer cards and views without a
-  // handler (Shortlist) offer neither.
+  // Scene cards offer Not interested (Find has no Not now); performer cards
+  // and views without a handler (Shortlist) offer neither.
   const app = harness();
   app.context.React = createRuntime().React;
   const actions = (props) => app.context.ExternalActions({ item: ITEM, kind: "scene", tagsAvailable: true, ...props });
   const chosen = [];
   let tree = actions({ onDismiss: (kind) => chosen.push(kind) });
   byLabel(tree, "Not interested").props.onClick();
-  byLabel(tree, "Not now").props.onClick();
-  assert.deepEqual(chosen, ["not_interested", "not_now"]);
+  assert.equal(byLabel(tree, "Not now"), undefined);
+  assert.deepEqual(chosen, ["not_interested"]);
   assert.equal(byLabel(actions({}), "Not interested"), undefined);
-  assert.equal(byLabel(actions({ kind: "performer", onDismiss: () => {} }), "Not now"), undefined);
+  assert.equal(byLabel(actions({ kind: "performer", onDismiss: () => {} }), "Not interested"), undefined);
 
-  // The view hook stores the dismissal, clears the endless cache, and only
-  // Not interested opens the follow-up; Undo marks the scene restored, which
-  // overrides a dismissed marker from the server until the next fetch.
+  // The view hook stores the dismissal, clears the endless cache, and opens
+  // the follow-up; Undo marks the scene restored, which overrides a dismissed
+  // marker from the server until the next fetch.
   const runtime = createRuntime();
   app.context.React = runtime.React;
   let state = runtime.render(() => app.context.useExternalDismissals());
-  await state.dismiss(ITEM, "not_now");
-  state = runtime.render(() => app.context.useExternalDismissals());
-  assert.equal(state.dismissals["ext-1"], "not_now");
-  assert.equal(state.followUpFor("ext-1"), null);
   await state.dismiss(ITEM, "not_interested");
   state = runtime.render(() => app.context.useExternalDismissals());
+  assert.equal(state.dismissals["ext-1"], "not_interested");
   // The follow-up belongs to the dismissed card only.
   assert.equal(state.followUpFor("ext-1").type, app.context.ExternalDismissFollowUp);
   assert.equal(state.followUpFor("ext-other"), null);
@@ -142,8 +139,8 @@ function harness() {
   assert.equal(state.dismissals["ext-1"], "restored");
   assert.equal(state.followUpFor("ext-1"), null);
   assert.deepEqual(app.calls.operations.filter((call) => call.operation === "update_external_dismissal").map((call) => call.kind),
-    ["not_now", "not_interested", null]);
-  assert.equal(app.calls.cleared, 3);
+    ["not_interested", null]);
+  assert.equal(app.calls.cleared, 2);
 
   // A dismissed card renders as a stub whose Undo calls back with null.
   const cardRuntime = createRuntime();
@@ -172,7 +169,7 @@ function harness() {
   const hiddenRuntime = createRuntime();
   app.context.React = hiddenRuntime.React;
   const shown = [];
-  const hiddenCard = (dismissal) => hiddenRuntime.render(() => app.context.ExternalCard({ item: { ...ITEM, dismissed: "not_now" }, kind: "scene", dismissal, onDismiss: async (item, kind) => shown.push([item.id, kind]) }));
+  const hiddenCard = (dismissal) => hiddenRuntime.render(() => app.context.ExternalCard({ item: { ...ITEM, dismissed: "not_interested" }, kind: "scene", dismissal, onDismiss: async (item, kind) => shown.push([item.id, kind]) }));
   // The card's actions sit in EvidenceScore's actionsContent prop.
   const cardActions = (card) => nodes(card).filter((node) => node.props?.actionsContent)
     .flatMap((node) => nodes(node.props.actionsContent))
@@ -181,7 +178,7 @@ function harness() {
   const actionButton = (card, match) => cardActions(card).find((node) => node.type === "button" && match(node));
   tree = hiddenCard(undefined);
   assert.ok(tree.props.className.includes("curator-external-hidden"));
-  assert.match(text(tree), /Hidden · Not now/);
+  assert.match(text(tree), /Hidden · Not interested/);
   assert.equal(actionButton(tree, (node) => node.props["aria-label"] === "Not interested"), undefined);
   await actionButton(tree, (node) => text(node).trim() === "Show again").props.onClick();
   assert.deepEqual(shown, [["ext-1", null]]);
@@ -190,8 +187,8 @@ function harness() {
   assert.ok(!tree.props.className.includes("curator-external-hidden"));
   assert.ok(actionButton(tree, (node) => node.props["aria-label"] === "Not interested"));
 
-  // Sleek: the same Find actions on the shared Sleek frame. Not interested and
-  // Not now sit where a recommendation's reactions do, Shortlist after them.
+  // Sleek: the same Find actions on the shared Sleek frame. Not interested
+  // sits where a recommendation's reactions do, Shortlist after it.
   const sleekRuntime = createRuntime();
   app.context.React = sleekRuntime.React;
   const sleekDismissed = [];
@@ -205,17 +202,17 @@ function harness() {
   assert.equal(tree.props.external, true);
   assert.equal(tree.props.keepMeta, true, "Find keeps studio and date visible");
   const sleekButtons = (element) => nodes(element.type(element.props)).filter((node) => node.type === "button");
-  // Hover: 👎 and Shortlist up top; Not now and Whisparr in the quick row.
-  assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Not interested", "Shortlist"]);
-  assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Not now"]);
+  // Hover: Shortlist up top; 👎 Not interested and Whisparr in the quick row.
+  assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Shortlist"]);
+  assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Not interested"]);
   await sleekButtons(tree.props.quick)[0].props.onClick();
-  assert.deepEqual(sleekDismissed, [["ext-1", "not_now"]]);
+  assert.deepEqual(sleekDismissed, [["ext-1", "not_interested"]]);
   // The sheet labels the same actions and closes after a dismissal.
   let sheetClosed = 0;
   const sheet = tree.props.renderSheet(() => { sheetClosed += 1; });
   const sheetActions = nodes(sheet).find((node) => node.type === app.context.ExternalSleekActions);
   const labelled = nodes(sheetActions.type(sheetActions.props)).filter((node) => node.type === "button");
-  assert.deepEqual(labelled.map((node) => text(node).trim()), ["Not interested", "Not now", "Shortlist"]);
+  assert.deepEqual(labelled.map((node) => text(node).trim()), ["Not interested", "Shortlist"]);
   labelled[0].props.onClick();
   assert.equal(sheetClosed, 1);
   // A scene hidden earlier offers Show again; one dismissed here becomes a
@@ -224,16 +221,16 @@ function harness() {
   assert.ok(nodes(tree.props.badge).some((node) => node.props?.label === "Hidden"), "the status chip sits below the studio");
   assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Shortlist"]);
   assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Show again"]);
-  // With Whisparr wired up, it joins Not now in the quick row.
+  // With Whisparr wired up, it joins Not interested in the quick row.
   const withWhisparr = sleekCard({ onWhisparr: async () => ({ status: "sent" }), whisparrEnabled: true });
-  assert.deepEqual(sleekButtons(withWhisparr.props.quick).map((node) => node.props["aria-label"]), ["Not now", "Whisparr"]);
+  assert.deepEqual(sleekButtons(withWhisparr.props.quick).map((node) => node.props["aria-label"]), ["Not interested", "Whisparr"]);
   // Sent earlier: an In Whisparr chip, and the quick button lit but clickable.
   const earlier = sleekCard({ item: { ...ITEM, in_whisparr: true }, onWhisparr: async () => ({ status: "sent" }), whisparrEnabled: true });
   assert.ok(nodes(earlier.props.badge).some((node) => node.props?.label === "In Whisparr"));
   const lit = sleekButtons(earlier.props.quick).find((node) => node.props["aria-label"] === "In Whisparr");
   assert.match(lit.props.className, /is-on/);
   assert.ok(!lit.props.disabled);
-  tree = sleekCard({ dismissal: "not_now" });
+  tree = sleekCard({ dismissal: "not_interested" });
   assert.match(tree.props.className, /curator-sleek-card scene-card curator-sleek-stub/);
   const stubSection = nodes(tree).find((node) => node.props?.className === "card-section");
   assert.ok(!nodes(stubSection).some((node) => node.type === "button"));

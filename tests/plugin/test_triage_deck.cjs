@@ -145,8 +145,8 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
     assert.equal(context.deckZone(-120, 10, 400), "left");
     assert.equal(context.deckZone(120, -20, 400), "right");
     assert.equal(context.deckZone(20, -120, 400), "up");
-    assert.equal(context.deckAction("left", false, true), "not_now");
-    assert.equal(context.deckAction("left", true, true), "not_interested");
+    assert.equal(context.deckAction("left", false, true), "not_interested");
+    assert.equal(context.deckAction("left", true, true), "not_interested_why");
     assert.equal(context.deckAction("right", true, true), "whisparr");
     assert.equal(context.deckAction("right", true, false), "shortlist");
     assert.equal(context.deckAction("up", true, true), "skip");
@@ -159,13 +159,14 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
     const render = app.deck();
     let tree = render();
     assert.equal(title(tree), "Scene a");
-    button(tree, "Not now").props.onClick();
+    button(tree, "Not interested").props.onClick();
     await settle();
     app.advance(200);
     tree = render();
     assert.equal(title(tree), "Scene b");
-    assert.deepEqual(plain(app.calls.operations.at(-1)), { operation: "update_external_dismissal", external_id: "a", kind: "not_now" });
-    assert.deepEqual(plain(app.calls.patches.at(-1)), ["a", { dismissed: "not_now" }]);
+    assert.equal(nodes(tree).some((node) => node.type === "follow-up"), false, "the button does not ask why");
+    assert.deepEqual(plain(app.calls.operations.at(-1)), { operation: "update_external_dismissal", external_id: "a", kind: "not_interested" });
+    assert.deepEqual(plain(app.calls.patches.at(-1)), ["a", { dismissed: "not_interested" }]);
     assert.match(text(tree), /1 reviewed/);
     button(tree, "Undo").props.onClick();
     await settle();
@@ -186,8 +187,8 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
     app.key("keyup", "ArrowLeft");
     await settle();
     app.advance(200);
-    assert.equal(app.calls.operations.at(-1).kind, "not_now");
-    render();
+    assert.equal(app.calls.operations.at(-1).kind, "not_interested");
+    assert.equal(nodes(render()).some((node) => node.type === "follow-up"), false, "a tap does not ask why");
     app.key("keydown", "ArrowLeft");
     render();
     app.advance(800);
@@ -196,7 +197,7 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
     app.advance(200);
     assert.equal(app.calls.operations.at(-1).kind, "not_interested");
     let tree = render();
-    // Not interested asks what put you off before the next card.
+    // Holding asks what put you off before the next card.
     assert.equal(nodes(tree).some((node) => node.type === "follow-up"), true);
     const count = app.calls.operations.length;
     app.key("keydown", "ArrowUp");
@@ -275,15 +276,15 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
     drag(tree).onPointerDown(pointer(200, 200));
     drag(tree).onPointerMove(pointer(150, 202));
     tree = render();
-    assert.deepEqual(plain(hint(tree)), [["", "Swipe for", "Not now"], ["", "Then hold for", "Not interested"]]);
+    assert.deepEqual(plain(hint(tree)), [["", "Swipe for", "Not interested"], ["", "Then hold for", "Say why"]]);
     drag(tree).onPointerMove(pointer(40, 210));
     app.advance(400);
     drag(tree).onPointerMove(pointer(30, 212));
     tree = render();
-    assert.deepEqual(plain(hint(tree)), [["current", "Release for", "Not now"], ["", "Keep holding for", "Not interested"]]);
+    assert.deepEqual(plain(hint(tree)), [["current", "Release for", "Not interested"], ["", "Keep holding for", "Say why"]]);
     app.advance(400);
     tree = render();
-    assert.deepEqual(plain(hint(tree)), [["passed", "Not now"], ["current", "Release for", "Not interested"]]);
+    assert.deepEqual(plain(hint(tree)), [["passed", "Not interested"], ["current", "Release for", "Say why"]]);
     drag(tree).onPointerUp(pointer(30, 212));
     await settle();
     assert.equal(app.calls.operations.at(-1).kind, "not_interested");
@@ -315,7 +316,7 @@ const pointer = (x, y, extra = {}) => ({ pointerId: 1, pointerType: "touch", but
   {
     const app = harness();
     const render = app.deck({
-      first: { page: 2, has_more: true, items: [scene("a"), scene("gone", { dismissed: "not_now" })] },
+      first: { page: 2, has_more: true, items: [scene("a"), scene("gone", { dismissed: "not_interested" })] },
       loadPage: async (page) => { app.calls.pages.push(page); return { page, has_more: false, items: [scene("a"), scene("d")] }; },
     });
     render();

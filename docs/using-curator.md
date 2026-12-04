@@ -456,10 +456,9 @@ Choose **Gallery** or **Detailed** from the **Display** menu in Expand,
 Similar, Performer Hunt, or Shortlist; it is the same menu, with the same Size slider,
 as in Recommendations. Find remembers this choice separately from Recommendations. Gallery, the
 default, is the same card as in Recommendations, with the studio in the top-left chip
-and the release date under the title. **Not now** and **Send to Whisparr** are one
-click away: on hover they appear as buttons along the bottom of the card, and on touch
-screens as round buttons on its right edge. Not interested (👎) and Shortlist sit top
-right on hover. The **⋯** sheet adds the scene's tags with Rate tags, and links to
+and the release date under the title. **Not interested** (👎) and **Send to Whisparr**
+are one click away: on hover they appear as buttons along the bottom of the card, and on
+touch screens as round buttons on its right edge. Shortlist sits top right on hover. The **⋯** sheet adds the scene's tags with Rate tags, and links to
 Stash-box and to your library copy. A second chip says whether the scene is in your
 library, already sent to Whisparr, shortlisted, a popularity wildcard, or one you hid
 earlier; a scene in Whisparr also has its Whisparr button lit (it can still resend).
@@ -474,8 +473,8 @@ description, all of its tags, and a Stash-box link.
 
 | Action | Touch | Keyboard |
 |---|---|---|
-| **Not now** | Swipe left | Tap ← |
-| **Not interested** | Swipe left and hold until the bar fills | Hold ←, or Shift+← |
+| **Not interested** | Swipe left | Tap ← |
+| **Not interested**, then say what put you off | Swipe left and hold until the bar fills | Hold ←, or Shift+← |
 | **Shortlist** | Swipe right | Tap → |
 | **Send to Whisparr** | Swipe right and hold until the bar fills | Hold →, or Shift+→ |
 | **Skip** (no feedback) | Swipe up | ↑ or Space |
@@ -560,18 +559,18 @@ triage deck in Expand and Performer Hunt still includes them. Use
 **Rate tags** to rate tags that map exactly to local tags.
 Saved candidates appear in **Expand → Shortlist**.
 
-To stop seeing a StashDB scene, use the thumbs down (**Not interested**) or the clock
-(**Not now**, 30 days) on its card in Expand, StashDB Similar, or Performer Hunt.
+To stop seeing a StashDB scene, use the thumbs down (**Not interested**) on its card in
+Expand, StashDB Similar, or Performer Hunt. It stays hidden until you show it again;
+it does not train your recommendations.
 The card stays in place with **Undo** until the next load, then the scene is left
 out of all three views. Shortlisted scenes stay in the Shortlist. To see them, turn
 off **Hide dismissed scenes** in the view's **Filters**: hidden scenes return with a
-**Hidden** badge and **Show again**. A **Not now** scene returns on its own after
-30 days.
+**Hidden** badge and **Show again**.
 
-To clear many scenes at once, scroll through the results and use **Not now · N seen**
+To clear many scenes at once, scroll through the results and use **Hide N seen**
 at the bottom of the screen. Scrolling down selects scenes: when a card's centre passes
 the middle of the screen it gets a dashed orange outline, and the button marks every
-outlined scene as **Not now**. Reaching the end of a page selects the rest of what is on
+outlined scene as **Not interested**. Reaching the end of a page selects the rest of what is on
 screen. Scenes you shortlisted, sent to Whisparr, or already dismissed or restored show a
 solid green outline with the reason from the start and are always skipped; scenes you
 have not reached yet are never selected. With endless scrolling, everything you
