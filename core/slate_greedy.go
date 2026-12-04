@@ -707,7 +707,7 @@ func loadCandidates(db dbx, modelID string, sourceLanes map[string]bool) ([]*gre
 		// has a classified model, so this is a defensive mirror.
 		return nil, fmt.Errorf("no lane classifications for model %s", modelID)
 	}
-	candidates, err = buildCandidates(db, modelID, classifications)
+	candidates, err = buildCandidates(db, modelID, classifications, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -934,7 +934,7 @@ ORDER BY lane_value DESC, scene_id`, args...)
 }
 
 // buildCandidates mirrors SlateBuilder._candidates.
-func buildCandidates(db dbx, modelID string, classifications []*greedyCandidate) ([]*greedyCandidate, error) {
+func buildCandidates(db dbx, modelID string, classifications []*greedyCandidate, content *publishContent) ([]*greedyCandidate, error) {
 	var featureVersion string
 	if err := db.QueryRow(`SELECT feature_version FROM model_version WHERE model_id=?`, modelID).Scan(&featureVersion); err != nil {
 		return nil, err
@@ -943,8 +943,12 @@ func buildCandidates(db dbx, modelID string, classifications []*greedyCandidate)
 	for _, c := range classifications {
 		sceneIDs[c.sceneID] = true
 	}
-	vectors, vectorOrder, err := sceneContentVectors(db, featureVersion, sceneIDs)
-	if err != nil {
+	var vectors map[string]map[string]float64
+	var vectorOrder map[string][]string
+	var err error
+	if content != nil {
+		vectors, vectorOrder = content.vectors(sceneIDs)
+	} else if vectors, vectorOrder, err = sceneContentVectors(db, featureVersion, sceneIDs); err != nil {
 		return nil, err
 	}
 	for _, c := range classifications {

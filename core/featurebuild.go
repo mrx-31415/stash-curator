@@ -162,6 +162,10 @@ func fingerprintValue(value any) jVal {
 type featureBuildPayload struct {
 	DB    string `json:"db"`
 	NowMs int64  `json:"now_ms"`
+	// AttachArtifacts reads the published feature generation through the
+	// same temp views a plugin connection uses, for a copy of a compacted
+	// sidecar whose feature rows live only in the artifact.
+	AttachArtifacts bool `json:"attach_artifacts"`
 }
 
 // runFeatureBuild serves the "feature-build" kernel command: run the
@@ -218,6 +222,11 @@ func runModelBuild() {
 	defer db.Close()
 	if err := migrate(db, payload.NowMs); err != nil {
 		fail("model-build: migrate: %v", err)
+	}
+	if payload.AttachArtifacts {
+		if err := attachActiveArtifacts(db); err != nil {
+			fail("model-build: attach artifacts: %v", err)
+		}
 	}
 	result, err := modelBuild(db, payload.NowMs, func(processed, total int) {
 		fraction := 1.0

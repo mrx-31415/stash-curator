@@ -430,7 +430,8 @@ INSERT INTO model_entity_dormancy(
 // working set so the ordering stages don't stack their peak on top of it
 // (issue #214).
 func modelPublishTail(db dbx, artifact dbx, temporary, final, modelID, featureVersion string,
-	scoreCount int, nowMs int64, includeUnorganized bool, report func(fraction float64), rec *stageRecorder) (map[string]int64, error) {
+	scoreCount int, nowMs int64, includeUnorganized bool, report func(fraction float64), rec *stageRecorder,
+	content *publishContent) (map[string]int64, error) {
 	published := false
 	fail := func(err error) (map[string]int64, error) {
 		if !published {
@@ -445,7 +446,7 @@ func modelPublishTail(db dbx, artifact dbx, temporary, final, modelID, featureVe
 	// classification through index creation (Python's indexing_started).
 	indexingStarted := time.Now()
 	if err := rec.stage("lane_classification", "model.lane_classification", func() error {
-		_, err := laneClassify(artifact, modelID, featureVersion, nowMs, includeUnorganized, func(processed, total int) {
+		_, err := laneClassify(artifact, modelID, featureVersion, nowMs, includeUnorganized, content, func(processed, total int) {
 			if report != nil {
 				report(0.85 + 0.02*float64(processed)/float64(maxInt(1, total)))
 			}
@@ -457,7 +458,7 @@ func modelPublishTail(db dbx, artifact dbx, temporary, final, modelID, featureVe
 	rec.set("score_first_ordering", 0)
 	recordDurationMs(currentTrace(), "python", "model.score_first_ordering", 0)
 	if err := rec.stage("varied_ordering", "model.varied_ordering", func() error {
-		_, err := materializeLanes(artifact, modelID, true, func(processed, total int) {
+		_, err := materializeLanes(artifact, modelID, true, content, func(processed, total int) {
 			if report != nil {
 				report(0.87 + 0.04*float64(processed)/float64(maxInt(1, total)))
 			}
@@ -873,6 +874,10 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 	var publishTimings map[string]int64
 	err = rec.stage("", "model.publish", func() error {
 		// Scoring is complete; do not retain feature vectors through publication.
+		// Lane classification and ordering need only the content features,
+		// so keep that subset (filtered in place) instead of reloading it
+		// from the artifact.
+		content := newPublishContent(sceneFeatures)
 		sceneFeatures = nil
 		releaseMemoryToOS()
 		artifact, temporary, final, err := modelWriteTables(db, modelID, featureVersion, affinities,
@@ -894,7 +899,7 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 		runtime.GC()
 		debug.FreeOSMemory()
 		publishTimings, err = modelPublishTail(db, artifact, temporary, final, modelID,
-			featureVersion, scoreCount, nowMs, includeUnorganized, report, rec)
+			featureVersion, scoreCount, nowMs, includeUnorganized, report, rec, content)
 		return err
 	})
 	if err != nil {

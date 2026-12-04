@@ -239,11 +239,15 @@ func darkPoolStats(scenes map[string]bool, played map[string]bool, baseRate, alp
 // confirmed-tag facets are underexplored relative to the library's overall
 // play rate, and how many of each scene's facet types corroborate each
 // other. See docs/workpackage-lane-redesign.md ("Blind Spots").
-func blindSpotContext(db dbx, sceneIDs map[string]bool, featureVersion string) (map[string]blindSpotSceneData, error) {
-	featuresByScene, err := modelStoredFeatures(db, featureVersion, "scene")
-	if err != nil {
-		return nil, err
+func blindSpotContext(db dbx, sceneIDs map[string]bool, featureVersion string, content *publishContent) (map[string]blindSpotSceneData, error) {
+	if content == nil {
+		features, err := modelStoredFeatures(db, featureVersion, "scene")
+		if err != nil {
+			return nil, err
+		}
+		content = newPublishContent(features)
 	}
+	featuresByScene := content.byScene
 	played, err := playedSceneIDs(db)
 	if err != nil {
 		return nil, err
@@ -306,9 +310,9 @@ func blindSpotContext(db dbx, sceneIDs map[string]bool, featureVersion string) (
 		return nil, err
 	}
 
-	totalScenes := maxInt(1, len(featuresByScene))
+	totalScenes := maxInt(1, len(content.sceneIDs))
 	playedScenes := 0
-	for sceneID := range featuresByScene {
+	for _, sceneID := range content.sceneIDs {
 		if played[sceneID] {
 			playedScenes++
 		}
@@ -866,7 +870,8 @@ func (c *laneContext) classifyScene(sceneID string, score classificationScore) (
 }
 
 // laneClassify mirrors LanePolicy.classify and persists the rows.
-func laneClassify(db dbx, modelID string, featureVersion string, nowMs int64, includeUnorganized bool, progress func(processed, total int)) ([]builtLaneClassification, error) {
+func laneClassify(db dbx, modelID string, featureVersion string, nowMs int64, includeUnorganized bool,
+	content *publishContent, progress func(processed, total int)) ([]builtLaneClassification, error) {
 	scores, err := classificationData(db, modelID)
 	if err != nil {
 		return nil, err
@@ -901,7 +906,7 @@ func laneClassify(db dbx, modelID string, featureVersion string, nowMs int64, in
 	for sceneID := range eligibleScores {
 		eligibleSet[sceneID] = true
 	}
-	blindSpots, err := blindSpotContext(db, eligibleSet, featureVersion)
+	blindSpots, err := blindSpotContext(db, eligibleSet, featureVersion, content)
 	if err != nil {
 		return nil, err
 	}
