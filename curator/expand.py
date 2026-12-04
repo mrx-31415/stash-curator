@@ -56,7 +56,7 @@ EXPAND_WATERMARK_SLACK_MS = 3_600_000
 EXPAND_LOOKALIKE_TTL_MS = 7 * 24 * 3_600_000
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 PERFORMER_HUNT_LIMIT = 1_000
-EXTERNAL_DISMISSAL_KINDS = frozenset({"not_interested", "not_now"})
+EXTERNAL_DISMISSAL_KINDS = frozenset({"not_interested"})
 # A StashDB performer the user is not into counts in Find like a local
 # performer with this (negative) identity strength.
 DISLIKED_PERFORMER_STRENGTH = 0.5
@@ -1085,7 +1085,7 @@ class ExpandService:
             )
 
     def dismissed_scenes(self) -> dict[str, str]:
-        """External scenes hidden from Find, by kind: Not interested, or an unexpired Not now."""
+        """External scenes hidden from Find, by kind (only Not interested since migration 0056)."""
         return {
             str(row[0]): str(row[1])
             for row in self.connection.execute(
@@ -1220,11 +1220,7 @@ class ExpandService:
         endpoint = self.stashbox_endpoint.casefold()
         changed: list[str] = []
         now_ms = time.time_ns() // 1_000_000
-        expires_at_ms = (
-            now_ms + int(DEFAULT_CONFIG.model.not_now_days * 86_400_000)
-            if kind == "not_now"
-            else None
-        )
+        expires_at_ms = None  # Not interested never expires.
         with transaction(self.connection):
             for external_id in external_ids:
                 if kind is None:

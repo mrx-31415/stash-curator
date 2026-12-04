@@ -4917,7 +4917,7 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 /* After a flip: how strongly Curator has it wrong. */
 .curator-reason-strength { margin-top: 0.5rem; }
 
-/* A StashDB scene hidden with Not interested / Not now: a quiet stub that
+/* A StashDB scene hidden with Not interested: a quiet stub that
    keeps its grid slot until the next fetch, with Undo outside card-section. */
 .curator-external-card.curator-external-dismissed {
   display: flex;
@@ -5662,9 +5662,9 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   text-decoration: line-through;
 }
 
-.curator-deck-hint-not_now,
 .curator-deck-hint-skip { --curator-deck-tone: #e9ecef; }
-.curator-deck-hint-not_interested { --curator-deck-tone: #ff6b6b; }
+.curator-deck-hint-not_interested,
+.curator-deck-hint-not_interested_why { --curator-deck-tone: #ff6b6b; }
 .curator-deck-hint-shortlist { --curator-deck-tone: #74c0fc; }
 .curator-deck-hint-whisparr { --curator-deck-tone: #ffd43b; }
 
@@ -7490,7 +7490,7 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   .curator-sleek-status-chip .curator-sleek-lane { padding: 0.12rem 0.45rem 0.12rem 0.32rem; }
   .curator-sleek-status-chip .curator-sleek-lane span { display: inline; }
 }
-/* Find's quick row: Not now and Whisparr. Desktop: labelled buttons along
+/* Find's quick row: Not interested and Whisparr. Desktop: labelled buttons along
    the bottom on hover, with the text lifted above them. Touch: a column of
    round buttons on the right edge, ⋯ last. */
 .curator-sleek-quick { display: none; gap: 0.35rem; position: absolute; }

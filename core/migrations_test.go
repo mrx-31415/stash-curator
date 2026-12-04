@@ -34,18 +34,18 @@ func TestMigrateFullChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.currentVersion != 55 || status.latestVersion != 55 || len(status.pending) != 0 {
+	if status.currentVersion != 56 || status.latestVersion != 56 || len(status.pending) != 0 {
 		t.Fatalf("unexpected status: %+v", status)
 	}
-	if len(migrations) != 55 {
-		t.Fatalf("expected 55 migrations, got %d", len(migrations))
+	if len(migrations) != 56 {
+		t.Fatalf("expected 56 migrations, got %d", len(migrations))
 	}
 	var rows int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migration`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 55 {
-		t.Fatalf("schema_migration has %d rows, want 55", rows)
+	if rows != 56 {
+		t.Fatalf("schema_migration has %d rows, want 56", rows)
 	}
 	// Idempotent second migrate.
 	if err := migrate(db, 1_700_000_000_001); err != nil {
@@ -54,7 +54,7 @@ func TestMigrateFullChain(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migration`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 55 {
+	if rows != 56 {
 		t.Fatalf("second migrate added rows: %d", rows)
 	}
 	var integrity string

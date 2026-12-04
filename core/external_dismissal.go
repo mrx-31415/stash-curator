@@ -10,7 +10,8 @@ import (
 )
 
 // dismissedScenes mirrors ExpandService.dismissed_scenes: kind by external id
-// for Not interested, or a Not now that has not expired.
+// for every scene hidden from Find. Find writes only Not interested; the
+// expiry check covers Not now rows from before migration 0056.
 func dismissedScenes(db dbx) (map[string]string, error) {
 	rows, err := db.Query(`SELECT external_id, kind FROM external_dismissal WHERE endpoint=lower(?)
 AND (expires_at_ms IS NULL OR expires_at_ms>?)`, stashdbEndpoint, nowMs())
@@ -88,7 +89,7 @@ func updateExternalDismissalBody(pluginDir string, payload, settings jVal) (jVal
 		return jvNull(), err
 	}
 	defer db.Close()
-	if kind != "" && kind != "not_interested" && kind != "not_now" {
+	if kind != "" && kind != "not_interested" {
 		return jvNull(), fmt.Errorf("invalid dismissal kind")
 	}
 	strict := externalIDs == nil
@@ -100,10 +101,7 @@ func updateExternalDismissalBody(pluginDir string, payload, settings jVal) (jVal
 		changed = changed[:0]
 		ctx := context.Background()
 		now := nowMs()
-		var expiresAtMs any
-		if kind == "not_now" {
-			expiresAtMs = now + int64(notNowDays*86_400_000)
-		}
+		var expiresAtMs any // Not interested never expires.
 		for _, externalID := range externalIDs {
 			if kind == "" {
 				_, err := conn.ExecContext(ctx,

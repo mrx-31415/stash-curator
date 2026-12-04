@@ -3529,8 +3529,8 @@
   }
 
   // The scenes a Find view has shown and the user left alone, for a batch
-  // Not now. Scrolling down selects ("sees") a card once its centre moves
-  // above the middle of the viewport, so the selection visibly follows the
+  // Not interested. Scrolling down selects ("sees") a card once its centre
+  // moves above the middle of the viewport, so the selection visibly follows the
   // scroll; reaching the end of a paged list selects the rest of what was
   // shown. A card stops counting when it unmounts (page change or refetch);
   // with endless scrolling cards stay mounted, so everything scrolled past
@@ -3703,15 +3703,15 @@
     return React.createElement("div", { ref: setEndElement, className: "curator-sweep-end" }, Boolean(count > 0 || last || error) && React.createElement("div", { className: "curator-sweep-bar", role: "region", "aria-label": "Hide seen scenes", style: lift ? { bottom: `calc(${lift}px + 0.75rem)` } : undefined },
       count > 0 && React.createElement(Button, {
         size: "sm", variant: "secondary", disabled: busy, onClick: onSweep,
-        title: `Mark the ${count} scene${count === 1 ? "" : "s"} you scrolled past, outlined with dashes, as Not now (hidden from Find for 30 days). Cards with a solid outline are kept: shortlisted, sent to Whisparr, or restored.`,
-      }, React.createElement(FontAwesomeIcon, { icon: faClock }), ` Not now · ${count} seen`),
+        title: `Mark the ${count} scene${count === 1 ? "" : "s"} you scrolled past, outlined with dashes, as Not interested (hidden from Find). Cards with a solid outline are kept: shortlisted, sent to Whisparr, or restored.`,
+      }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), ` Hide ${count} seen`),
       last && React.createElement("small", { role: "status" }, `${last.length} hidden`),
       last && React.createElement(Button, { size: "sm", variant: "link", disabled: busy, onClick: onUndo }, "Undo"),
       error && React.createElement("small", { className: "text-danger", role: "status" }, error)
     ));
   }
 
-  // Not interested / Not now in a Find view. Dismissed scenes stay as stubs
+  // Not interested in a Find view. Dismissed scenes stay as stubs
   // until the next fetch (the backend then leaves them out); Not interested
   // offers the reason follow-up beside the dismissed card.
   function useExternalDismissals(gender) {
@@ -3763,7 +3763,7 @@
     // Undo returns the swept scenes to undecided, so a later sweep may take them.
     const sweepBar = (paged) => React.createElement(SweepSeenBar, {
       sweep, dismissals, paged, last: lastSweep, busy: sweepBusy, error: sweepError,
-      onSweep: () => runSweep(sweep.candidates(dismissals), "not_now"),
+      onSweep: () => runSweep(sweep.candidates(dismissals), "not_interested"),
       onUndo: () => runSweep(lastSweep, null),
     });
     function toggleSweep() {
@@ -3773,7 +3773,7 @@
     }
     const sweepToggle = () => React.createElement(Button, {
       size: "sm", variant: sweepOn ? "primary" : "secondary", "aria-pressed": sweepOn, onClick: toggleSweep,
-      title: sweepOn ? "Scroll to select is on: scenes you scroll past are outlined for a batch Not now. Click to turn it off." : "Turn on scroll to select: outline scenes as you scroll past them, then hide them all with one Not now.",
+      title: sweepOn ? "Scroll to select is on: scenes you scroll past are outlined for a batch Not interested. Click to turn it off." : "Turn on scroll to select: outline scenes as you scroll past them, then hide them all as Not interested.",
     }, React.createElement(FontAwesomeIcon, { icon: faBroom }), " Sweep");
     // Off: cards get no sweep, which also clears their marks.
     return { dismissals, dismiss, followUpFor, sweep: sweepOn ? sweep : undefined, sweepBar: (paged) => sweepOn ? sweepBar(paged) : null, sweepToggle };
@@ -4280,7 +4280,6 @@
       { className: "curator-prune-actions" },
       onRestore && React.createElement(Button, { size: "sm", variant: "secondary", disabled: dismissBusy, title: "Show this scene in Find again", onClick: onRestore }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), " Show again"),
       kind === "scene" && onDismiss && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", disabled: dismissBusy, title: "Not interested: hide this scene from Find", "aria-label": "Not interested", onClick: () => onDismiss("not_interested") }, React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
-      kind === "scene" && onDismiss && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", disabled: dismissBusy, title: "Not now: hide this scene from Find for 30 days", "aria-label": "Not now", onClick: () => onDismiss("not_now") }, React.createElement(FontAwesomeIcon, { icon: faClock })),
       onShortlist && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: item.shortlisted ? "primary" : "secondary", title: item.shortlisted ? "Remove from shortlist" : "Add to shortlist", "aria-label": item.shortlisted ? "Remove from shortlist" : "Add to shortlist", onClick: () => onShortlist(item, kind) }, React.createElement(FontAwesomeIcon, { icon: faList })),
       kind === "scene" && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: tagsActive ? "primary" : "secondary", disabled: !tagsAvailable || tagLoading, title: "Rate tags", "aria-label": "Rate tags", onClick: onRateTags }, React.createElement(FontAwesomeIcon, { icon: faTag })),
       kind === "performer" && onShowScenes && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", title: "Show this performer's scenes", "aria-label": "Show this performer's scenes", onClick: () => onShowScenes(item) }, React.createElement(FontAwesomeIcon, { icon: faFilm })),
@@ -4419,31 +4418,29 @@
     };
   }
 
-  // Find's actions on a Sleek card. On hover the top row holds 👎 Not
-  // interested and Shortlist; Not now and Whisparr, the common ones, get the
-  // quick row (labelled buttons along the bottom on desktop, a column on the
+  // Find's actions on a Sleek card. On hover the top row holds Shortlist;
+  // 👎 Not interested and Whisparr, the common ones, get the quick row
+  // (labelled buttons along the bottom on desktop, a column on the
   // right edge on touch screens). The sheet shows them all with labels.
-  const FIND_SLEEK_TOP = ["no", "list"];
-  const FIND_SLEEK_QUICK = ["later", "whisparr", "restore"];
+  const FIND_SLEEK_TOP = ["list"];
+  const FIND_SLEEK_QUICK = ["no", "whisparr", "restore"];
   function ExternalSleekActions({ item, labels = false, quick = false, only = null, busy, hidden, onDismiss, onShortlist, whisparr, inWhisparr = false, whisparrEnabled, onWhisparr }) {
     const sent = whisparr?.status === "sent" || whisparr?.status === "already_exists";
     // Sent in an earlier session: lit like a fresh send, but still clickable
     // in case Whisparr dropped it.
     const whisparrLabel = !whisparrEnabled ? "Whisparr requires the StashDB endpoint and configured Whisparr credentials" : sent ? "Sent to Whisparr" : inWhisparr ? "In Whisparr: send again if it isn't there" : "Send to Whisparr";
     const logo = () => React.createElement("span", { className: "curator-whisparr-logo", "aria-hidden": "true" }, React.createElement("span", { className: "curator-whisparr-fallback" }, "W"), React.createElement("img", { src: WHISPARR_LOGO, alt: "", onError: (event) => event.currentTarget.remove() }));
-    const cross = () => React.createElement("span", { "aria-hidden": "true" }, "✕");
     const specs = hidden
       ? [onDismiss && ["restore", { disabled: busy, title: "Show this scene in Find again", onClick: () => onDismiss(null) }, () => React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), "Show again"]]
       : [
         onDismiss && ["no", { disabled: busy, title: "Not interested: hide this scene from Find", onClick: () => onDismiss("not_interested") }, () => React.createElement(FontAwesomeIcon, { icon: faThumbsDown }), "Not interested"],
-        onDismiss && ["later", { disabled: busy, title: "Not now: hide this scene from Find for 30 days", onClick: () => onDismiss("not_now") }, cross, "Not now"],
       ];
     specs.push(
       onShortlist && ["list", { className: item.shortlisted ? "is-on" : undefined, "aria-pressed": Boolean(item.shortlisted), onClick: onShortlist }, () => React.createElement(FontAwesomeIcon, { icon: faList }), item.shortlisted ? "Shortlisted" : "Shortlist"],
       onWhisparr && ["whisparr", { className: `curator-whisparr-action${whisparr?.status === "adding" ? " is-sending" : sent || inWhisparr ? " is-on" : ""}`, disabled: !whisparrEnabled || whisparr?.status === "adding" || sent, title: whisparrLabel, onClick: onWhisparr }, logo, sent || inWhisparr ? "In Whisparr" : "Whisparr", sent || inWhisparr ? "✓ Sent" : null],
     );
     const shown = specs.filter((spec) => spec && (!only || only.includes(spec[0]))).map(([key, props, icon, label, short]) => React.createElement(Button, { key, variant: "link", size: "sm", title: label, "aria-label": label, ...props },
-      labels && key === "later" ? null : icon(),
+      icon(),
       labels ? ` ${label}` : quick ? React.createElement("span", { className: "is-label" }, short || label) : null));
     if (labels) return React.createElement("div", { className: "curator-sleek-sheet-actions" }, shown);
     return React.createElement(React.Fragment, null, shown);
@@ -4511,7 +4508,7 @@
         }, React.createElement(libraries.Bootstrap.Popover, { id: `curator-dismiss-${item.id}`, className: "curator-dismiss-popover curator-page" }, followUp)),
         React.createElement("div", { className: "card-section" },
           React.createElement("h5", { className: "card-section-title" }, title),
-          React.createElement("small", null, stubKind === "not_now" ? "Hidden from Find for 30 days." : "Not interested · hidden from Find.")
+          React.createElement("small", null, "Not interested · hidden from Find.")
         ),
         React.createElement("div", { className: "curator-external-dismissed-actions" },
           React.createElement(Button, { size: "sm", variant: "link", disabled: dismissBusy, onClick: () => dismiss(null) }, "Undo"),
@@ -4590,7 +4587,7 @@
       const score = appealKnown
         ? { text: formatAppealValue((Number(item.appeal) * 2) - 1), fraction: Number(item.appeal), title: `Appeal ${formatSigned((Number(item.appeal) * 2) - 1)}` }
         : { text: Number(item.score || 0).toFixed(2), fraction: Number(item.score || 0), title: `${item.similarity === undefined ? "Match" : "Similarity"} ${Number(item.score || 0).toFixed(2)}` };
-      const status = hiddenKind ? sleekBadge("is-hidden", "Hidden", hiddenKind === "not_now" ? "You marked this Not now" : "You marked this Not interested")
+      const status = hiddenKind ? sleekBadge("is-hidden", "Hidden", "You marked this Not interested")
         : inWhisparr ? sleekBadge("is-whisparr", "In Whisparr", "Sent to Whisparr")
         : payload.curator_local ? sleekBadge("is-local", "In library", "Already in your local library")
         : payload.curator_local_match?.type === "phash" ? sleekBadge("is-local", "Likely local", "A local scene has the same exact PHash.")
@@ -4636,7 +4633,7 @@
       { ref: setCardElement, className: `curator-card curator-compact-card curator-external-card curator-external-${kind} grid-card ${kind}-card${payload.curator_local ? " curator-external-local" : ""}${hiddenKind ? " curator-external-hidden" : ""}`, onMouseEnter: kind === "scene" ? () => announcePageChatHover(item.id) : undefined, onMouseLeave: kind === "scene" ? () => announcePageChatHover(null) : undefined },
       item.sources?.includes("wildcard") && React.createElement("span", { className: "curator-wildcard-badge", title: "Popularity wildcard: selected outside preference-derived seeds." }, "Wildcard"),
       payload.curator_local && React.createElement("span", { className: "curator-local-badge", title: "Already in your local library" }, "In library"),
-      hiddenKind && React.createElement("span", { className: "curator-hidden-badge", title: hiddenKind === "not_now" ? "You marked this Not now" : "You marked this Not interested" }, hiddenKind === "not_now" ? "Hidden · Not now" : "Hidden · Not interested"),
+      hiddenKind && React.createElement("span", { className: "curator-hidden-badge", title: "You marked this Not interested" }, "Hidden · Not interested"),
       payload.curator_local_match?.type === "phash" && React.createElement("span", { className: "curator-phash-badge", title: "A local scene has the same exact PHash. This is strong matching evidence, not guaranteed identity." }, "Likely local · exact PHash"),
       React.createElement("div", { className: `curator-external-thumbnail thumbnail-section ${kind === "scene" ? "video-section" : ""}` }, React.createElement("a", { className: `${kind}-card-link`, href, target: "_blank", rel: "noreferrer" }, image && React.createElement("img", { ...imageProps, className: `${kind}-card-image`, loading: "lazy", alt: "" })), kind === "scene" && !stickyScene && payload.studio?.name && React.createElement("span", { className: "curator-external-studio-overlay" }, payload.studio.name), inWhisparr && React.createElement(WhisparrBadge, { fresh: whisparr?.status === "sent" })),
       React.createElement("div", { className: "card-section" },
@@ -4673,8 +4670,10 @@
   const DECK_WHISPARR_DELAY_MS = 3000;
   const DECK_PREFETCH = 3;
   const DECK_TAGS = 6;
-  const DECK_LABELS = { not_interested: "Not interested", not_now: "Not now", skip: "Skip", shortlist: "Shortlist", whisparr: "Whisparr" };
-  const DECK_EXIT = { not_interested: "left", not_now: "left", skip: "up", shortlist: "right", whisparr: "right" };
+  // Both left actions save Not interested; holding also asks what put you off.
+  const DECK_LABELS = { not_interested: "Not interested", not_interested_why: "Say why", skip: "Skip", shortlist: "Shortlist", whisparr: "Whisparr" };
+  const DECK_EXIT = { not_interested: "left", not_interested_why: "left", skip: "up", shortlist: "right", whisparr: "right" };
+  const deckDismisses = (action) => action === "not_interested" || action === "not_interested_why";
   function deckThreshold(width) {
     return Math.max(DECK_SWIPE_MIN_PX, width * DECK_SWIPE_FRACTION);
   }
@@ -4692,7 +4691,7 @@
   }
   // Holding only upgrades right to Whisparr when Whisparr is configured.
   function deckAction(zone, strong, whisparrEnabled) {
-    if (zone === "left") return strong ? "not_interested" : "not_now";
+    if (zone === "left") return strong ? "not_interested_why" : "not_interested";
     if (zone === "right") return strong && whisparrEnabled ? "whisparr" : "shortlist";
     if (zone === "up") return "skip";
     return null;
@@ -4839,10 +4838,10 @@
     async function perform(action, target) {
       setError("");
       try {
-        if (action === "not_now" || action === "not_interested") {
-          await operation({ operation: "update_external_dismissal", external_id: target.id, kind: action });
+        if (deckDismisses(action)) {
+          await operation({ operation: "update_external_dismissal", external_id: target.id, kind: "not_interested" });
           clearEndlessCache();
-          patch(target.id, { dismissed: action });
+          patch(target.id, { dismissed: "not_interested" });
         } else if (action === "shortlist" && !target.shortlisted) {
           await operation({ operation: "update_shortlist", entity_type: "scene", external_id: target.id, selected: true });
           clearEndlessCache();
@@ -4863,7 +4862,7 @@
       setHistory((current) => [...current, { index, action, item, added: action === "shortlist" && !item.shortlisted }]);
       perform(action, item);
       setTimeout(() => {
-        if (action === "not_interested") setFollowUp(item);
+        if (action === "not_interested_why") setFollowUp(item);
         setLeaving(null);
         setExpanded(false);
         setIndex((value) => value + 1);
@@ -4879,7 +4878,7 @@
       setError("");
       const { item: target } = entry;
       try {
-        if (entry.action === "not_now" || entry.action === "not_interested") {
+        if (deckDismisses(entry.action)) {
           await operation({ operation: "update_external_dismissal", external_id: target.id, kind: null });
           clearEndlessCache();
           patch(target.id, { dismissed: null });
@@ -5037,8 +5036,11 @@
       },
     };
 
-    const counts = history.reduce((total, entry) => ({ ...total, [entry.action]: (total[entry.action] || 0) + 1 }), {});
-    const summary = ["whisparr", "shortlist", "not_now", "not_interested", "skip"]
+    const counts = history.reduce((total, entry) => {
+      const action = deckDismisses(entry.action) ? "not_interested" : entry.action;
+      return { ...total, [action]: (total[action] || 0) + 1 };
+    }, {});
+    const summary = ["whisparr", "shortlist", "not_interested", "skip"]
       .filter((action) => counts[action]).map((action) => `${counts[action]} ${action === "whisparr" ? "to Whisparr" : DECK_LABELS[action].toLowerCase()}`);
     let hint = null, style;
     if (drag) {
@@ -5054,8 +5056,8 @@
     }
     const exhausted = !item && !loading && !paging.current.hasMore;
     const shortcuts = window.matchMedia?.("(hover: hover) and (pointer: fine)").matches
-      ? "← Not now (hold: Not interested) · → Shortlist (hold: Whisparr) · ↑ or Space Skip · Backspace Undo"
-      : "Swipe ← Not now, hold for Not interested · → Shortlist, hold for Whisparr · ↑ Skip";
+      ? "← Not interested (hold: say why) · → Shortlist (hold: Whisparr) · ↑ or Space Skip · Backspace Undo"
+      : "Swipe ← Not interested, hold to say why · → Shortlist, hold for Whisparr · ↑ Skip";
     const button = (action, icon, extra = {}) => React.createElement(Button, {
       className: `curator-deck-action curator-deck-action-${action}`, variant: "secondary", title: DECK_LABELS[action], "aria-label": DECK_LABELS[action],
       disabled: !item || Boolean(leaving) || Boolean(followUp), onClick: () => act(action), ...extra,
@@ -5083,7 +5085,6 @@
       React.createElement("div", { className: "curator-deck-actions" },
         React.createElement(Button, { className: "curator-deck-action curator-deck-action-undo", variant: "secondary", title: "Undo", "aria-label": "Undo", disabled: !last || Boolean(leaving), onClick: undo }, React.createElement(FontAwesomeIcon, { icon: faRotateLeft })),
         button("not_interested", React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
-        button("not_now", React.createElement(FontAwesomeIcon, { icon: faClock })),
         button("skip", React.createElement(FontAwesomeIcon, { icon: faForward })),
         button("shortlist", React.createElement(FontAwesomeIcon, { icon: faList })),
         onWhisparr && button("whisparr", React.createElement("span", { className: "curator-whisparr-logo", "aria-hidden": "true" }, React.createElement("span", { className: "curator-whisparr-fallback" }, "W"), React.createElement("img", { src: WHISPARR_LOGO, alt: "", onError: (event) => event.currentTarget.remove() })), {
@@ -6428,7 +6429,7 @@
     );
   }
 
-  // StashDB scenes hidden from Find with Not interested or an unexpired Not now.
+  // StashDB scenes hidden from Find with Not interested.
   function ExternalDismissalHistory() {
     const [page, setPage] = useUrlPage("page_hidden");
     const [data, setData] = React.useState(null);
@@ -6469,14 +6470,12 @@
         data.items.map((item) => React.createElement(
           "div",
           { key: item.id, className: "curator-record-row curator-feedback-row" },
-          React.createElement("span", { className: "curator-record-icon" }, React.createElement(FontAwesomeIcon, { icon: item.kind === "not_now" ? faClock : faThumbsDown })),
+          React.createElement("span", { className: "curator-record-icon" }, React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
           React.createElement(
             "div",
             { className: "curator-record-main" },
             React.createElement("div", { className: "curator-record-title" }, React.createElement("a", { href: stashboxEntityURL(item.payload || {}, "scenes", item.id), target: "_blank", rel: "noreferrer" }, item.payload?.title || item.id)),
-            React.createElement("div", { className: "curator-record-meta" }, item.kind === "not_now"
-              ? `Not Now · until ${new Date(item.expires_at_ms).toLocaleDateString()}`
-              : `Not Interested · ${new Date(item.created_at_ms).toLocaleString()}`)
+            React.createElement("div", { className: "curator-record-meta" }, `Not Interested · ${new Date(item.created_at_ms).toLocaleString()}`)
           ),
           React.createElement("div", { className: "curator-feedback-correction" }, React.createElement(Button, { size: "sm", variant: "link", onClick: () => undo(item) }, "Undo"))
         ))
@@ -7572,7 +7571,7 @@
         (variant === "hunt" || (sceneGated && showScene)) && React.createElement(FilterTokens, { kind: "studio", label: "Studios", searchBoth: remoteTags, values: studios, onChange: onStudiosChange, excluded: excludeStudios || [], onExcludedChange: onExcludeStudiosChange }),
         rankingOnly && sceneGated && showScene && React.createElement(Button, { size: "sm", variant: favoriteOnly ? "primary" : "secondary", ...favoriteExtra, onClick: onToggleFavorite }, React.createElement(FontAwesomeIcon, { icon: faHeart }), " Favorites"),
         rankingOnly && showScene && React.createElement(Button, { size: "sm", variant: hidePhashMatches ? "primary" : "secondary", "aria-pressed": hidePhashMatches, title: "Hide remote scenes when a local file has the same exact PHash", onClick: onToggleHidePhash }, "Hide exact PHash matches"),
-        onToggleHideDismissed && showScene && React.createElement(Button, { size: "sm", variant: hideDismissed ? "primary" : "secondary", "aria-pressed": hideDismissed, title: "Hide StashDB scenes you marked Not interested or Not now. Turn off to see them and show them again.", onClick: onToggleHideDismissed }, "Hide dismissed scenes"),
+        onToggleHideDismissed && showScene && React.createElement(Button, { size: "sm", variant: hideDismissed ? "primary" : "secondary", "aria-pressed": hideDismissed, title: "Hide StashDB scenes you marked Not interested. Turn off to see them and show them again.", onClick: onToggleHideDismissed }, "Hide dismissed scenes"),
         onToggleHideWhisparr && showScene && React.createElement(Button, { size: "sm", variant: hideWhisparr ? "primary" : "secondary", "aria-pressed": hideWhisparr, title: "Hide StashDB scenes Curator already sent to Whisparr. A scene you send now stays until the results reload.", onClick: onToggleHideWhisparr }, "Hide sent to Whisparr"),
         sceneGated && React.createElement("label", { className: "curator-toolbar-select", title: "Limit results by performer gender" }, React.createElement(FontAwesomeIcon, { icon: faVenus }), React.createElement("select", { value: gender, onChange: onGenderChange, "aria-label": genderAriaLabel }, React.createElement("option", { value: "FEMALE" }, "Female"), React.createElement("option", { value: "MALE" }, "Male"), React.createElement("option", { value: "TRANSGENDER_FEMALE" }, "Trans female"), React.createElement("option", { value: "TRANSGENDER_MALE" }, "Trans male"), React.createElement("option", { value: "" }, "All genders"))),
         rankingOnly && sceneGated && showScene && React.createElement("label", { className: "curator-match-filter" }, React.createElement("span", null, `Minimum match ${minimum.toFixed(2)}`), React.createElement("input", { type: "range", className: "curator-range", min: minimumMin, max: "0.8", step: "0.05", value: minimum, onChange: onMinimumChange })),
