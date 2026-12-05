@@ -1,13 +1,13 @@
 ---
 title: Plugins for Stash
-description: Stash Curator makes plugins for Stash. Curator recommends scenes from your library; Auto Seek skips every intro. Both run locally.
+description: Stash Curator makes plugins for Stash. Curator recommends scenes from your library; Auto Seek skips to where the action starts and maps every act in a scene. Both run locally.
 wide: true
 ---
 
 <section class="hub-hero">
   <p class="eyebrow">Stash Curator · plugins for Stash</p>
   <h1>Get more out of your <span>Stash library.</span></h1>
-  <p class="lede">Two plugins that learn from your library and do the tedious part for you: one finds what to watch next, the other skips straight to where the action starts. Both run on your own server, and you can install either one, or both, from one plugin source.</p>
+  <p class="lede">Two plugins that learn from your library and do the tedious part for you: one finds what to watch next, the other skips straight to where the action starts and maps every act across the scene. Both run on your own server, and you can install either one, or both, from one plugin source.</p>
   <div class="actions"><a class="button" href="#install">Install</a><a class="button secondary" href="#plugins">Meet the plugins</a></div>
 </section>
 
