@@ -454,6 +454,17 @@ func inspectorEntityBody(pluginDir string, payload, settings jVal) (jVal, error)
 			return jvNull(), err
 		}
 		prior := performerPrior(profile.get("favorite").truthy(), number(profile.get("rating100")), profile.get("rating100").kind != jNull)
+		learned, err := matchupLearned(db, modelID)
+		if err != nil {
+			return jvNull(), err
+		}
+		priors, err := performerPriors(db, learned)
+		if err != nil {
+			return jvNull(), err
+		}
+		if fitted, ok := priors[entityID]; ok {
+			prior = fitted
+		}
 		var estimate modelPrior
 		err = db.QueryRow(`SELECT value, confidence FROM model_performer_estimate
 WHERE model_id=? AND performer_id=?`, modelID, entityID).Scan(&estimate.value, &estimate.confidence)
@@ -547,64 +558,78 @@ func opGetPerformerAffinities(pluginDir string, payload jVal) (jVal, error) {
 		if modelID == "" {
 			return jvNull(), fmt.Errorf("no published model")
 		}
-		var featureVersion string
-		if err := db.QueryRow(`SELECT feature_version FROM model_version WHERE model_id=?`, modelID).Scan(&featureVersion); err != nil {
-			return jvNull(), err
-		}
-		priors, err := performerPriors(db)
+		affinities, err := performerAffinities(db, modelID)
 		if err != nil {
 			return jvNull(), err
 		}
-		// Start with performer definitions instead of probing every content affinity.
-		estimates := map[string]modelPrior{}
-		estimateRows, err := db.Query(`SELECT performer_id, value, confidence
+		return jvObj(jvKey("schema_version", jvInt(apiSchemaVersion)),
+			jvKey("model_id", jvStr(modelID)), jvKey("affinities", affinities)), nil
+	})
+}
+
+// performerAffinities is every performer's blended preference (learned,
+// prior and similarity estimate) under the published model.
+func performerAffinities(db dbx, modelID string) (jVal, error) {
+	var featureVersion string
+	if err := db.QueryRow(`SELECT feature_version FROM model_version WHERE model_id=?`, modelID).Scan(&featureVersion); err != nil {
+		return jvNull(), err
+	}
+	learned, err := matchupLearned(db, modelID)
+	if err != nil {
+		return jvNull(), err
+	}
+	priors, err := performerPriors(db, learned)
+	if err != nil {
+		return jvNull(), err
+	}
+	// Start with performer definitions instead of probing every content affinity.
+	estimates := map[string]modelPrior{}
+	estimateRows, err := db.Query(`SELECT performer_id, value, confidence
 FROM model_performer_estimate WHERE model_id=? ORDER BY performer_id`, modelID)
-		if err != nil {
+	if err != nil {
+		return jvNull(), err
+	}
+	for estimateRows.Next() {
+		var performerID string
+		var estimate modelPrior
+		if err := estimateRows.Scan(&performerID, &estimate.value, &estimate.confidence); err != nil {
+			estimateRows.Close()
 			return jvNull(), err
 		}
-		for estimateRows.Next() {
-			var performerID string
-			var estimate modelPrior
-			if err := estimateRows.Scan(&performerID, &estimate.value, &estimate.confidence); err != nil {
-				estimateRows.Close()
-				return jvNull(), err
-			}
-			estimates[performerID] = estimate
-		}
-		err = estimateRows.Err()
-		estimateRows.Close()
-		if err != nil {
-			return jvNull(), err
-		}
-		rows, err := db.Query(`SELECT fd.name, fa.affinity, fa.confidence
+		estimates[performerID] = estimate
+	}
+	err = estimateRows.Err()
+	estimateRows.Close()
+	if err != nil {
+		return jvNull(), err
+	}
+	rows, err := db.Query(`SELECT fd.name, fa.affinity, fa.confidence
 FROM feature_definition fd CROSS JOIN feature_affinity fa USING(feature_id)
 WHERE fa.model_id=? AND fd.feature_version=? AND fd.family='performer_identity'
 ORDER BY fd.name`, modelID, featureVersion)
-		if err != nil {
+	if err != nil {
+		return jvNull(), err
+	}
+	defer rows.Close()
+	affinities := jvObj()
+	for _, performerID := range sortedStringKeys(priors) {
+		estimate, hasEstimate := estimates[performerID]
+		if prior := priors[performerID]; prior.confidence > 0 || hasEstimate {
+			affinities.set(performerID, performerPreference(0, 0, hasEstimate, prior, estimate))
+		}
+	}
+	for rows.Next() {
+		var name string
+		var affinity, confidence float64
+		if err := rows.Scan(&name, &affinity, &confidence); err != nil {
 			return jvNull(), err
 		}
-		defer rows.Close()
-		affinities := jvObj()
-		for _, performerID := range sortedStringKeys(priors) {
-			estimate, hasEstimate := estimates[performerID]
-			if prior := priors[performerID]; prior.confidence > 0 || hasEstimate {
-				affinities.set(performerID, performerPreference(0, 0, hasEstimate, prior, estimate))
-			}
+		performerID := strings.TrimPrefix(name, "performer:")
+		if prior, exists := priors[performerID]; exists {
+			affinities.set(performerID, performerPreference(affinity, confidence, true, prior, estimates[performerID]))
 		}
-		for rows.Next() {
-			var name string
-			var affinity, confidence float64
-			if err := rows.Scan(&name, &affinity, &confidence); err != nil {
-				return jvNull(), err
-			}
-			performerID := strings.TrimPrefix(name, "performer:")
-			if prior, exists := priors[performerID]; exists {
-				affinities.set(performerID, performerPreference(affinity, confidence, true, prior, estimates[performerID]))
-			}
-		}
-		return jvObj(jvKey("schema_version", jvInt(apiSchemaVersion)),
-			jvKey("model_id", jvStr(modelID)), jvKey("affinities", affinities)), rows.Err()
-	})
+	}
+	return affinities, rows.Err()
 }
 
 // performerRow mirrors Python's `SELECT * FROM source_performer` dict(row):

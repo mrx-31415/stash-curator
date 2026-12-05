@@ -723,6 +723,31 @@ ORDER BY answer_id, subject_type, subject_id`)
 		jvKey("tag_preferences", tagPreferences),
 		jvKey("scene_reasons", sceneReasons),
 	)
+	// Performer matchup answers feed performerPriors; without them here a new
+	// answer would reuse the previous model. Added only when present, so a
+	// sidecar without answers keeps its model_id.
+	matchups := jvArr()
+	rows, err = db.Query(`SELECT matchup_id, left_performer_id, right_performer_id, outcome
+FROM performer_matchup ORDER BY matchup_id`)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var id int64
+		var left, right, outcome string
+		if err := rows.Scan(&id, &left, &right, &outcome); err != nil {
+			rows.Close()
+			return "", err
+		}
+		matchups.arr = append(matchups.arr, jvArr(jvInt(id), jvStr(left), jvStr(right), jvStr(outcome)))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(matchups.arr) > 0 {
+		doc.set("performer_matchups", matchups)
+	}
 	return sha256Hex(doc.marshalSortedKeys()), nil
 }
 
@@ -971,6 +996,10 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		outcome float64
 	}
 	accumulators := map[string][]accumulator{}
+	credit, err := coStarCredit(db)
+	if err != nil {
+		return nil, err
+	}
 	// Absolute channel only: pairwise evidence is accumulated as matched pairs
 	// below, where shared features cancel by construction.
 	for _, sceneID := range sortedStringKeys(labels) {
@@ -980,11 +1009,13 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		}
 		absoluteConfidence := 1 - math.Exp(-label.absoluteEvidence)
 		for _, feature := range sceneFeatures[sceneID] {
-			weight := absoluteConfidence * feature.confidence * math.Abs(feature.value)
+			outcome := (label.absoluteOutcome - absoluteLabelMean) * copysign(1, feature.value)
+			weight := absoluteConfidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, sceneID, feature, outcome)
 			accumulators[feature.featureID] = append(accumulators[feature.featureID], accumulator{
 				sceneID: sceneID,
 				weight:  weight,
-				outcome: (label.absoluteOutcome - absoluteLabelMean) * copysign(1, feature.value),
+				outcome: outcome,
 			})
 		}
 	}
@@ -1020,7 +1051,8 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		sort.Strings(loserOnly)
 		for _, featureID := range winnerOnly {
 			feature := winnerFeatures[featureID]
-			weight := event.confidence * feature.confidence * math.Abs(feature.value)
+			weight := event.confidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, event.winnerScene, feature, copysign(1, feature.value))
 			accumulators[featureID] = append(accumulators[featureID], accumulator{
 				sceneID: event.winnerScene,
 				weight:  weight,
@@ -1029,7 +1061,8 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		}
 		for _, featureID := range loserOnly {
 			feature := loserFeatures[featureID]
-			weight := event.confidence * feature.confidence * math.Abs(feature.value)
+			weight := event.confidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, event.loserScene, feature, -copysign(1, feature.value))
 			accumulators[featureID] = append(accumulators[featureID], accumulator{
 				sceneID: event.loserScene,
 				weight:  weight,
@@ -1057,7 +1090,7 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 	if err != nil {
 		return nil, err
 	}
-	lift, err := modelWatchLift(db, sceneFeatures)
+	lift, err := modelWatchLift(db, sceneFeatures, credit)
 	if err != nil {
 		return nil, err
 	}
@@ -1200,7 +1233,7 @@ type watchLiftTerm struct{ support, numerator float64 }
 // performer, and studio feature, pseudo-evidence from how much more often it
 // is on watched scenes than in the library. Outcome labels only say how a
 // chosen scene went; lift sees the choice itself.
-func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[string]watchLiftTerm, error) {
+func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature, credit map[string]map[string]coStarRole) (map[string]watchLiftTerm, error) {
 	terms := map[string]watchLiftTerm{}
 	weights := map[string]float64{}
 	for family, weight := range map[string]float64{
@@ -1236,7 +1269,7 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[strin
 		return terms, nil
 	}
 	library := map[string]int{}
-	chosen := map[string]int{}
+	chosen := map[string]float64{}
 	familyOf := map[string]string{}
 	for sceneID, features := range sceneFeatures {
 		seen := map[string]bool{}
@@ -1248,14 +1281,14 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[strin
 			familyOf[feature.featureID] = feature.family
 			library[feature.featureID]++
 			if watched[sceneID] {
-				chosen[feature.featureID]++
+				chosen[feature.featureID] += creditOf(credit, sceneID, feature, 1)
 			}
 		}
 	}
 	total, watchedCount := float64(len(sceneFeatures)), float64(len(watched))
 	for _, featureID := range sortedStringKeys(library) {
 		base := float64(library[featureID]) / total
-		withTag := float64(chosen[featureID])
+		withTag := chosen[featureID]
 		lift := math.Log(((withTag + watchLiftShrink*base) / (watchedCount + watchLiftShrink)) / base)
 		mass := math.Max(withTag, watchedCount*base)
 		pseudo := weights[familyOf[featureID]] * mass / (mass + watchLiftShrink)

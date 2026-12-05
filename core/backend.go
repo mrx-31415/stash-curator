@@ -276,6 +276,14 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetSceneAffinities(pluginDir, payload)
 	case "get_tag_questions":
 		return opGetTagQuestions(pluginDir, payload)
+	case "get_performer_matchups":
+		return opGetPerformerMatchups(pluginDir, payload)
+	case "submit_performer_matchup":
+		return opSubmitPerformerMatchup(pluginDir, payload)
+	case "undo_performer_matchup":
+		return opUndoPerformerMatchup(pluginDir, payload)
+	case "list_performer_matchups":
+		return opListPerformerMatchups(pluginDir, payload)
 	case "get_answer_review":
 		return opGetAnswerReview(pluginDir, payload)
 	case "get_curation_impact":

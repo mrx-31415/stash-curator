@@ -260,6 +260,52 @@ func splitStatements(sql string) ([]string, error) {
 	return statements, nil
 }
 
+// movedMigrations are migrations whose number changed before release: a
+// pre-release build applied `name` as version `from`, and the packaged
+// version is `to`. Only a row matching the name and the packaged checksum is
+// moved, so the migration now numbered `from` still runs afterwards.
+var movedMigrations = []struct {
+	from, to int
+	name     string
+}{
+	// Performer matchups were tried as 0056 before 0056 went to external
+	// dismissals.
+	{56, 57, "performer_matchup"},
+}
+
+func movedVersion(version int, name, checksum string, known map[int]migration) int {
+	for _, moved := range movedMigrations {
+		packaged, ok := known[moved.to]
+		if version == moved.from && name == moved.name && ok && packaged.name == moved.name && checksum == packaged.checksum {
+			return moved.to
+		}
+	}
+	return version
+}
+
+// renumberMovedMigrations rewrites the moved rows. It writes, so only
+// migrate calls it, after the bookkeeping table exists.
+func renumberMovedMigrations(db dbx, migrations []migration) error {
+	for _, moved := range movedMigrations {
+		var packaged *migration
+		for i := range migrations {
+			if migrations[i].version == moved.to && migrations[i].name == moved.name {
+				packaged = &migrations[i]
+			}
+		}
+		if packaged == nil {
+			continue
+		}
+		if _, err := db.Exec(`UPDATE schema_migration SET version=?
+WHERE version=? AND name=? AND checksum=?
+  AND NOT EXISTS (SELECT 1 FROM schema_migration WHERE version=?)`,
+			moved.to, moved.from, moved.name, packaged.checksum, moved.to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func queryMigrationStatus(db dbx) (migrationStatus, error) {
 	migrations, err := loadMigrations()
 	if err != nil {
@@ -292,6 +338,10 @@ CREATE TABLE IF NOT EXISTS schema_migration (
 		if err := rows.Scan(&version, &name, &checksum, &appliedAtMs); err != nil {
 			return migrationStatus{}, err
 		}
+		// A moved migration still under its old number reads as its new one
+		// (migrate renumbers it), so read-only checks such as backup
+		// validation accept it.
+		version = movedVersion(version, name, checksum, known)
 		if _, ok := known[version]; !ok {
 			unknown = append(unknown, version)
 			continue
@@ -355,6 +405,9 @@ func migrate(db dbx, appliedAtMs int64) error {
 	}
 	status, err := queryMigrationStatus(db)
 	if err != nil {
+		return err
+	}
+	if err := renumberMovedMigrations(db, migrations); err != nil {
 		return err
 	}
 	pending := make(map[int]bool, len(status.pending))

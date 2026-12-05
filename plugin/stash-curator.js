@@ -248,6 +248,12 @@
       description: "A few quick questions about the tags that would change your recommendations most.",
     },
     {
+      value: "performers",
+      label: "Performer matchups",
+      icon: faUser,
+      description: "Pick who you would rather watch, for performers Curator is unsure about.",
+    },
+    {
       value: "reasons",
       label: "Why these?",
       icon: faThumbsUp,
@@ -1560,6 +1566,7 @@
         React.createElement("span", { className: "curator-evidence-zero", "aria-hidden": "true" }),
         sign !== 0 && React.createElement("span", { className: `curator-evidence-fill ${sign < 0 ? "is-negative" : "is-positive"}`, style: { width: `${share * 50}%`, [sign < 0 ? "right" : "left"]: "50%" }, "aria-hidden": "true" })
       ),
+      row.code === "appeal.performer_identity" && row.subject_id && React.createElement(MatchupEvidenceNote, { performerId: String(row.subject_id) }),
       tagId && React.createElement("div", { className: "curator-evidence-teach" },
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `Less of ${name || "this tag"}`, title: "Like this tag a little less", onClick: () => teach(-1) }, "−"),
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `More of ${name || "this tag"}`, title: "Like this tag a little more", onClick: () => teach(1) }, "+"),
@@ -2783,6 +2790,1536 @@
       mode === "review"
         ? React.createElement(AnswerReview, { onShowAllTags })
         : React.createElement(TagQuestions, { onShowAllTags })
+    );
+  }
+
+  // Performer matchups: two performers Curator is unsure about, each with
+  // example clips from For You, and "who would you rather watch?". Pairs come
+  // from get_performer_matchups. A ladder of every performer answered so far
+  // sits beside the question: the pair's portraits lift out of it into the
+  // cards, and after a pick fly back to their new rungs once it re-sorts.
+  // The ladder moves at once (answers reach the performer prior straight
+  // away); the full model update runs in the background when you leave.
+  const MATCHUP_TOP_UP_AT = 3;
+  const MATCHUP_FLY_MS = 650;
+  const MATCHUP_SETTLE_MS = 650;
+  const MATCHUP_LADDER_KEY = "curator.matchupLadder";
+  const LADDER_GEOMETRY = {
+    rail: { unit: 46, gap: 22, reach: 3, portrait: { x: 40, y: 3, w: 30, h: 40 } },
+    strip: { unit: 56, gap: 28, reach: 2, portrait: { x: 9, y: 4, w: 38, h: 50 } },
+  };
+  // Matchup answers by performer, for "Why this?": loaded once per page
+  // visit and dropped whenever an answer is added or removed.
+  let matchupAnswerCache = null;
+  function matchupAnswersByPerformer() {
+    if (!matchupAnswerCache) {
+      matchupAnswerCache = operation({ operation: "list_performer_matchups", limit: 1000 })
+        .then((result) => {
+          const byPerformer = {};
+          const entry = (id) => (byPerformer[id] ||= { won: [], lost: [], even: [] });
+          for (const item of result.items || []) {
+            if (item.outcome === "tie") {
+              entry(item.left.performer_id).even.push(item.right.name);
+              entry(item.right.performer_id).even.push(item.left.name);
+              continue;
+            }
+            const [winner, loser] = item.outcome === "left" ? [item.left, item.right] : [item.right, item.left];
+            entry(winner.performer_id).won.push(loser.name);
+            entry(loser.performer_id).lost.push(winner.name);
+          }
+          return byPerformer;
+        })
+        .catch(() => { matchupAnswerCache = null; return {}; });
+    }
+    return matchupAnswerCache;
+  }
+  function forgetMatchupAnswers() { matchupAnswerCache = null; }
+  function namesList(names) {
+    const unique = [...new Set(names)];
+    if (unique.length <= 2) return unique.join(" and ");
+    return `${unique.slice(0, 2).join(", ")} and ${unique.length - 2} more`;
+  }
+  function matchupNote(entry) {
+    if (!entry) return "";
+    const parts = [];
+    if (entry.won.length) parts.push(`picked over ${namesList(entry.won)}`);
+    if (entry.lost.length) parts.push(`lost to ${namesList(entry.lost)}`);
+    if (entry.even.length) parts.push(`about the same as ${namesList(entry.even)}`);
+    return parts.length ? `In your matchups: ${parts.join(" · ")}` : "";
+  }
+  function MatchupEvidenceNote({ performerId }) {
+    const [byPerformer, setByPerformer] = React.useState(null);
+    React.useEffect(() => {
+      let current = true;
+      matchupAnswersByPerformer().then((value) => { if (current) setByPerformer(value); });
+      return () => { current = false; };
+    }, [performerId]);
+    const note = byPerformer ? matchupNote(byPerformer[performerId]) : "";
+    return note ? React.createElement("small", { className: "curator-evidence-matchups" }, note) : null;
+  }
+
+  const matchupReducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  // Rung positions along the rail (rows) or the phone strip (columns). The
+  // window view keeps the pair's rungs and `reach` neighbours each side; the
+  // rest fold into "n more" gaps. Computed, not measured, so a portrait can
+  // fly to a rung while the rows are still sliding there.
+  function ladderLayout(ladder, pairIds, axis, mode, reach = LADDER_GEOMETRY[axis].reach) {
+    const g = LADDER_GEOMETRY[axis];
+    const rank = {};
+    ladder.forEach((rung, i) => { rank[rung.performer_id] = i; });
+    const pos = {};
+    const shown = {};
+    const gaps = [];
+    if (axis === "rail" && mode === "whole") {
+      ladder.forEach((rung, i) => { pos[rung.performer_id] = i * g.unit; shown[rung.performer_id] = true; });
+      return { pos, shown, gaps, size: ladder.length * g.unit, rank };
+    }
+    const anchors = pairIds.map((id) => rank[id]).filter((i) => i != null);
+    const visible = (i) => anchors.some((a) => Math.abs(i - a) <= reach);
+    let at = 0;
+    let hidden = 0;
+    ladder.forEach((rung, i) => {
+      const id = rung.performer_id;
+      if (visible(i)) {
+        if (hidden) { gaps.push({ at, hidden }); at += g.gap; }
+        pos[id] = at; shown[id] = true; at += g.unit; hidden = 0;
+      } else {
+        pos[id] = at; shown[id] = false; hidden += 1;
+      }
+    });
+    if (hidden) { gaps.push({ at, hidden }); at += g.gap; }
+    return { pos, shown, gaps, size: at, rank };
+  }
+
+  // The most neighbours per side (up to the axis default) that keep both
+  // of the pair's neighbourhoods in a rail `height` px tall.
+  function fittedReach(height) {
+    const g = LADDER_GEOMETRY.rail;
+    if (!height) return g.reach;
+    const rows = Math.floor((height - 3 * g.gap) / g.unit);
+    return Math.max(0, Math.min(g.reach, Math.floor((rows / 2 - 1) / 2)));
+  }
+
+  // The server ladder holds answered performers; a pair's newcomers are
+  // slotted in by their current value so they lift out of a rung too.
+  function ladderWithPair(ladder, pair) {
+    if (!pair) return ladder;
+    const out = ladder.slice();
+    for (const side of [pair.left, pair.right]) {
+      if (out.some((rung) => rung.performer_id === side.performer_id)) continue;
+      const value = Number(side.value) || 0;
+      const at = out.findIndex((rung) => rung.value < value);
+      const rung = { performer_id: side.performer_id, name: side.name, value, answers: Number(side.answers) || 0 };
+      if (at < 0) out.push(rung); else out.splice(at, 0, rung);
+    }
+    return out;
+  }
+
+  function matchupSideLine(side, rank) {
+    const picks = Number(side.pool_scenes) || 0;
+    const sure = Number(side.confidence) || 0;
+    const view = side.untested_favorite ? "A favourite you've rarely watched"
+      : sure < 0.2 ? "Curator knows little about them" : sure < 0.5 ? "Curator is unsure" : "Curator has a rough view";
+    const where = picks ? `In ${picks} of your top picks` : `${Number(side.library_scenes) || 0} scenes in your library`;
+    return `${where} · ${view}`;
+  }
+
+  // Matchup clips show their cover at once and load and play only while at
+  // least half on screen: a phone shows one clip per card at a time, and on
+  // a slow link (VPN, mobile data) eight previews at once stall everything.
+  const matchupClipVisibility = (() => {
+    const clips = new Map();
+    let observer = null;
+    return {
+      register(node, onChange) {
+        if (!observer && typeof IntersectionObserver === "function") {
+          observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) clips.get(entry.target)?.(entry.isIntersecting);
+          }, { threshold: 0.5 });
+        }
+        clips.set(node, onChange);
+        if (observer) observer.observe(node);
+        else onChange(true);
+        return () => { clips.delete(node); observer?.unobserve(node); };
+      },
+    };
+  })();
+
+  function MatchupClip({ sceneId }) {
+    const video = React.useRef(null);
+    const release = React.useRef(null);
+    const attach = React.useCallback((node) => {
+      release.current?.();
+      release.current = null;
+      video.current = node;
+      if (!node) return;
+      keepPreviewMuted(node);
+      release.current = matchupClipVisibility.register(node, (visible) => {
+        if (visible) {
+          node.preload = "auto";
+          node.play?.().catch(() => {});
+        } else {
+          node.pause?.();
+        }
+      });
+    }, []);
+    React.useEffect(() => () => release.current?.(), []);
+    return React.createElement(
+      "a",
+      { className: "curator-tag-question-example scene-card", href: `/scenes/${sceneId}`, title: "Open scene" },
+      React.createElement("video", {
+        ref: attach,
+        className: "scene-card-image card-section",
+        src: `/scene/${sceneId}/preview`,
+        poster: `/scene/${sceneId}/screenshot`,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        preload: "none",
+      })
+    );
+  }
+
+  function MatchupPortrait({ performerId, className, hidden, innerRef }) {
+    return React.createElement(
+      "span",
+      { ref: innerRef, className: `curator-ladder-portrait ${className || ""}${hidden ? " is-away" : ""}` },
+      !hidden && React.createElement("img", { src: `/performer/${performerId}/image`, alt: "", loading: "lazy", draggable: false })
+    );
+  }
+
+  function MatchupSide({ side, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, clipSize, keyHint, disabled, onPick }) {
+    const examples = side.examples || [];
+    return React.createElement(
+      "div",
+      { className: `curator-matchup-slot is-${keyHint === "←" ? "left" : "right"}` },
+      chip && React.createElement("div", { className: `curator-matchup-chip is-${chip.tone}`, role: "status" }, chip.text),
+      React.createElement(
+        "div",
+        { className: `curator-matchup-side${state ? ` is-${state}` : ""}` },
+        React.createElement(
+          "div",
+          { className: "curator-matchup-who" },
+          React.createElement(MatchupPortrait, { performerId: side.performer_id, className: "curator-matchup-face", hidden: !showPortrait, innerRef: portraitRef }),
+          React.createElement(
+            "div",
+            { className: "curator-matchup-id" },
+            React.createElement("a", { className: "curator-matchup-name", href: `/performers/${side.performer_id}` }, side.name || `Performer ${side.performer_id}`),
+            rankText && React.createElement("span", { className: `curator-matchup-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText),
+            React.createElement("span", { className: "curator-tag-question-reason" }, matchupSideLine(side))
+          )
+        ),
+        React.createElement(
+          "div",
+          { className: `curator-matchup-examples curator-tag-clips-${clipSize}` },
+          examples.map((sceneId) => React.createElement(MatchupClip, { key: sceneId, sceneId }))
+        ),
+        React.createElement(Button, { className: "curator-matchup-pick", variant: "primary", disabled, onClick: onPick },
+          React.createElement("span", null, `Pick ${side.name}`),
+          React.createElement("kbd", { className: "curator-matchup-key" }, keyHint))
+      )
+    );
+  }
+
+  function MatchupLadder({ ladder, pairIds, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+    const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
+    const strip = ladderLayout(ladder, pairIds, "strip", mode);
+    const rowClass = (id) => {
+      const inPair = pairIds.includes(id);
+      let cls = inPair ? " is-pair" : "";
+      if (outcome && outcome.winner === id) cls += " is-won";
+      if (outcome && outcome.loser === id) cls += " is-lost";
+      return cls;
+    };
+    const rungs = (layout, axis) => ladder.map((rung, i) => React.createElement(
+      "div",
+      {
+        key: rung.performer_id,
+        className: `curator-ladder-rung${rowClass(rung.performer_id)}`,
+        style: { [axis === "rail" ? "top" : "left"]: `${layout.pos[rung.performer_id]}px`, opacity: layout.shown[rung.performer_id] ? 1 : 0 },
+        title: rung.name,
+      },
+      React.createElement("span", { className: "curator-ladder-rank" }, i + 1),
+      React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+      axis === "rail" && React.createElement("span", { className: "curator-ladder-name" }, rung.name),
+      axis === "rail" && rung.answers > 0 && React.createElement("span", { className: "curator-ladder-answers", "aria-label": `${rung.answers} answers` }, "•".repeat(Math.min(rung.answers, 4)))
+    ));
+    const gaps = (layout, axis) => layout.gaps.map((gap) => React.createElement(
+      "div",
+      { key: `gap-${gap.at}`, className: "curator-ladder-gap", style: { [axis === "rail" ? "top" : "left"]: `${gap.at}px` } },
+      axis === "rail" ? `· · · ${gap.hidden} more · · ·` : "···"
+    ));
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        "aside",
+        { className: `curator-ladder-rail${named ? " is-named" : ""}`, "aria-label": "Your performer ladder" },
+        React.createElement(
+          "div",
+          { className: "curator-ladder-head" },
+          React.createElement("strong", null, "Ladder"),
+          React.createElement(Button, { size: "sm", variant: "secondary", "aria-pressed": named, onClick: () => onNamed(!named) }, named ? "Hide names" : "Names"),
+          named && React.createElement(
+            "div",
+            { className: "btn-group btn-group-sm", role: "group", "aria-label": "Ladder view" },
+            React.createElement(Button, { size: "sm", variant: mode === "whole" ? "primary" : "secondary", "aria-pressed": mode === "whole", onClick: () => onMode("whole") }, "Whole"),
+            React.createElement(Button, { size: "sm", variant: mode === "window" ? "primary" : "secondary", "aria-pressed": mode === "window", onClick: () => onMode("window") }, "Around pair")
+          )
+        ),
+        React.createElement(
+          "div",
+          { className: "curator-ladder-scroll", ref: railScrollRef },
+          React.createElement("div", { className: "curator-ladder-track", ref: railRef, style: { height: `${rail.size}px` } },
+            gaps(rail, "rail"), rungs(rail, "rail"))
+        ),
+        React.createElement("p", { className: "curator-ladder-note" }, "Performers you've answered about, best liked first.")
+      ),
+      React.createElement(
+        "section",
+        { className: "curator-ladder-strip", "aria-label": "Your performer ladder" },
+        React.createElement(
+          "div",
+          { className: "curator-ladder-scroll", ref: stripScrollRef },
+          React.createElement("div", { className: "curator-ladder-track", ref: stripRef, style: { width: `${strip.size}px` } },
+            gaps(strip, "strip"), rungs(strip, "strip"))
+        )
+      )
+    );
+  }
+
+  // Answers so far, newest first, each removable.
+  function MatchupAnswerList({ refreshKey, onRemoved }) {
+    const [open, setOpen] = React.useState(false);
+    const [items, setItems] = React.useState(null);
+    const [busy, setBusy] = React.useState(null);
+    React.useEffect(() => {
+      if (!open) return undefined;
+      let current = true;
+      operation({ operation: "list_performer_matchups", limit: 500 })
+        .then((result) => { if (current) setItems(result.items || []); })
+        .catch(() => { if (current) setItems([]); });
+      return () => { current = false; };
+    }, [open, refreshKey]);
+    async function remove(item) {
+      setBusy(item.matchup_id);
+      try {
+        const result = await operation({ operation: "undo_performer_matchup", matchup_id: item.matchup_id });
+        setItems((current) => (current || []).filter((row) => row.matchup_id !== item.matchup_id));
+        onRemoved(result);
+      } finally {
+        setBusy(null);
+      }
+    }
+    const text = (item) => {
+      if (item.outcome === "tie") return `${item.left.name} = ${item.right.name}`;
+      const [winner, loser] = item.outcome === "left" ? [item.left, item.right] : [item.right, item.left];
+      return `${winner.name} over ${loser.name}`;
+    };
+    return React.createElement(
+      "section",
+      { className: "curator-matchup-answers" },
+      React.createElement(Button, { size: "sm", variant: "link", "aria-expanded": open, onClick: () => setOpen(!open) },
+        open ? "Hide your answers" : "Review your answers"),
+      open && items === null && React.createElement("p", { className: "curator-tag-question-reason" }, "Loading…"),
+      open && items && items.length === 0 && React.createElement("p", { className: "curator-tag-question-reason" }, "No answers yet."),
+      open && items && items.length > 0 && React.createElement(
+        "ol",
+        { className: "curator-matchup-answer-list" },
+        items.map((item) => React.createElement(
+          "li",
+          { key: item.matchup_id },
+          React.createElement("span", null, text(item)),
+          React.createElement("small", null, new Date(item.occurred_at_ms).toLocaleDateString()),
+          React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy === item.matchup_id, onClick: () => remove(item) }, "Remove")
+        ))
+      )
+    );
+  }
+
+  // The ladder's meter: how many of your decided answers the rest predict
+  // (each held out in turn), and how many orderings your answers settle.
+  // The number counts up and a delta floats away when an answer moves it.
+  const MATCHUP_CONFIDENCE_MIN = 5;
+  function useCountUp(target) {
+    const [shown, setShown] = React.useState(target);
+    const from = React.useRef(target);
+    React.useEffect(() => {
+      if (target == null) { setShown(target); return undefined; }
+      const start = from.current == null ? target : from.current;
+      from.current = target;
+      if (matchupReducedMotion() || start === target) { setShown(target); return undefined; }
+      let frame = 0;
+      const began = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - began) / 700);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setShown(Math.round(start + (target - start) * eased));
+        if (t < 1) frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+      return () => cancelAnimationFrame(frame);
+    }, [target]);
+    return shown;
+  }
+
+  // "Ranking done": the share of your top performers (most weight in For
+  // You) placed on the ladder. A performer is placed after
+  // MATCHUP_PLACED_ANSWERS answers (a fifth per answer), or already when
+  // viewing settles them (MATCHUP_SETTLED_BY_VIEWING); partial viewing
+  // confidence says how much you like someone, not where they rank.
+  // Mirrored by performerMatchupPlacedAnswers and
+  // performerMatchupSettledByViewing in core/performermatchup.go (the picker).
+  // Five, not three: replaying the answers so far, a performer's ladder spot
+  // after three answers was still typically 30-50 places from where all of
+  // them put it; after five, about half that.
+  const MATCHUP_PLACED_ANSWERS = 5;
+  const MATCHUP_SETTLED_BY_VIEWING = 0.9;
+  const MATCHUP_STREAK_MILESTONES = [5, 10, 25, 50, 100];
+  function matchupRankingDone(targets, ladder) {
+    if (!targets || !targets.length) return null;
+    const answers = {};
+    for (const rung of ladder) answers[rung.performer_id] = Number(rung.answers) || 0;
+    const placed = targets.reduce((sum, target) => sum + ((Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING
+      ? 1
+      : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS)), 0);
+    return (100 * placed) / targets.length;
+  }
+
+  // Streak heat: the badge warms through these as answers chain up.
+  function streakHeat(streak) {
+    if (streak >= 25) return "legendary";
+    if (streak >= 10) return "blazing";
+    if (streak >= 5) return "hot";
+    return "warm";
+  }
+
+  // A burst of confetti from the streak badge at a milestone.
+  function MatchupConfetti({ burst }) {
+    const pieces = React.useMemo(() => Array.from({ length: 28 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 28 + Math.random() * 0.4;
+      const distance = 40 + Math.random() * 70;
+      return {
+        key: i,
+        style: {
+          "--dx": `${Math.cos(angle) * distance}px`,
+          "--dy": `${Math.sin(angle) * distance - 30}px`,
+          "--rot": `${Math.round(Math.random() * 720 - 360)}deg`,
+          "--hue": `${Math.round(Math.random() * 360)}`,
+          animationDelay: `${Math.round(Math.random() * 80)}ms`,
+        },
+      };
+    }), [burst]);
+    return React.createElement("span", { className: "curator-matchup-confetti", "aria-hidden": "true" },
+      pieces.map((piece) => React.createElement("i", { key: piece.key, style: piece.style })));
+  }
+
+  // A placed box's celebration: two rings, a burst of stars and a little
+  // "placed" tag with the name rising out of it.
+  function MatchupCellBurst({ left, top, name }) {
+    const rays = React.useMemo(() => Array.from({ length: 26 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 26 + Math.random() * 0.25;
+      const distance = 34 + Math.random() * 56;
+      return {
+        key: i,
+        style: {
+          "--dx": `${Math.cos(angle) * distance}px`,
+          "--dy": `${Math.sin(angle) * distance}px`,
+          "--size": `${5 + Math.round(Math.random() * 6)}px`,
+          animationDelay: `${Math.round(Math.random() * 160)}ms`,
+        },
+      };
+    }), []);
+    return React.createElement("span", { className: "curator-matchup-cell-burst", style: { left: `${left}px`, top: `${top}px` }, "aria-hidden": "true" },
+      React.createElement("b"),
+      React.createElement("b", { className: "is-late" }),
+      rays.map((ray) => React.createElement("i", { key: ray.key, style: ray.style })),
+      name && React.createElement("em", null, `✓ ${name}`));
+  }
+
+  // What a progress box stands for, on hover, focus or tap.
+  function MatchupCellCard({ target, left, top, answers, rank }) {
+    const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
+    const status = settled ? "Settled by your viewing"
+      : answers >= MATCHUP_PLACED_ANSWERS ? `Placed: ${answers} answers`
+      : `${answers} of ${MATCHUP_PLACED_ANSWERS} answers`;
+    return React.createElement(
+      "span",
+      { className: "curator-matchup-cell-card", style: { left: `${left}px`, top: `${top}px` }, role: "tooltip" },
+      React.createElement("img", { src: `/performer/${target.performer_id}/image`, alt: "" }),
+      React.createElement("span", null,
+        React.createElement("strong", null, target.name || `Performer ${target.performer_id}`),
+        rank != null && React.createElement("small", null, `#${rank + 1} on your ladder`),
+        React.createElement("small", null, status))
+    );
+  }
+
+  function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced }) {
+    const nodes = React.useRef({});
+    const percent = done == null ? null : Math.floor(done);
+    const [hovered, setHovered] = React.useState(null);
+    const shown = useCountUp(percent);
+    const milestone = MATCHUP_STREAK_MILESTONES.includes(streak);
+    const decided = Number(confidence?.decided) || 0;
+    const agreement = decided >= MATCHUP_CONFIDENCE_MIN ? Math.round((100 * (Number(confidence.predicted) || 0)) / decided) : null;
+    if (percent == null) return null;
+    const answers = {};
+    for (const rung of ladder) answers[rung.performer_id] = Number(rung.answers) || 0;
+    const rank = {};
+    ladder.forEach((rung, i) => { rank[rung.performer_id] = i; });
+    const show = (target, node) => setHovered(node ? { target, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop } : null);
+    return React.createElement(
+      "div",
+      { className: `curator-matchup-progress${filling ? " is-filling" : ""}${justPlaced?.size ? " is-celebrating" : ""}`, title: [
+        `Your top ${targets.length} performers by weight in For You, one cell each. A cell fills a fifth per answer about that performer; ones your viewing has clearly settled start full.`,
+        agreement != null ? `Curator predicts ${agreement}% of your picks from your viewing and your other answers.` : "",
+      ].filter(Boolean).join(" ") },
+      React.createElement("div", { className: "curator-matchup-progress-head" },
+        React.createElement("span", null, "Ranking"),
+        React.createElement("strong", null, `${shown}%`),
+        React.createElement("span", null, "done"),
+        React.createElement("small", null, `· your top ${targets.length} performers`),
+        React.createElement("span", { className: "curator-matchup-spacer" }),
+        React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
+          streak > 0 && React.createElement("span", {
+            key: `s${streak}`,
+            className: `curator-matchup-streak is-${streakHeat(streak)}${milestone ? " is-milestone" : ""}`,
+          }, milestone ? `${streak} in a row!` : `×${streak} streak`),
+          streak === 0 && ended > 1 && React.createElement("span", { key: `e${ended}`, className: "curator-matchup-streak is-ended" }, `Streak ended at ${ended}`),
+          milestone && React.createElement(MatchupConfetti, { key: `c${streak}`, burst: streak }))),
+      React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Ranking ${percent}% done` },
+        targets.map((target) => {
+          const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
+          const level = settled ? 1 : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS);
+          return React.createElement("span", {
+            key: target.performer_id,
+            ref: (node) => { cellRef(target.performer_id, node); if (node) nodes.current[target.performer_id] = node; else delete nodes.current[target.performer_id]; },
+            tabIndex: 0,
+            "aria-label": target.name,
+            onMouseEnter: (event) => show(target, event.currentTarget),
+            onFocus: (event) => show(target, event.currentTarget),
+            onMouseLeave: () => setHovered(null),
+            onBlur: () => setHovered(null),
+            onClick: (event) => { const node = event.currentTarget; setHovered((current) => current && current.target === target ? null : { target, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop }); },
+            className: `curator-matchup-cell${settled ? " is-settled" : ""}${level >= 1 && !settled ? " is-placed" : ""}${glow.has(target.performer_id) ? " is-glowing" : ""}${justPlaced?.has(target.performer_id) ? " is-just-placed" : ""}${pairIds.includes(target.performer_id) ? " is-current" : ""}`,
+          }, React.createElement("span", { style: { height: `${Math.round(level * 100)}%` } }));
+        }),
+        [...(justPlaced || [])].map((id) => {
+          const node = nodes.current[id];
+          const target = targets.find((entry) => entry.performer_id === id);
+          return node && React.createElement(MatchupCellBurst, { key: `b${id}`, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop + node.offsetHeight / 2, name: target?.name });
+        }),
+        hovered && React.createElement(MatchupCellCard, {
+          target: hovered.target, left: hovered.left, top: hovered.top,
+          answers: answers[hovered.target.performer_id] || 0, rank: rank[hovered.target.performer_id],
+        })),
+      React.createElement("p", { className: "curator-matchup-legend" },
+        `Each box is one of your top ${targets.length} performers. `,
+        React.createElement("span", { className: "curator-matchup-swatch is-settled", "aria-hidden": "true" }), " settled by viewing ",
+        React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), ` fills a fifth per answer `,
+        React.createElement("span", { className: "curator-matchup-swatch is-placed", "aria-hidden": "true" }), " placed ",
+        React.createElement("span", { className: "curator-matchup-swatch is-current", "aria-hidden": "true" }), " in this matchup")
+    );
+  }
+
+  // Curator's chat on the matchups page: a verdict after each pick, read
+  // against the ladder as it stood (what Curator expected), now and then a
+  // second beat (placed, progress, streaks, records). Lines come from
+  // shuffled decks as in the ranking-plugin chat, and the ranking chat's play
+  // facts and trait lines join in when they apply. Nothing is said before a
+  // pick that could lean on it.
+  const MATCHUP_CHAT = {
+    hello: [
+      "Your ranking is {n}% done.",
+      "{k} of your top {t} still need a place on your ladder.",
+      "{k} boxes left to fill.",
+      "Your top {t} are {n}% placed.",
+    ],
+    helloDone: [
+      "All of your top {t} are placed. More answers refine the order.",
+      "Every box is filled. Further matchups fine-tune the ladder.",
+    ],
+    climb: [
+      "{w} moves from #{a} to #{b}.",
+      "{w} rises to #{b}, up from #{a}.",
+      "{w}: #{a} → #{b}.",
+    ],
+    overtake: [
+      "{w} now ranks above {l}.",
+      "{w} moves past {l} on your ladder.",
+      "{l} drops below {w}.",
+    ],
+    gapAgree: [
+      "{w} at #{a}, {l} at #{b}. That matches your ladder.",
+      "As expected: {w} was {g} places above {l}.",
+      "#{a} over #{b}, same order as your ladder.",
+    ],
+    gapSurprise: [
+      "{l} was {g} places above {w}. Updating.",
+      "#{a} over #{b}. Your ladder had them the other way.",
+      "{w} was #{a}, {l} was #{b}. Reversing that.",
+    ],
+    impactUp: [
+      "{w} appears in {n} of your top picks. They move up a little.",
+      "{n} of your top picks feature {w} and rise slightly.",
+    ],
+    impactDown: [
+      "{l} appears in {n} of your top picks. They move down a little.",
+      "{n} of your top picks feature {l} and drop slightly.",
+    ],
+    holds: [
+      "{w} stays at #{b}.",
+      "#{b} remains {w}'s.",
+    ],
+    favWin: [
+      "{w} is a favourite, and wins here.",
+      "The favourite star on {w} holds up.",
+    ],
+    favLose: [
+      "{l} is a favourite, but {w} wins this one.",
+      "{w} beats favourite {l}.",
+    ],
+    newcomer: [
+      "Little data on {w} so far, and {n} of their scenes are in your library.",
+      "This is the first clear signal on {w}, with {n} scenes in your library.",
+    ],
+    costar: [
+      "They share scenes, and {w} is the one you prefer.",
+      "Co-stars, with {w} preferred.",
+    ],
+    recordClean: [
+      "{w} is {n}–0 in your matchups.",
+      "{w}: {n} wins, no losses.",
+    ],
+    recordTurn: [
+      "{w} is now {n}–{m} in your matchups.",
+      "{w}: {n} wins, {m} losses.",
+    ],
+    recordSlide: [
+      "{l} is 0–{n} in your matchups.",
+      "{n} losses, no wins for {l}.",
+    ],
+    revenge: [
+      "{w} beats {l}, reversing their last result.",
+      "Last time {l} won. This time {w}.",
+    ],
+    again: [
+      "{w} over {l} again.",
+      "Same result as before: {w}.",
+    ],
+    tieFar: [
+      "Even, though they were {g} places apart (#{a} and #{b}). Moving them closer.",
+      "{w} and {l} are level for you; they were #{a} and #{b}.",
+    ],
+    tieNear: [
+      "Even, and they were already close: #{a} and #{b}.",
+      "Level. #{a} and #{b} were already neighbours.",
+    ],
+    tieMoved: [
+      "Even. #{a} and #{b} move a little closer.",
+      "{w} and {l} were {g} places apart; that gap narrows.",
+    ],
+    tieCostar: [
+      "Co-stars, rated even.",
+      "Even for a pair who share scenes.",
+    ],
+    skip: [
+      "Skipped.",
+      "Skipped. On to the next.",
+      "No answer on this one.",
+    ],
+    done: [
+      "That's all the useful questions for now. {a} answers this visit.",
+      "No more questions for now. {a} answers this visit; your picks update when you leave this page.",
+    ],
+    placed: [
+      "{p} is placed at #{r} ✓",
+      "Five answers on {p}. Placed ✓",
+      "{p} placed ✓ {k} of your top {t}.",
+      "Box filled: {p}, #{r} ✓",
+    ],
+    placedPlain: [
+      "{p} is placed ✓",
+      "Five answers on {p}. Placed ✓",
+      "{p} placed ✓ {k} of your top {t}.",
+    ],
+    placedTwo: [
+      "Two placed: {p} ✓✓",
+      "{p}, both placed ✓✓ {k} of {t}.",
+    ],
+    placedFirst: [
+      "First placement this visit: {p} ✓",
+      "{p} is the first placed this visit ✓",
+    ],
+    placedRun: [
+      "{v} placed this visit. Latest: {p} ✓",
+      "{p} ✓ That's {v} this visit.",
+    ],
+    topPlaced: [
+      "Your top {n} are all placed 🏆",
+      "{p} completes your top {n} 🏆",
+    ],
+    progress: [
+      "Ranking {n}% done.",
+      "{n}% of your top {t} placed.",
+    ],
+    allPlaced: [
+      "All {t} placed 🎉",
+      "Every box is filled 🎉",
+    ],
+    answerStreak: [
+      "{n} answers in a row.",
+      "{n} straight answers, no skips.",
+    ],
+  };
+  const MATCHUP_CHAT_PROGRESS_STEP = 5;
+  const MATCHUP_CHAT_FAVOURITE_GAP = 5;
+  const MATCHUP_PLACED_RUNS = new Set([3, 5, 10, 15, 20, 30]);
+  const MATCHUP_TOP_RUNS = [10, 25, 50];
+  const MATCHUP_CHAT_STREAKS = new Set([5, 10, 25, 50, 100]);
+  function matchupChatText(key, values = {}) {
+    let text = rankingPick(MATCHUP_CHAT, key, `matchup:${key}`);
+    for (const [name, value] of Object.entries(values)) text = text.replaceAll(`{${name}}`, String(value));
+    return text.replace(/(^|[.!?]\s+)([a-z])/g, (_, start, letter) => start + letter.toUpperCase());
+  }
+  function matchupChatSession() {
+    return { total: 0, agreed: 0, puzzled: 0, wins: {}, recent: [], record: null, plays: null, taste: null, favourites: new Set(), favouriteAt: -Infinity };
+  }
+  // A newcomer: Curator has almost no evidence and no earlier answers.
+  const matchupChatFresh = (side) => (Number(side.confidence) || 0) < 0.2 && !(Number(side.answers) > 0);
+  // Expected or not, from the ladder before the pick, on the ranking chat's
+  // tiers (value gaps on the same scale).
+  function matchupChatTier(before, winner, loser) {
+    if (matchupChatFresh(winner) && matchupChatFresh(loser)) return "unknown";
+    const value = (side) => {
+      const rung = before.find((entry) => entry.performer_id === side.performer_id);
+      return rung ? Number(rung.value) || 0 : Number(side.value) || 0;
+    };
+    const diff = value(winner) - value(loser);
+    return diff >= RANKING_CLEAR ? "dependable"
+      : diff >= RANKING_EDGE ? "agree"
+        : diff > -RANKING_EDGE ? "close"
+          : diff > -RANKING_TWIST ? "surprise" : "twist";
+  }
+  function matchupChatChoose(options, recent) {
+    // Kinds said in the last two picks weigh much less, so lines rotate.
+    const weight = (option) => option.weight * (recent.includes(option.kind) ? 0.15 : 1);
+    let roll = Math.random() * options.reduce((sum, option) => sum + weight(option), 0);
+    return options.find((option) => (roll -= weight(option)) < 0) || options[options.length - 1];
+  }
+  // The verdict for one answer: { tier, kind, text }. `before` and `after`
+  // are the ladders around it; `session.record` holds earlier answers per
+  // performer ({ won, lost, even } opponent names).
+  function matchupVerdict(session, { choice, item, before, after }) {
+    const rankOf = (rungs, side) => rungs.findIndex((rung) => rung.performer_id === side.performer_id);
+    const options = [];
+    const add = (kind, weight, values = {}, table = MATCHUP_CHAT, trait = null) => options.push({ kind, weight, values, table, trait });
+    const costar = !!item.context_scene_id;
+    if (choice === "tie") {
+      const [w, l] = [item.left, item.right];
+      const a = rankOf(before, w); const b = rankOf(before, l);
+      const gap = a >= 0 && b >= 0 ? Math.abs(a - b) : 0;
+      const moved = [w, l].some((side) => rankOf(before, side) !== rankOf(after, side));
+      const ranks = { a: Math.min(a, b) + 1, b: Math.max(a, b) + 1, g: gap };
+      if (gap >= 8 && moved) add("tieFar", 3, ranks);
+      else if (gap <= 3) add("tieNear", 3, ranks);
+      else add("tieMoved", 2, ranks);
+      if (costar) add("tieCostar", 1);
+      add("draw", 0.3, {}, RANKING_LINES);
+      const chosen = matchupChatChoose(options, session.recent);
+      return { tier: chosen.kind === "tieNear" ? "agree" : "close", kind: chosen.kind, text: matchupChatFill(chosen, w, l) };
+    }
+    const winner = choice === "left" ? item.left : item.right;
+    const loser = choice === "left" ? item.right : item.left;
+    const tier = matchupChatTier(before, winner, loser);
+    const agreed = tier === "dependable" || tier === "agree";
+    const surprised = tier === "surprise" || tier === "twist";
+    const from = rankOf(before, winner); const to = rankOf(after, winner);
+    const loserBefore = rankOf(before, loser); const loserAfter = rankOf(after, loser);
+    if (surprised && from >= 0 && to >= 0 && from - to >= 10) add("climb", 3, { a: from + 1, b: to + 1 });
+    else if (surprised && from > loserBefore && to >= 0 && to < loserAfter) add("overtake", 2);
+    if (agreed && to >= 0 && to < 10) add("holds", 1, { b: to + 1 });
+    // Concrete lines first: where the two stood, and what moves with them.
+    if (from >= 0 && loserBefore >= 0) {
+      const gap = Math.abs(loserBefore - from);
+      const ranks = { a: from + 1, b: loserBefore + 1, g: gap };
+      if (agreed && gap >= 5) add("gapAgree", 2, ranks);
+      if (surprised && gap >= 3) add("gapSurprise", 2.5, ranks);
+    }
+    const lifts = Number(winner.pool_scenes) || 0;
+    const cools = Number(loser.pool_scenes) || 0;
+    if (lifts >= 3) add("impactUp", 2, { n: lifts });
+    if (cools >= 3) add("impactDown", 1.5, { n: cools });
+    // Many performers are favourites, so a favourite line comes at most
+    // every few picks and once per performer in a visit.
+    const favouriteOk = (side) => side.untested_favorite && !session.favourites.has(side.performer_id)
+      && session.total - session.favouriteAt >= MATCHUP_CHAT_FAVOURITE_GAP;
+    if (favouriteOk(winner)) add("favWin", 1);
+    if (favouriteOk(loser)) add("favLose", 1);
+    if (matchupChatFresh(winner) && Number(winner.library_scenes) >= 2) add("newcomer", 2, { n: Number(winner.library_scenes) });
+    if (costar) add("costar", 1);
+    const record = session.record || {};
+    const won = record[winner.performer_id] || { won: [], lost: [], even: [] };
+    const lost = record[loser.performer_id] || { won: [], lost: [], even: [] };
+    if (won.lost.includes(loser.name)) add("revenge", 3);
+    else if (won.won.includes(loser.name)) add("again", 2);
+    const wins = won.won.length + 1;
+    if (wins >= 3 && won.lost.length === 0) add("recordClean", 2.5, { n: wins });
+    else if (wins >= 2 && won.lost.length >= 2) add("recordTurn", 1.5, { n: wins, m: won.lost.length });
+    const losses = lost.lost.length + 1;
+    if (losses >= 3 && lost.won.length === 0) add("recordSlide", 2, { n: losses });
+    const w = { id: winner.performer_id, name: winner.name };
+    const l = { id: loser.performer_id, name: loser.name };
+    const trait = rankingTraitVoice(session.taste, tier, w, l, true);
+    if (trait) add(trait.voice, 2.5, {}, RANKING_LINES, trait.trait);
+    const fact = rankingFactVoice(session.plays, tier, w, l, Date.now(), session.taste, true);
+    if (fact) add(fact.voice, 3, fact.values, RANKING_FACTS);
+    // The plain "of course, X" verdicts only when nothing concrete applies.
+    add(tier, options.length ? 0.15 : 1, {}, RANKING_LINES);
+    const chosen = matchupChatChoose(options, session.recent);
+    if (chosen.kind === "favWin" || chosen.kind === "favLose") {
+      session.favourites.add((chosen.kind === "favWin" ? winner : loser).performer_id);
+      session.favouriteAt = session.total;
+    }
+    return { tier, kind: chosen.kind, text: matchupChatFill(chosen, winner, loser) };
+  }
+  function matchupChatFill(chosen, winner, loser) {
+    if (chosen.table !== MATCHUP_CHAT) {
+      return rankingLine(chosen.kind, { name: winner.name }, { name: loser.name }, chosen.table, chosen.trait, chosen.values);
+    }
+    return matchupChatText(chosen.kind, { w: winner.name || "this one", l: loser.name || "the other one", ...chosen.values });
+  }
+  // The second beat, most notable first: someone placed, a progress step,
+  // an answer streak, then the session's own story (agreement streaks,
+  // surprises, a performer on a roll, a milestone, the odd cheer).
+  function matchupKicker(session, { tier, winner, placed, placedCount, topDone, doneBefore, doneAfter, targets, streak }) {
+    const agreed = tier === "dependable" || tier === "agree";
+    const surprised = tier === "surprise" || tier === "twist";
+    const brokenAt = surprised && session.agreed >= 4 ? session.agreed : 0;
+    const reunion = agreed && session.puzzled >= 3;
+    session.agreed = agreed ? session.agreed + 1 : surprised ? 0 : session.agreed;
+    session.puzzled = surprised ? session.puzzled + 1 : agreed ? 0 : session.puzzled;
+    session.total += 1;
+    let wins = 0;
+    if (winner) {
+      wins = (session.wins[winner.performer_id] || 0) + 1;
+      session.wins = { ...session.wins, [winner.performer_id]: wins };
+    }
+    const say = (kind, key, values = {}, table = MATCHUP_CHAT) => ({
+      kind,
+      text: table === MATCHUP_CHAT ? matchupChatText(key, values)
+        : rankingLine(key, { name: winner?.name }, { name: "" }, RANKING_KICKERS).replaceAll("{n}", String(values.n ?? "")),
+    });
+    if (doneAfter != null && doneAfter >= 100 && (doneBefore ?? 0) < 100) return say("milestone", "allPlaced", { t: targets });
+    if (placed.length) {
+      session.placedVisit = (session.placedVisit || 0) + placed.length;
+      const values = { p: placed.map((entry) => entry.name).join(" and "), r: placed[0].rank, k: placedCount, t: targets, v: session.placedVisit, n: topDone };
+      if (topDone) return say("milestone", "topPlaced", values);
+      if (session.placedVisit === placed.length) return say("placed", "placedFirst", values);
+      if (MATCHUP_PLACED_RUNS.has(session.placedVisit)) return say("placed", "placedRun", values);
+      return say("placed", placed.length > 1 ? "placedTwo" : placed[0].rank > 0 ? "placed" : "placedPlain", values);
+    }
+    if (doneAfter != null && doneBefore != null
+      && Math.floor(doneAfter / MATCHUP_CHAT_PROGRESS_STEP) > Math.floor(doneBefore / MATCHUP_CHAT_PROGRESS_STEP)) {
+      return say("progress", "progress", { n: Math.floor(doneAfter / MATCHUP_CHAT_PROGRESS_STEP) * MATCHUP_CHAT_PROGRESS_STEP, t: targets });
+    }
+    if (MATCHUP_CHAT_STREAKS.has(streak)) return say("roll", "answerStreak", { n: streak });
+    if (brokenAt) return say("broken", "broken", { n: brokenAt }, RANKING_KICKERS);
+    if (reunion) return say("reunion", "reunion", {}, RANKING_KICKERS);
+    if (surprised && (session.puzzled === 3 || session.puzzled === 5)) return say("puzzled", "puzzled", { n: session.puzzled }, RANKING_KICKERS);
+    if (agreed && (session.agreed === 3 || (session.agreed >= 5 && session.agreed % 5 === 0))) return say("streak", "streak", { n: session.agreed }, RANKING_KICKERS);
+    if (winner?.name && wins >= 3 && (wins === 3 || wins % 5 === 0)) return say("roll", "roll", { n: wins }, RANKING_KICKERS);
+    if (RANKING_MILESTONES.has(session.total)) return say("milestone", "milestone", { n: session.total }, RANKING_KICKERS);
+    if (session.total >= 4 && Math.random() < 0.12) return say("cheer", "cheer", {}, RANKING_KICKERS);
+    return null;
+  }
+  // Earlier answers per performer, a copy this page updates as you answer.
+  function matchupChatRecord(byPerformer) {
+    const out = {};
+    for (const [id, entry] of Object.entries(byPerformer || {})) out[id] = { won: entry.won.slice(), lost: entry.lost.slice(), even: entry.even.slice() };
+    return out;
+  }
+  function matchupChatNote(session, item, choice) {
+    if (!session.record) return;
+    const entry = (id) => (session.record[id] ||= { won: [], lost: [], even: [] });
+    if (choice === "tie") {
+      entry(item.left.performer_id).even.push(item.right.name);
+      entry(item.right.performer_id).even.push(item.left.name);
+      return;
+    }
+    const [winner, loser] = choice === "left" ? [item.left, item.right] : [item.right, item.left];
+    entry(winner.performer_id).won.push(loser.name);
+    entry(loser.performer_id).lost.push(winner.name);
+  }
+  function matchupChatUnnote(session, item, choice) {
+    if (!session.record) return;
+    const drop = (id, list, name) => {
+      const names = session.record[id]?.[list];
+      const at = names ? names.lastIndexOf(name) : -1;
+      if (at >= 0) names.splice(at, 1);
+    };
+    if (choice === "tie") {
+      drop(item.left.performer_id, "even", item.right.name);
+      drop(item.right.performer_id, "even", item.left.name);
+      return;
+    }
+    const [winner, loser] = choice === "left" ? [item.left, item.right] : [item.right, item.left];
+    drop(winner.performer_id, "won", loser.name);
+    drop(loser.performer_id, "lost", winner.name);
+  }
+  function matchupHello(done, targets) {
+    if (done == null || !targets) return null;
+    const left = targets.length - Math.round((done / 100) * targets.length);
+    const hour = new Date().getHours();
+    if (Math.random() < 0.35) {
+      const time = hour < 5 || hour >= 23 ? "night" : hour < 11 ? "morning" : hour < 17 ? "afternoon" : "evening";
+      return { mood: "👋", line: rankingPick(RANKING_KICKERS, time) };
+    }
+    return { mood: "👋", line: matchupChatText(done >= 100 ? "helloDone" : "hello", { n: Math.floor(done), k: Math.max(1, left), t: targets.length }) };
+  }
+
+  // A message for the chat by the heading: the line, then a second beat,
+  // with the pair's names linked to their pages.
+  function matchupChatSpecs(message, sides = []) {
+    const linked = (text) => {
+      const links = [];
+      for (const side of sides) {
+        if (!side?.name) continue;
+        let at = text.indexOf(side.name);
+        while (at >= 0) {
+          if (!links.some((link) => at < link.end && at + side.name.length > link.start)) links.push({ start: at, end: at + side.name.length, to: `/performers/${side.performer_id}` });
+          at = text.indexOf(side.name, at + side.name.length);
+        }
+      }
+      return links.sort((x, y) => x.start - y.start);
+    };
+    return [
+      { text: message.line, mood: message.mood, links: linked(message.line) },
+      message.kicker && { text: message.kicker.text, mood: MATCHUP_CHAT_KICKER_MOODS[message.kicker.kind] || "✨", links: linked(message.kicker.text) },
+    ].filter(Boolean);
+  }
+  const MATCHUP_CHAT_KICKER_MOODS = { placed: "✅", progress: "📈", milestone: "🎉", roll: "🔥", streak: "😎", broken: "😅", puzzled: "🧐", reunion: "🤝", cheer: "💙" };
+
+  // Curator's row right above the cards, where your eyes are while you
+  // pick: the line, then the second beat dropping in under it. The row's
+  // height is held, so the cards never move. Typing is quick here; the next
+  // pair is only a moment away.
+  const MATCHUP_CHAT_PACE = 0.45;
+  function MatchupRowChat({ message, hidden, onDismiss, children }) {
+    const [shown, setShown] = React.useState(1);
+    React.useEffect(() => { setShown(1); }, [message?.id]);
+    const specs = hidden ? [] : (message?.specs || []);
+    return React.createElement(
+      "div",
+      { className: "curator-matchup-row" },
+      React.createElement(
+        "div",
+        { className: `curator-matchup-row-chat${hidden ? " is-hidden" : ""}` },
+        specs.length > 0 && React.createElement("span", { key: `m${message.id}`, className: "curator-ranking-mood curator-page-chat-mood", "aria-hidden": "true" }, specs[0].mood),
+        specs.length > 0 && React.createElement("span", { className: "curator-ranking-sr", role: "status" }, specs.map((spec) => spec.text).join(" ")),
+        specs.slice(0, shown).map((spec, index) => React.createElement(RankingBubble, {
+          key: `l${message.id}-${index}`, text: spec.text, links: spec.links, delay: index ? 120 : 0, pace: MATCHUP_CHAT_PACE,
+          className: index ? "curator-ranking-kicker curator-matchup-row-second" : "curator-matchup-row-first",
+          onDone: () => setShown((count) => Math.max(count, index + 2)),
+        })),
+        specs.length > 0 && React.createElement("button", {
+          type: "button", className: "curator-matchup-row-chat-close", onClick: onDismiss,
+          "aria-label": "Hide Curator's comments",
+          title: "Hide Curator's comments for this visit. To turn them off for good: Settings › Plugins › Stash Curator.",
+        }, "×")
+      ),
+      children
+    );
+  }
+
+  function PerformerMatchups() {
+    const [items, setItems] = React.useState(null);
+    const [index, setIndex] = React.useState(0);
+    const [ladder, setLadder] = React.useState([]);
+    const [confidence, setConfidence] = React.useState(null);
+    const [targets, setTargets] = React.useState(null);
+    const [streak, setStreak] = React.useState(0);
+    const [streakEnded, setStreakEnded] = React.useState(0);
+    const [sparks, setSparks] = React.useState([]);
+    const [glow, setGlow] = React.useState(() => new Set());
+    // Curator's chat by the heading says a word on each answer, unless
+    // page comments are off.
+    // null until the setting is read: the phone row is held meanwhile.
+    const [chatHidden, setChatHidden] = React.useState(null);
+    const chatSession = React.useRef(null);
+    const [rowChat, setRowChat] = React.useState(null);
+    const say = (message, sides) => {
+      const specs = matchupChatSpecs(message, sides);
+      setRowChat((current) => ({ id: (current?.id || 0) + 1, specs }));
+    };
+    React.useEffect(() => {
+      let active = true;
+      const session = matchupChatSession();
+      chatSession.current = session;
+      getPluginSettings().then((settings) => {
+        if (!active) return;
+        if (settings.hidePageComments === true) { setChatHidden(true); return; }
+        setChatHidden(false);
+        // Optional flavour, loaded once per visit: earlier answers for
+        // records and rematches, plays for facts, traits for taste lines.
+        matchupAnswersByPerformer().then((byPerformer) => { session.record = matchupChatRecord(byPerformer); });
+        const affinities = loadPerformerAffinities().then((result) => result.affinities);
+        affinities.catch(() => {});
+        stashQuery(RANKING_PLAYS_QUERY, {}).then((data) => { session.plays = rankingPlays(data.findScenes.scenes); }).catch(() => {});
+        Promise.all([stashQuery(RANKING_TRAITS_QUERY, {}), affinities])
+          .then(([data, values]) => { session.taste = rankingTaste(data.findPerformers.performers, values); })
+          .catch(() => {});
+      }, () => active && setChatHidden(false));
+      return () => { active = false; };
+    }, []);
+    const [filling, setFilling] = React.useState(false);
+    const [justPlaced, setJustPlaced] = React.useState(() => new Set());
+    const cellNodes = React.useRef({});
+    const streakRef = React.useRef(null);
+    const cellRef = React.useCallback((id, node) => { if (node) cellNodes.current[id] = node; else delete cellNodes.current[id]; }, []);
+    const [phase, setPhase] = React.useState("ask");
+    const [outcome, setOutcome] = React.useState(null);
+    const [chip, setChip] = React.useState(null);
+    const [prevRanks, setPrevRanks] = React.useState(null);
+    const [cardShown, setCardShown] = React.useState(false);
+    const [flyers, setFlyers] = React.useState([]);
+    const [history, setHistory] = React.useState([]);
+    const [answered, setAnswered] = React.useState(0);
+    const [exhausted, setExhausted] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const [answersKey, setAnswersKey] = React.useState(0);
+    const [clipSize, setClipSize] = React.useState(storedTagClipSize);
+    const [ladderPrefs, setLadderPrefs] = React.useState(() => {
+      try { return { mode: "window", named: false, ...JSON.parse(localStorage.getItem(MATCHUP_LADDER_KEY) || "{}") }; } catch (_) { return { mode: "window", named: false }; }
+    });
+    // Performers already shown in this visit are not asked again until the
+    // next visit; answered ones come back later only if still uncertain.
+    const handled = React.useRef(new Set());
+    // Answers not yet in a model build. When the page goes away (another
+    // section, another page, a hidden tab) one background update applies
+    // them; nothing on this page waits for it.
+    const unapplied = React.useRef(0);
+    React.useEffect(() => {
+      const apply = () => {
+        if (unapplied.current <= 0) return;
+        unapplied.current = 0;
+        runTask("Apply recent Curator feedback").catch(() => {});
+      };
+      const onHide = () => { if (document.visibilityState === "hidden") apply(); };
+      document.addEventListener("visibilitychange", onHide);
+      window.addEventListener("pagehide", apply);
+      return () => {
+        document.removeEventListener("visibilitychange", onHide);
+        window.removeEventListener("pagehide", apply);
+        apply();
+      };
+    }, []);
+    const fetching = React.useRef(false);
+    const timers = React.useRef([]);
+    const itemsRef = React.useRef(items);
+    const indexRef = React.useRef(index);
+    const rootRef = React.useRef(null);
+    const railRef = React.useRef(null);
+    const railScrollRef = React.useRef(null);
+    const stripRef = React.useRef(null);
+    const stripScrollRef = React.useRef(null);
+    const portraitRefs = { left: React.useRef(null), right: React.useRef(null) };
+    const [railReach, setRailReach] = React.useState(LADDER_GEOMETRY.rail.reach);
+    React.useEffect(() => {
+      const node = railScrollRef.current;
+      if (!node || typeof ResizeObserver === "undefined") return undefined;
+      const observer = new ResizeObserver(() => setRailReach(fittedReach(node.clientHeight)));
+      observer.observe(node);
+      return () => observer.disconnect();
+    });
+    itemsRef.current = items;
+    indexRef.current = index;
+    useCuratorActivity("performer-matchups", items === null && !error, "Finding useful matchups…");
+    React.useEffect(() => () => timers.current.forEach(clearTimeout), []);
+    const later = (ms, fn) => { timers.current.push(setTimeout(fn, ms)); };
+
+    const pair = items ? items[index] : null;
+    const greeted = React.useRef(false);
+    React.useEffect(() => {
+      if (greeted.current || chatHidden !== false || !targets) return;
+      greeted.current = true;
+      const hello = matchupHello(matchupRankingDone(targets, ladder), targets);
+      if (hello) say(hello);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [targets, chatHidden]);
+    const pairIds = pair ? [pair.left.performer_id, pair.right.performer_id] : [];
+    const pairKey = pairIds.join("-");
+    const shownLadder = React.useMemo(() => ladderWithPair(ladder, pair), [ladder, pair]);
+
+    function chooseClipSize(value) {
+      setClipSize(value);
+      try { localStorage.setItem(TAG_CLIP_SIZE_KEY, value); } catch (_) { /* Storage may be unavailable. */ }
+    }
+    function chooseLadder(change) {
+      setLadderPrefs((current) => {
+        const next = { ...current, ...change };
+        try { localStorage.setItem(MATCHUP_LADDER_KEY, JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+        return next;
+      });
+    }
+
+    const topUp = React.useCallback(async (fresh = false) => {
+      if (fetching.current) return null;
+      fetching.current = true;
+      setError("");
+      try {
+        const kept = (itemsRef.current || []).slice(0, fresh ? indexRef.current + 1 : undefined);
+        const exclude = new Set(handled.current);
+        for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
+        const result = await operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: [...exclude] });
+        const added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
+        setItems([...kept, ...added]);
+        setExhausted(added.length === 0);
+        if (result.ladder) setLadder(result.ladder);
+        if (result.confidence) setConfidence(result.confidence);
+        // Best liked first, fixed for the visit: boxes stay put while you
+        // answer (the ladder shows the movement) and re-sort next time.
+        if (result.ranking_targets) setTargets((current) => current || result.ranking_targets.slice().sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)));
+        return result.ladder || null;
+      } catch (failure) {
+        setItems((current) => current || []);
+        setError(failure.message);
+        return null;
+      } finally {
+        fetching.current = false;
+      }
+    }, []);
+    React.useEffect(() => {
+      if (items === null || (!exhausted && !error && items.length - index <= MATCHUP_TOP_UP_AT)) topUp();
+    }, [items, index, exhausted, error, topUp]);
+    // A failed fetch or answer (say, while a model build swaps the published
+    // model) is retried shortly rather than ending the session; the next
+    // top-up runs once the error clears.
+    React.useEffect(() => {
+      if (!error) return undefined;
+      const timer = setTimeout(() => setError(""), 5000);
+      return () => clearTimeout(timer);
+    }, [error]);
+
+    // Where a performer's ladder portrait sits, relative to the page, in
+    // whichever ladder is showing (the rail, or the strip on a phone).
+    function ladderSpot(id, rungs, ids) {
+      const root = rootRef.current;
+      if (!root) return null;
+      const origin = root.getBoundingClientRect();
+      for (const [axis, track] of [["rail", railRef.current], ["strip", stripRef.current]]) {
+        if (!track) continue;
+        const box = track.getBoundingClientRect();
+        if (!box.width || !box.height) continue;
+        const layout = ladderLayout(rungs, ids, axis, ladderPrefs.mode, axis === "rail" ? railReach : undefined);
+        if (layout.pos[id] == null) return null;
+        const p = LADDER_GEOMETRY[axis].portrait;
+        return axis === "rail"
+          ? { x: box.left - origin.left + p.x, y: box.top - origin.top + layout.pos[id] + p.y, w: p.w, h: p.h }
+          : { x: box.left - origin.left + layout.pos[id] + p.x, y: box.top - origin.top + p.y, w: p.w, h: p.h };
+      }
+      return null;
+    }
+    function cardSpot(side) {
+      const root = rootRef.current;
+      const node = portraitRefs[side].current;
+      if (!root || !node) return null;
+      const origin = root.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      return box.width ? { x: box.left - origin.left, y: box.top - origin.top, w: box.width, h: box.height } : null;
+    }
+    // Bring both of the pair's rungs into view: centred on the two when they
+    // fit together, else from the higher one. Instant, so flights measure
+    // the ladder where it ends up.
+    function scrollLadderTo(rungs, ids) {
+      for (const [axis, scroller] of [["rail", railScrollRef.current], ["strip", stripScrollRef.current]]) {
+        if (!scroller || !scroller.clientWidth) continue;
+        const layout = ladderLayout(rungs, ids, axis, ladderPrefs.mode, axis === "rail" ? railReach : undefined);
+        const unit = LADDER_GEOMETRY[axis].unit;
+        const spots = ids.map((id) => layout.pos[id]).filter((at) => at != null);
+        if (!spots.length) continue;
+        const start = Math.min(...spots);
+        const end = Math.max(...spots) + unit;
+        const view = axis === "rail" ? scroller.clientHeight : scroller.clientWidth;
+        const target = end - start <= view ? (start + end - view) / 2 : start - unit / 2;
+        if (axis === "rail") scroller.scrollTop = Math.max(0, target);
+        else scroller.scrollLeft = Math.max(0, target);
+      }
+    }
+    // Portraits travel between rungs and cards: start, then (after a frame)
+    // the destination, which the CSS transition animates.
+    function fly(ids, from, to, done) {
+      if (matchupReducedMotion() || from.some((spot) => !spot) || to.some((spot) => !spot)) { done(); return; }
+      setFlyers(ids.map((id, i) => ({ id, ...from[i] })));
+      requestAnimationFrame(() => requestAnimationFrame(() => setFlyers(ids.map((id, i) => ({ id, ...to[i] })))));
+      later(MATCHUP_FLY_MS + 40, () => { setFlyers([]); done(); });
+    }
+
+    // Sparks: from a portrait into that performer's progress cell (or the
+    // streak badge when they aren't one of the top performers). The cell
+    // glows and the bar lights up as they land.
+    function spotOf(node) {
+      const root = rootRef.current;
+      if (!root || !node) return null;
+      const origin = root.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      return box.width ? { x: box.left - origin.left + box.width / 2, y: box.top - origin.top + box.height / 2 } : null;
+    }
+    function launchSparks(sides) {
+      if (matchupReducedMotion()) return;
+      const fresh = [];
+      const landing = new Set();
+      for (const side of sides) {
+        const from = spotOf(portraitRefs[side.key].current);
+        const cell = cellNodes.current[side.performer_id];
+        const to = spotOf(cell || streakRef.current);
+        if (!from || !to) continue;
+        if (cell) landing.add(side.performer_id);
+        for (let i = 0; i < 32; i += 1) {
+          fresh.push({
+            key: `${Date.now()}-${side.key}-${i}`,
+            from: { x: from.x + (Math.random() - 0.5) * 70, y: from.y + (Math.random() - 0.5) * 90 },
+            to: { x: to.x + (Math.random() - 0.5) * 4, y: to.y + (Math.random() - 0.5) * 4 },
+            duration: 480 + Math.random() * 420,
+            delay: Math.random() * 240,
+            hue: cell ? 200 + Math.random() * 30 : 25 + Math.random() * 20,
+            flying: false,
+          });
+        }
+      }
+      if (!fresh.length) return;
+      setSparks((current) => current.concat(fresh));
+      requestAnimationFrame(() => requestAnimationFrame(() => setSparks((current) => current.map((spark) => fresh.includes(spark) ? { ...spark, flying: true } : spark))));
+      later(650, () => {
+        setGlow(new Set(landing));
+        setFilling(true);
+      });
+      later(1300, () => {
+        const done = new Set(fresh.map((spark) => spark.key));
+        setSparks((current) => current.filter((spark) => !done.has(spark.key)));
+        setGlow(new Set());
+        setFilling(false);
+      });
+    }
+
+    // A new pair lifts out of the ladder into the cards.
+    React.useLayoutEffect(() => {
+      if (!pair) return;
+      setCardShown(false);
+      scrollLadderTo(shownLadder, pairIds);
+      const from = pairIds.map((id) => ladderSpot(id, shownLadder, pairIds));
+      const to = [cardSpot("left"), cardSpot("right")];
+      fly(pairIds, from, to, () => setCardShown(true));
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pairKey]);
+
+    function advance(item) {
+      handled.current.add(item.left.performer_id);
+      handled.current.add(item.right.performer_id);
+      setOutcome(null);
+      setChip(null);
+      setPrevRanks(null);
+      setPhase("ask");
+      setIndex((current) => current + 1);
+    }
+    // Send the pair back to the ladder (as it now stands), then move on.
+    function sendHome(item, rungs, then) {
+      const ids = [item.left.performer_id, item.right.performer_id];
+      scrollLadderTo(rungs, ids);
+      setCardShown(false);
+      fly(ids, [cardSpot("left"), cardSpot("right")], ids.map((id) => ladderSpot(id, rungs, ids)), () => {
+        then();
+      });
+    }
+
+    async function pick(choice) {
+      if (!pair || phase !== "ask" || !cardShown) return;
+      const item = pair;
+      const before = shownLadder;
+      setPhase("picked");
+      setOutcome(choice === "tie" ? { tie: true } : {
+        winner: choice === "left" ? item.left.performer_id : item.right.performer_id,
+        loser: choice === "left" ? item.right.performer_id : item.left.performer_id,
+      });
+      let result;
+      try {
+        result = await operation({
+          operation: "submit_performer_matchup",
+          left_performer_id: item.left.performer_id,
+          right_performer_id: item.right.performer_id,
+          outcome: choice,
+        });
+      } catch (failure) {
+        setError(failure.message);
+        setPhase("ask");
+        setOutcome(null);
+        return;
+      }
+      clearSlateCache();
+      forgetMatchupAnswers();
+      const after = ladderWithPair(result.ladder || before, null);
+      const rankOf = (rungs, id) => rungs.findIndex((rung) => rung.performer_id === id);
+      const answersOf = (rungs, id) => Number((rungs.find((rung) => rung.performer_id === id) || {}).answers) || 0;
+      const targetIds = new Set((targets || []).map((target) => target.performer_id));
+      // A box that fills with this answer (one viewing already settled was full).
+      const settledIds = new Set((targets || []).filter((target) => (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING).map((target) => target.performer_id));
+      const placedSides = [item.left, item.right].filter((side) => targetIds.has(side.performer_id) && !settledIds.has(side.performer_id)
+        && answersOf(before, side.performer_id) < MATCHUP_PLACED_ANSWERS
+        && answersOf(after, side.performer_id) >= MATCHUP_PLACED_ANSWERS);
+      const placed = placedSides.map((side) => side.name);
+      const isPlaced = (rungs, target) => settledIds.has(target.performer_id) || answersOf(rungs, target.performer_id) >= MATCHUP_PLACED_ANSWERS;
+      const placedCount = (targets || []).filter((target) => isPlaced(after, target)).length;
+      // A run of your best liked (the boxes' order) completed by this answer
+      const topDone = placedSides.length ? MATCHUP_TOP_RUNS.find((n) => (targets || []).length > n
+        && targets.slice(0, n).every((target) => isPlaced(after, target))
+        && !targets.slice(0, n).every((target) => isPlaced(before, target))) || null : null;
+      if (placedSides.length) {
+        const ids = new Set(placedSides.map((side) => side.performer_id));
+        later(700, () => setJustPlaced(ids));
+        later(2600, () => setJustPlaced(new Set()));
+      }
+      const placedNote = placed.length ? " · placed ✓" : "";
+      setStreak((count) => count + 1);
+      setStreakEnded(0);
+      launchSparks([{ key: "left", performer_id: item.left.performer_id }, { key: "right", performer_id: item.right.performer_id }]);
+      const ranks = {};
+      before.forEach((rung, i) => { ranks[rung.performer_id] = i; });
+      if (choice === "tie") {
+        const moved = [item.left, item.right].some((side) => rankOf(before, side.performer_id) !== rankOf(after, side.performer_id));
+        setChip({ side: "left", tone: "even", text: (moved ? "↔ moving closer" : "↔ already close") + placedNote });
+      } else {
+        const side = choice === "left" ? item.left : item.right;
+        const other = choice === "left" ? item.right : item.left;
+        const from = rankOf(before, side.performer_id);
+        const to = rankOf(after, side.performer_id);
+        // Expected = the ladder already had the pick above the other: it
+        // confirms the order. A surprise is what moves the ladder.
+        const otherRank = rankOf(before, other.performer_id);
+        const expected = from >= 0 && otherRank >= 0 && from < otherRank;
+        const climb = to >= 0 && to < from ? `#${from + 1} → #${to + 1}` : "moves up";
+        setChip(expected
+          ? { side: choice, tone: "up", text: `✓ as expected${placedNote}` }
+          : { side: choice, tone: "surprise", text: `${climb}${placedNote}` });
+      }
+      const session = chatSession.current;
+      if (session && chatHidden === false) {
+        const verdict = matchupVerdict(session, { choice, item, before, after });
+        session.recent = [verdict.kind, ...session.recent].slice(0, 2);
+        const undoState = { agreed: session.agreed, puzzled: session.puzzled, total: session.total, wins: session.wins, item, choice, tier: verdict.tier };
+        const winner = choice === "tie" ? null : choice === "left" ? item.left : item.right;
+        const kicker = matchupKicker(session, {
+          tier: verdict.tier, winner, targets: (targets || []).length, streak: streak + 1,
+          placed: placedSides.map((side) => ({ name: side.name, rank: rankOf(after, side.performer_id) + 1 })), placedCount, topDone,
+          doneBefore: matchupRankingDone(targets, before), doneAfter: matchupRankingDone(targets, after),
+        });
+        matchupChatNote(session, item, choice);
+        session.undo = (session.undo || []).concat([undoState]).slice(-20);
+        say({ mood: RANKING_MOODS[verdict.tier] || "🙂", line: verdict.text, kicker }, [item.left, item.right]);
+      }
+      setHistory((current) => current.concat([item]));
+      setAnswered((count) => count + 1);
+      unapplied.current += 1;
+      setAnswersKey((key) => key + 1);
+      later(MATCHUP_SETTLE_MS, () => {
+        setPrevRanks(ranks);
+        setLadder(result.ladder || ladder);
+        if (result.confidence) setConfidence(result.confidence);
+        setPhase("leaving");
+        later(300, () => sendHome(item, after, () => advance(item)));
+      });
+    }
+
+    function skip() {
+      if (!pair || phase !== "ask" || !cardShown) return;
+      setStreakEnded(streak);
+      setStreak(0);
+      const item = pair;
+      if (chatHidden === false && Math.random() < 0.3) say({ mood: "🤷", line: matchupChatText("skip") });
+      setPhase("leaving");
+      sendHome(item, shownLadder, () => advance(item));
+    }
+
+    async function undo() {
+      if (!history.length || phase !== "ask") return;
+      let result;
+      try {
+        result = await operation({ operation: "undo_performer_matchup" });
+      } catch (failure) {
+        setError(failure.message);
+        return;
+      }
+      forgetMatchupAnswers();
+      setStreak((count) => Math.max(0, count - 1));
+      const session = chatSession.current;
+      const last = session?.undo?.pop();
+      if (last) {
+        Object.assign(session, { agreed: last.agreed, puzzled: last.puzzled, total: last.total, wins: last.wins });
+        matchupChatUnnote(session, last.item, last.choice);
+      }
+      if (chatHidden === false) {
+        const voice = !last || last.choice === "tie" ? "undo" : last.tier === "surprise" || last.tier === "twist" ? "undoSurprise" : last.tier === "unknown" ? "undo" : "undoAgreed";
+        const won = last && last.choice !== "tie" ? (last.choice === "left" ? last.item.left : last.item.right) : null;
+        say({ mood: RANKING_MOODS.undo, line: rankingLine(voice, { name: won?.name }, { name: "" }) }, [won]);
+      }
+      const previous = history[history.length - 1];
+      setHistory((current) => current.slice(0, -1));
+      setAnswered((count) => Math.max(0, count - 1));
+      unapplied.current = Math.max(0, unapplied.current - 1);
+      setAnswersKey((key) => key + 1);
+      if (result.ladder) setLadder(result.ladder);
+      if (result.confidence) setConfidence(result.confidence);
+      setItems((current) => [...current.slice(0, indexRef.current), previous, ...current.slice(indexRef.current)]);
+    }
+
+    function removedFromList(result) {
+      forgetMatchupAnswers();
+      if (result && result.ladder) setLadder(result.ladder);
+      if (result && result.confidence) setConfidence(result.confidence);
+      unapplied.current += 1;
+    }
+
+    // Keyboard: ← → pick, ↓ about the same, S skip, U undo. Captured while
+    // this page is open so Stash's own shortcuts don't also fire.
+    const keys = React.useRef(null);
+    keys.current = { pick, skip, undo };
+    React.useEffect(() => {
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        const action = { ArrowLeft: () => keys.current.pick("left"), ArrowRight: () => keys.current.pick("right"), ArrowDown: () => keys.current.pick("tie"), s: () => keys.current.skip(), S: () => keys.current.skip(), u: () => keys.current.undo(), U: () => keys.current.undo() }[event.key];
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, []);
+
+    const doneSaid = React.useRef(false);
+    React.useEffect(() => {
+      if (pair || !exhausted || !items?.length || answered === 0 || doneSaid.current || chatHidden !== false) return;
+      doneSaid.current = true;
+      say({ mood: "🙌", line: matchupChatText("done", { a: answered }) });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pair, exhausted, items, answered, chatHidden]);
+
+    if (items === null) return null;
+    const busy = phase !== "ask" || !cardShown;
+    const sideState = (side) => {
+      if (!outcome) return "";
+      if (outcome.tie) return "even";
+      return outcome.winner === pair[side].performer_id ? "won" : "lost";
+    };
+    const rankLabel = (side) => {
+      const id = pair[side].performer_id;
+      const now = shownLadder.findIndex((rung) => rung.performer_id === id);
+      const before = prevRanks ? prevRanks[id] : null;
+      if (before != null && now >= 0 && before !== now) return { text: `#${before + 1} → #${now + 1}`, tone: now < before ? "up" : "down" };
+      return now >= 0 ? { text: `#${now + 1} on your ladder`, tone: "" } : { text: "", tone: "" };
+    };
+    return React.createElement(
+      "div",
+      { className: "curator-tag-questions curator-matchups", ref: rootRef },
+      error && React.createElement("div", { className: "alert alert-warning curator-matchup-error", role: "status" }, `${error} Trying again shortly.`),
+      !error && items.length === 0 && React.createElement("div", { className: "alert alert-info" },
+        "No matchups right now. Curator has a clear enough view of every performer in your current recommendations."),
+      targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
+        done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
+        ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced,
+      })),
+      React.createElement(
+        "div",
+        { className: "curator-matchup-layout" },
+        React.createElement(
+          "div",
+          { className: "curator-matchup-main" },
+          pair && React.createElement(MatchupRowChat, { message: rowChat, hidden: chatHidden === true, onDismiss: () => setChatHidden(true) },
+            React.createElement(
+              "div",
+              { className: "btn-group btn-group-sm curator-tag-clip-size", role: "group", "aria-label": "Clip size" },
+              TAG_CLIP_SIZES.map((size) => React.createElement(Button, {
+                key: size.value, size: "sm", variant: clipSize === size.value ? "primary" : "secondary",
+                "aria-pressed": clipSize === size.value, title: size.title, "aria-label": size.title,
+                onClick: () => chooseClipSize(size.value),
+              }, size.label))
+            )),
+          pair && React.createElement(
+            "section",
+            { key: pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: who would you rather watch?` },
+            React.createElement(
+              "div",
+              { className: `curator-matchup-sides${phase === "leaving" ? " is-leaving" : ""}${cardShown ? " is-landed" : ""}` },
+              ["left", "right"].flatMap((side, i) => {
+                const rank = rankLabel(side);
+                const node = React.createElement(MatchupSide, {
+                  key: side,
+                  side: pair[side],
+                  costar: !!pair.context_scene_id,
+                  state: sideState(side),
+                  chip: chip && chip.side === side ? chip : null,
+                  portraitRef: portraitRefs[side],
+                  showPortrait: cardShown,
+                  rankText: rank.text,
+                  rankTone: rank.tone,
+                  clipSize,
+                  keyHint: side === "left" ? "←" : "→",
+                  disabled: busy,
+                  onPick: () => pick(side),
+                });
+                return i === 0 ? [node, React.createElement("span", { key: "vs", className: "curator-matchup-vs", "aria-hidden": "true" }, "vs")] : [node];
+              })
+            ),
+            React.createElement(
+              "div",
+              { className: "curator-curate-actions" },
+              React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, onClick: () => pick("tie") }, "About the same ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "↓")),
+              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: skip }, "Skip ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "S")),
+              React.createElement("span", { className: "curator-matchup-spacer" }),
+              React.createElement(Button, { size: "sm", variant: "link", disabled: !history.length || busy, onClick: undo },
+                history.length ? `Undo (${history.length})` : "Undo", " ", React.createElement("kbd", { className: "curator-matchup-key" }, "U"))
+            )
+          ),
+          !pair && !exhausted && !error && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" }, "Finding more matchups…"),
+          !pair && exhausted && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" },
+            answered > 0 ? "That's every useful matchup for now. Your answers are saved." : "That's every useful matchup for now."),
+          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList })
+        ),
+        shownLadder.length > 0 && React.createElement(MatchupLadder, {
+          ladder: shownLadder,
+          pairIds,
+          outcome,
+          mode: ladderPrefs.mode,
+          reach: railReach,
+          onMode: (mode) => chooseLadder({ mode }),
+          named: ladderPrefs.named,
+          onNamed: (named) => chooseLadder({ named }),
+          railRef, railScrollRef, stripRef, stripScrollRef,
+        })
+      ),
+      sparks.map((spark) => React.createElement("span", {
+        key: spark.key,
+        className: "curator-matchup-spark",
+        "aria-hidden": "true",
+        style: {
+          left: `${spark.flying ? spark.to.x : spark.from.x}px`,
+          top: `${spark.flying ? spark.to.y : spark.from.y}px`,
+          transitionDuration: `${spark.duration}ms`,
+          transitionDelay: `${spark.delay}ms`,
+          animationDuration: `${spark.duration + 120}ms`,
+          animationDelay: `${spark.delay}ms`,
+          "--hue": spark.hue,
+        },
+      })),
+      flyers.map((flyer) => React.createElement(
+        "span",
+        { key: flyer.id, className: "curator-ladder-flyer", style: { left: `${flyer.x}px`, top: `${flyer.y}px`, width: `${flyer.w}px`, height: `${flyer.h}px` }, "aria-hidden": "true" },
+        React.createElement("img", { src: `/performer/${flyer.id}/image`, alt: "", draggable: false })
+      ))
     );
   }
 
@@ -4185,6 +5722,7 @@
     const chatFeed = React.useMemo(() => pageChatCurateFeed(active.value), [active.value]);
     const bodies = {
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
+      performers: () => React.createElement(PerformerMatchups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
       progress: () => React.createElement(CurateProgress, { onFixTag: (tagId) => onSelectSection("sentiment", { sentTag: tagId }) }),
@@ -12509,11 +14047,11 @@
     return { byId, lean };
   }
   // A trait voice replaces the plain verdict about half the time it applies.
-  function rankingTraitVoice(taste, tier, winner, loser) {
+  function rankingTraitVoice(taste, tier, winner, loser, always = false) {
     const won = taste?.byId.get(String(winner.id));
     const lost = taste?.byId.get(String(loser.id));
     const lean = won && taste.lean.get(won.gender);
-    if (!lost || !lean || Math.random() < 0.5) return null;
+    if (!lost || !lean || (!always && Math.random() < 0.5)) return null;
     const only = (a, b, traits) => [...traits].filter((trait) => a.traits.get(trait) === true && b.traits.get(trait) === false);
     const choose = (voice, traits) => traits.length ? { voice, trait: traits[Math.floor(Math.random() * traits.length)] } : null;
     if (tier === "dependable" || tier === "agree") return choose("traitWin", only(won, lost, lean.liked));
@@ -12563,8 +14101,8 @@
   // pick I saw coming, the loser's plays or long absence for a surprise.
   const RANKING_FACT_SHARE = 0.4;
   const RANKING_FACT_PLAYS = 5;
-  function rankingFactVoice(plays, tier, winner, loser, now = Date.now(), taste = null) {
-    if (!plays || Math.random() >= RANKING_FACT_SHARE) return null;
+  function rankingFactVoice(plays, tier, winner, loser, now = Date.now(), taste = null, always = false) {
+    if (!plays || (!always && Math.random() >= RANKING_FACT_SHARE)) return null;
     const none = { plays: 0, scenes: 0, os: 0, last: 0, studios: new Map(), played: new Set() };
     const w = plays.get(String(winner.id)) || none;
     const l = plays.get(String(loser.id)) || none;
@@ -12601,7 +14139,7 @@
     const weight = (voice) => (voice === "factUnwatched" ? 0.4 : 1);
     let roll = Math.random() * options.reduce((sum, voice) => sum + weight(voice), 0);
     const voice = options.find((option) => (roll -= weight(option)) < 0) || options[options.length - 1];
-    if (voice === "factUnwatched" && options.length === 1 && Math.random() >= 0.4) return null;
+    if (!always && voice === "factUnwatched" && options.length === 1 && Math.random() >= 0.4) return null;
     return { voice, values, trait: null };
   }
   function rankingVerdict(affinities, winner, loser, taste = null, plays = null) {
@@ -12918,7 +14456,7 @@
   const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   // One chat message: a typing indicator, then the text typed out.
   // `links` are { start, end, to } ranges of `text` that open a Stash page.
-  function RankingBubble({ text, links = null, delay, onDone, className = "", instant: shown = false }) {
+  function RankingBubble({ text, links = null, delay, onDone, className = "", instant: shown = false, pace = 1 }) {
     const instant = shown || reducedMotion();
     const [typed, setTyped] = React.useState(instant ? text.length : -1);
     React.useEffect(() => {
@@ -12926,11 +14464,11 @@
       let timer = setTimeout(function tick() {
         setTyped((count) => {
           const next = count + 1;
-          if (next < text.length) timer = setTimeout(tick, 18 + Math.random() * 30);
+          if (next < text.length) timer = setTimeout(tick, (18 + Math.random() * 30) * pace);
           else onDone?.();
           return next;
         });
-      }, delay + Math.min(600, 150 + text.length * 8));
+      }, delay + Math.min(600, 150 + text.length * 8) * pace);
       return () => clearTimeout(timer);
     }, []);
     if (typed < 0) return React.createElement("span", { className: "curator-ranking-bubble curator-ranking-typing", "aria-hidden": "true" },
@@ -15954,6 +17492,196 @@
   const CHAT_VOICES = {
     classic: {},
     friend: {
+      matchup: {
+        hello: [
+          "Ranking {n}% done. Let's fill a few more boxes.",
+          "{k} of your top {t} still need a spot on your ladder. Let's go.",
+          "Back for more? Your ladder is {n}% there.",
+          "{k} boxes to fill. I'm ready when you are.",
+          "Let's see how well I know you. {n}% of your ladder is sorted.",
+          "Your top {t}, {n}% placed. Shall we?",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. Anything now just sharpens the order.",
+          "Every box is full! Extra matchups still fine-tune the ladder.",
+        ],
+        climb: [
+          "{w} jumps from #{a} to #{b}. Didn't see that coming.",
+          "Up you go, {w}: #{a} to #{b}.",
+          "{w} was down at #{a}. Now #{b}. Noted!",
+          "Big move: {w} climbs to #{b}.",
+          "From #{a} to #{b}. {w} has been underrated.",
+        ],
+        overtake: [
+          "{w} moves above {l} on your ladder.",
+          "Ooh, {w} passes {l}. I had them the other way round.",
+          "{l} was ahead on my list. Not any more.",
+          "Swapping those two. {w} goes above {l}.",
+          "So {w} beats {l}. Reordering my notes.",
+        ],
+        gapAgree: [
+          "I had {w} at #{a} and {l} at #{b}, so that fits.",
+          "#{a} over #{b}. That matches your ladder.",
+          "{w} sits {g} places above {l} on your ladder. Confirmed.",
+          "{w} at #{a}, {l} down at #{b}. Same order as yours.",
+        ],
+        gapSurprise: [
+          "I had {l} {g} places above {w}. Not any more.",
+          "{w} was #{a}, {l} #{b}. You see it the other way, noted.",
+          "#{a} beats #{b}. My ladder had those two backwards.",
+          "{l} was {g} places ahead of {w} on my ladder. Fixing that.",
+        ],
+        impactUp: [
+          "{w} is in {n} of your top picks. Those get a nudge up.",
+          "That lifts {n} of your top picks with {w} in them.",
+          "{n} of your For You picks feature {w}. They'll rise a little at the next update.",
+          "Good news for {n} of your top picks: they have {w} in them.",
+        ],
+        impactDown: [
+          "{l} is in {n} of your top picks. They'll slip a little.",
+          "{n} of your top picks lean on {l}. Easing those down a touch.",
+          "That cools {n} of your top picks with {l} in them.",
+        ],
+        holds: [
+          "{w} holds #{b}. Rightly so, apparently.",
+          "#{b} stays {w}'s.",
+          "{w} defends #{b}.",
+          "Still #{b} for {w}. Solid.",
+        ],
+        favWin: [
+          "{w}: a favourite you rarely watch, and still the pick.",
+          "So the favourite star on {w} wasn't for nothing.",
+          "You starred {w} for a reason, clearly.",
+          "{w} doesn't need the plays. Favourite for a reason.",
+        ],
+        favLose: [
+          "Favourite or not, {l} loses this one.",
+          "{l} has the favourite star, but {w} has your vote.",
+          "Hm, a favourite that doesn't win. {l} drops a bit.",
+          "The star on {l} counted for less than I thought.",
+        ],
+        newcomer: [
+          "I barely knew {w}: {n} scenes in your library, hardly any watched. Good first impression.",
+          "{w} has {n} scenes here and almost no plays, so this answer is most of what I know.",
+          "{n} {w} scenes in your library, barely touched. Now I know you like them.",
+          "First real data on {w}, and {n} of their scenes are waiting in your library.",
+        ],
+        costar: [
+          "They share scenes, and {w} is why you'd press play.",
+          "Same scenes, but {w} is the draw for you.",
+          "Co-stars, yet clearly {w}'s scenes to you.",
+          "When they're together, it's {w} you're watching. Noted.",
+        ],
+        recordClean: [
+          "{w} is {n} for {n} in your matchups.",
+          "Unbeaten: {w}, {n} wins and counting.",
+          "{n}–0 for {w}. Nobody's touching them.",
+        ],
+        recordTurn: [
+          "{w} is {n}–{m} in your matchups now.",
+          "Another win for {w}: {n} wins, {m} losses so far.",
+          "{w}'s record: {n} up, {m} down.",
+        ],
+        recordSlide: [
+          "That's {n} losses for {l}. Sliding down your ladder.",
+          "{l} is 0 for {n}. Tough crowd.",
+          "{n} matchups, {n} losses for {l}. I'm getting the message.",
+        ],
+        revenge: [
+          "Revenge! {l} won the last time these two met.",
+          "{w} gets one back on {l}.",
+          "Last time it went to {l}. Today, {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Consistent!",
+          "Same as last time: {w}. You're sure about this one.",
+        ],
+        tieFar: [
+          "Close in your book, #{a} and #{b} on mine. Moving them together.",
+          "Same level for you? I had them {g} places apart. Fixing that.",
+          "Noted: {w} and {l} belong closer than #{a} and #{b}.",
+          "{g} places apart on my ladder, level in yours. Adjusting.",
+        ],
+        tieNear: [
+          "Agreed, they're neighbours on your ladder too.",
+          "Same here: #{a} and #{b}. Basically level.",
+          "No argument. I had them side by side already.",
+          "Level, and my ladder agrees.",
+        ],
+        tieMoved: [
+          "#{a} and #{b}, about the same for you. Pulling them a little closer.",
+          "Even it is. {w} and {l} were {g} places apart; that narrows.",
+          "Hard to split, so #{a} and #{b} move toward each other.",
+        ],
+        tieCostar: [
+          "Two co-stars, one level. Fair enough.",
+          "Can't split a scene partnership? Understood.",
+        ],
+        skip: [
+          "Skipped. Some calls are just hard.",
+          "No pressure. Next!",
+          "Fair enough. Moving on.",
+          "Pass. I'll ask about them another time.",
+          "Not feeling either? That's fine.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit, thank you!",
+          "Out of useful questions. {a} answers today. Lovely work.",
+          "My notebook is full for now: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "Five answers on {p}. Placed ✓",
+          "{p} is locked in at #{r} ✓",
+          "Box filled: {p}, #{r} on your ladder ✓",
+          "{p} is placed ✓ That's {k} of your top {t}.",
+          "{p} earns a spot: #{r} ✓",
+          "Placed! {p} settles in at #{r} ✓",
+          "{k} of {t} placed. {p} is the newest ✓",
+          "One more box full: {p} ✓",
+        ],
+        placedPlain: [
+          "Five answers on {p}. Placed ✓",
+          "{p}'s box is full ✓",
+          "{p} is placed ✓ That's {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two boxes at once: {p} ✓✓",
+          "Double placement! {p} ✓✓",
+          "{p}, both placed ✓✓ That's {k} of {t}.",
+        ],
+        placedFirst: [
+          "First box of the visit: {p} ✓",
+          "And we're off! {p} is placed ✓",
+          "First one today: {p}, locked in ✓",
+        ],
+        placedRun: [
+          "{v} boxes filled this visit ✓ {p} makes it {v}.",
+          "That's {v} placed today! {p} ✓",
+          "{p} ✓ {v} boxes this visit. On a roll.",
+          "{v} placements this visit. {p} is the latest ✓",
+        ],
+        topPlaced: [
+          "Your top {n} are all placed! 🏆",
+          "{p} completes your top {n}! 🏆",
+          "Every one of your top {n} has a spot ✓ 🏆",
+        ],
+        progress: [
+          "Ranking {n}% done!",
+          "{n}%! Your ladder is taking shape.",
+          "And that's {n}%.",
+          "{n}% of your top {t} sorted. Keep going!",
+        ],
+        allPlaced: [
+          "That's all {t} placed! 🎉",
+          "Every box full. Your ladder is done! 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row! You're on fire.",
+          "{n} straight answers. Love it.",
+          "{n} without a skip. My notebook thanks you.",
+          "{n} in a row. Don't stop now!",
+        ],
+      },
       page: {
         first: [
           "Hi, I'm Curator. I'll leave a note here now and then.",
@@ -17227,6 +18955,150 @@
       },
     },
     clerk: {
+      matchup: {
+        hello: [
+          "Ranking file: {n}% complete.",
+          "{k} of your top {t} awaiting placement.",
+          "Open items: {k} boxes.",
+          "Status: top {t}, {n}% placed.",
+        ],
+        helloDone: [
+          "All {t} placed. Further entries refine the order.",
+          "File complete. Additional matchups adjust the ordering.",
+        ],
+        climb: [
+          "{w} reclassified: #{a} to #{b}.",
+          "Entry amended. {w} moves up to #{b} from #{a}.",
+          "{w}, #{a} → #{b}. Recorded.",
+        ],
+        overtake: [
+          "{w} now filed above {l}.",
+          "Order amended: {w} ahead of {l}.",
+          "{l} moved below {w}. Recorded.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. Consistent with the ladder.",
+          "{g}-place gap confirmed in {w}'s favour.",
+          "#{a} over #{b}. No change required.",
+        ],
+        gapSurprise: [
+          "{l} was filed {g} places above {w}. Correcting.",
+          "#{a} over #{b}. Ladder entry reversed.",
+          "Discrepancy noted: {w} #{a}, {l} #{b}. Amending.",
+        ],
+        impactUp: [
+          "{w} appears in {n} of your top picks. Adjusted upward.",
+          "{n} top picks with {w} marked for a small rise.",
+        ],
+        impactDown: [
+          "{l} appears in {n} of your top picks. Adjusted downward.",
+          "{n} top picks with {l} marked for a small drop.",
+        ],
+        holds: [
+          "{w} retains #{b}.",
+          "#{b}: {w}, unchanged.",
+        ],
+        favWin: [
+          "Favourite status for {w}: supported.",
+          "{w}, favourite, wins. Consistent.",
+        ],
+        favLose: [
+          "Favourite {l} outvoted by {w}. Noted.",
+          "{l} is starred, but the vote goes to {w}. Recorded.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes on file, little other data. First entry made.",
+          "New data on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Shared scenes. Preference recorded: {w}.",
+          "Co-stars. {w} logged as the draw.",
+        ],
+        recordClean: [
+          "{w}: {n} wins, 0 losses.",
+          "Record for {w}: {n}–0.",
+        ],
+        recordTurn: [
+          "{w}: {n} wins, {m} losses.",
+          "Record updated. {w}, {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0 wins, {n} losses.",
+          "Record for {l}: 0–{n}.",
+        ],
+        revenge: [
+          "Prior result reversed: {w} over {l}.",
+          "{l} won the previous entry. This one goes to {w}.",
+        ],
+        again: [
+          "{w} over {l}, second entry. Consistent.",
+          "Repeat result: {w}.",
+        ],
+        tieFar: [
+          "Tie filed. #{a} and #{b}, {g} places apart, moved closer.",
+          "{w} and {l} rated level. Previously #{a} and #{b}.",
+        ],
+        tieNear: [
+          "Tie filed. #{a} and #{b} already adjacent.",
+          "Level. Consistent with #{a} and #{b}.",
+        ],
+        tieMoved: [
+          "Tie filed. #{a} and #{b} moved closer.",
+          "{w} and {l}: gap of {g} reduced.",
+        ],
+        tieCostar: [
+          "Co-stars, tie recorded.",
+          "Shared scenes, no preference. Filed.",
+        ],
+        skip: [
+          "Skipped. No entry.",
+          "Pass recorded.",
+          "Deferred.",
+        ],
+        done: [
+          "No further questions on file. {a} answers this visit.",
+          "Queue empty. {a} answers recorded; picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} placed at #{r} ✓",
+          "Five answers on {p}. Filed ✓",
+          "{p} placed ✓ {k} of {t} complete.",
+          "Box closed: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} placed ✓",
+          "Five answers on {p}. Filed ✓",
+          "{p} placed ✓ {k} of {t} complete.",
+        ],
+        placedTwo: [
+          "Two boxes closed: {p} ✓✓",
+          "{p} placed ✓✓ {k} of {t} complete.",
+        ],
+        placedFirst: [
+          "First placement of the visit: {p} ✓",
+          "Opening entry: {p}, placed ✓",
+        ],
+        placedRun: [
+          "Placements this visit: {v}. Latest, {p} ✓",
+          "{p} ✓ Visit total: {v}.",
+        ],
+        topPlaced: [
+          "Top {n}: all placed 🏆",
+          "{p} completes the top {n} 🏆",
+        ],
+        progress: [
+          "Ranking: {n}% complete.",
+          "{n}% of top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. File complete 🎉",
+          "Every box closed 🎉",
+        ],
+        answerStreak: [
+          "{n} consecutive answers.",
+          "{n} answers, no skips. Efficient.",
+        ],
+      },
       page: {
         first: [
           "I'm Curator. I'll leave a note here when there's something worth saying.",
@@ -18486,6 +20358,150 @@
       },
     },
     connoisseur: {
+      matchup: {
+        hello: [
+          "Your ladder is {n}% composed. Shall we refine it?",
+          "{k} of your top {t} still await their place.",
+          "{k} boxes left. A pleasant task.",
+          "Your top {t}, {n}% arranged.",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. From here we merely polish.",
+          "Every box is filled. What remains is nuance.",
+        ],
+        climb: [
+          "{w}, from #{a} to #{b}. An overdue reappraisal.",
+          "{w} ascends to #{b}. Discerning.",
+          "A rise from #{a} to #{b} for {w}. Interesting.",
+        ],
+        overtake: [
+          "{w} now ranks above {l}. A refined distinction.",
+          "{w} over {l}. Not the obvious call, and all the better.",
+          "{l} yields to {w} on your ladder.",
+        ],
+        gapAgree: [
+          "{w} at #{a}, {l} at #{b}. Your taste is consistent.",
+          "{g} places between them, and you confirm it.",
+          "#{a} over #{b}. Just as your ladder had it.",
+        ],
+        gapSurprise: [
+          "{l} stood {g} places above {w}. A revision, then.",
+          "#{a} over #{b}. You see what the ladder missed.",
+          "{w} at #{a}, {l} at #{b}, and yet. Revising.",
+        ],
+        impactUp: [
+          "{w} graces {n} of your top picks. They rise a touch.",
+          "{n} of your top picks feature {w}. A little lift for them.",
+        ],
+        impactDown: [
+          "{l} features in {n} of your top picks. They ease down a touch.",
+          "{n} of your top picks lean on {l}. Tempering them slightly.",
+        ],
+        holds: [
+          "{w} keeps #{b}. Deservedly.",
+          "#{b} remains {w}'s.",
+        ],
+        favWin: [
+          "{w} lives up to the favourite star.",
+          "A favourite who earns it: {w}.",
+        ],
+        favLose: [
+          "Even a favourite yields: {w} over {l}.",
+          "The star on {l} wasn't enough against {w}.",
+        ],
+        newcomer: [
+          "{w} is a fresh discovery: {n} scenes in your library, little else to go on.",
+          "First real impression of {w}, with {n} of their scenes in your collection.",
+        ],
+        costar: [
+          "Shared scenes, and {w} is the reason to watch.",
+          "Same scenes; your eye is on {w}.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Impeccable.",
+          "{n} wins without a loss for {w}.",
+        ],
+        recordTurn: [
+          "{w} stands at {n}–{m} now.",
+          "{w}: {n} wins against {m} losses.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. Not to your taste, it seems.",
+          "{n} matchups, no wins for {l}.",
+        ],
+        revenge: [
+          "{w} answers their earlier loss to {l}.",
+          "Last time {l}; this time {w}. Taste evolves.",
+        ],
+        again: [
+          "{w} over {l} once more. Consistent.",
+          "{w} again. A settled preference.",
+        ],
+        tieFar: [
+          "Level, yet #{a} and #{b} on the ladder. Drawing them together.",
+          "{w} and {l}, {g} places apart until now. Closer, then.",
+        ],
+        tieNear: [
+          "Level, as #{a} and #{b} suggested.",
+          "Evenly matched, and already side by side.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} draw a little nearer.",
+          "{w} and {l}, {g} places apart. Narrowing that.",
+        ],
+        tieCostar: [
+          "Co-stars of equal appeal. Fitting.",
+          "A partnership you can't split. Understood.",
+        ],
+        skip: [
+          "Skipped. Some comparisons resist judgement.",
+          "Passed. Another time.",
+          "No verdict. Quite all right.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit. Splendid.",
+          "My questions are exhausted. {a} answers; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} takes their place at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+          "A box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two placed at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "The first placement of the visit: {p} ✓",
+          "{p} opens the visit, placed ✓",
+        ],
+        placedRun: [
+          "{v} placed this visit. Most recently {p} ✓",
+          "{p} ✓ {v} this visit. A fine pace.",
+        ],
+        topPlaced: [
+          "Your top {n}, all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "Your ladder is {n}% composed.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. A finished collection 🎉",
+          "Every box filled 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Decisive.",
+          "{n} answers without a pause.",
+        ],
+      },
       page: {
         first: [
           "Good day. I'm Curator, and I'll offer the occasional recommendation from the cellar.",
@@ -19745,6 +21761,150 @@
       },
     },
     wit: {
+      matchup: {
+        hello: [
+          "{n}% done. The ladder awaits your wisdom.",
+          "{k} of your top {t} still have no spot. Let's fix that.",
+          "{k} empty boxes, and they won't fill themselves.",
+          "Top {t}, {n}% sorted. The rest are queueing.",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. Now we're just fussing, happily.",
+          "Every box full. Further matchups are pure fine-tuning.",
+        ],
+        climb: [
+          "{w} takes the stairs two at a time: #{a} to #{b}.",
+          "From #{a} to #{b}. {w} has entered the chat.",
+          "{w} jumps to #{b}. The ladder blinks.",
+        ],
+        overtake: [
+          "{w} overtakes {l}. Mind the gap.",
+          "{w} slips past {l}. Smooth.",
+          "{l} has been overtaken. By {w}, specifically.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. The ladder nods along.",
+          "{g} places apart, and you agree. Tidy.",
+          "#{a} beats #{b}. As foretold by the ladder.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead. Was.",
+          "#{a} over #{b}. The ladder takes notes.",
+          "{w} at #{a}, beating #{b}. Plot twist.",
+        ],
+        impactUp: [
+          "{w} is in {n} of your top picks. They get a small promotion.",
+          "{n} top picks with {w} just got a bit more confident.",
+        ],
+        impactDown: [
+          "{l} is in {n} of your top picks. They'll shuffle down a step.",
+          "{n} top picks with {l} lose a little swagger.",
+        ],
+        holds: [
+          "{w} keeps #{b}. No vacancies.",
+          "#{b} stays with {w}. Comfortable there.",
+        ],
+        favWin: [
+          "{w}'s favourite star: still earning its keep.",
+          "{w} wins. The star was not decorative.",
+        ],
+        favLose: [
+          "{l} has a star; {w} has the win.",
+          "The favourite star on {l} didn't help much against {w}.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library and a mystery until now.",
+          "Fresh intel on {w}, and {n} of their scenes are sitting in your library.",
+        ],
+        costar: [
+          "Same scenes, but {w} gets the credit.",
+          "Co-stars, and {w} steals the scene.",
+        ],
+        recordClean: [
+          "{w}: {n} and 0. Undefeated.",
+          "{n} wins, zero losses. {w} is on a tear.",
+        ],
+        recordTurn: [
+          "{w} goes to {n}–{m}.",
+          "{w}: {n} wins, {m} losses. Respectable.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. Rough run.",
+          "{n} matchups, {n} losses for {l}. The pattern is showing.",
+        ],
+        revenge: [
+          "{w} settles the score with {l}.",
+          "Rematch: {w}. Last time it was {l}.",
+        ],
+        again: [
+          "{w} over {l}, again. Consistent.",
+          "{w} again. Some things don't change.",
+        ],
+        tieFar: [
+          "A tie, though #{a} and #{b} beg to differ. Moving them closer.",
+          "{w} and {l}: {g} places apart, apparently equal. Adjusting.",
+        ],
+        tieNear: [
+          "A tie. #{a} and #{b} were already chums.",
+          "Level, and the ladder had them side by side.",
+        ],
+        tieMoved: [
+          "Draw. #{a} and #{b} edge closer.",
+          "{w} and {l} were {g} apart. Less so now.",
+        ],
+        tieCostar: [
+          "A co-star tie. Diplomatic.",
+          "Two co-stars, no favourites. Very fair.",
+        ],
+        skip: [
+          "Skipped. Wise, possibly.",
+          "Pass. They'll be back.",
+          "Not this one. Next!",
+        ],
+        done: [
+          "I'm out of questions. {a} answers this visit. Splendid work.",
+          "That's the lot: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} has a home at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} down.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} down.",
+        ],
+        placedTwo: [
+          "Two for one: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First box of the visit: {p} ✓",
+          "{p} breaks the ice, placed ✓",
+        ],
+        placedRun: [
+          "{v} boxes this visit. {p} joins the club ✓",
+          "{p} ✓ That's {v} this visit. Who's counting? Me.",
+        ],
+        topPlaced: [
+          "Your top {n}: all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "{n}% done. Look at you go.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed! 🎉",
+          "Every box full. Take a bow 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Unstoppable.",
+          "{n} without a skip. Impressive.",
+        ],
+      },
       page: {
         first: [
           "Hello. I'm Curator. I'll make the occasional remark. You've been warned.",
@@ -21004,6 +23164,150 @@
       },
     },
     minimalist: {
+      matchup: {
+        hello: [
+          "{n}% done.",
+          "{k} of {t} left.",
+          "{k} to go.",
+          "Top {t}: {n}%.",
+        ],
+        helloDone: [
+          "All {t} placed.",
+          "All placed. Refining.",
+        ],
+        climb: [
+          "{w}: #{a} → #{b}.",
+          "{w} up to #{b}.",
+          "{w}, #{a} to #{b}.",
+        ],
+        overtake: [
+          "{w} above {l}.",
+          "{w} passes {l}.",
+          "{w} over {l}. Swapped.",
+        ],
+        gapAgree: [
+          "#{a} over #{b}. Expected.",
+          "{w} over {l}. As ranked.",
+          "{g} apart. Confirmed.",
+        ],
+        gapSurprise: [
+          "#{a} over #{b}. Reversed.",
+          "{l} was {g} ahead. Not now.",
+          "{w} over {l}. Flipped.",
+        ],
+        impactUp: [
+          "{n} top picks with {w}: up.",
+          "{w}: {n} picks rise.",
+        ],
+        impactDown: [
+          "{n} top picks with {l}: down.",
+          "{l}: {n} picks ease.",
+        ],
+        holds: [
+          "{w} holds #{b}.",
+          "#{b}: {w}.",
+        ],
+        favWin: [
+          "{w}. Favourite confirmed.",
+          "Starred, and wins: {w}.",
+        ],
+        favLose: [
+          "{l}, starred, loses.",
+          "{w} over favourite {l}.",
+        ],
+        newcomer: [
+          "{w}: first signal. {n} scenes here.",
+          "New on {w}. {n} scenes.",
+        ],
+        costar: [
+          "Co-stars. {w}.",
+          "Shared scenes. {w} preferred.",
+        ],
+        recordClean: [
+          "{w}: {n}–0.",
+          "{w}, {n} wins straight.",
+        ],
+        recordTurn: [
+          "{w}: {n}–{m}.",
+          "{w} now {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0–{n}.",
+          "{l}, {n} losses.",
+        ],
+        revenge: [
+          "{w} over {l}. Reversed.",
+          "{w} evens it with {l}.",
+        ],
+        again: [
+          "{w} again.",
+          "{w} over {l}. Again.",
+        ],
+        tieFar: [
+          "Even. #{a}, #{b} closer.",
+          "{w} = {l}. Was {g} apart.",
+        ],
+        tieNear: [
+          "Even. Already close.",
+          "Level. #{a}, #{b}.",
+        ],
+        tieMoved: [
+          "Even. Closer.",
+          "{w} = {l}. Gap narrows.",
+        ],
+        tieCostar: [
+          "Co-stars. Even.",
+          "Even.",
+        ],
+        skip: [
+          "Skipped.",
+          "Next.",
+          "Pass.",
+        ],
+        done: [
+          "Done. {a} answers.",
+          "No more for now. {a} answers.",
+        ],
+        placed: [
+          "{p}: #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} ✓ {k}/{t}.",
+          "{p} placed ✓",
+        ],
+        placedPlain: [
+          "{p} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} ✓ {k}/{t}.",
+        ],
+        placedTwo: [
+          "{p} ✓✓",
+          "{p} ✓✓ {k}/{t}.",
+        ],
+        placedFirst: [
+          "First: {p} ✓",
+          "{p} ✓ First.",
+        ],
+        placedRun: [
+          "{v} placed. {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Top {n} placed 🏆",
+          "{p}: top {n} complete 🏆",
+        ],
+        progress: [
+          "{n}%.",
+          "{n}% of {t}.",
+        ],
+        allPlaced: [
+          "All {t} ✓ 🎉",
+          "Done 🎉",
+        ],
+        answerStreak: [
+          "{n} straight.",
+          "{n} in a row.",
+        ],
+      },
       page: {
         first: [
           "Curator. Occasional notes.",
@@ -22245,6 +24549,150 @@
       },
     },
     detective: {
+      matchup: {
+        hello: [
+          "The case is {n}% solved.",
+          "{k} of your top {t} still unaccounted for.",
+          "{k} open cases. Let's work.",
+          "Top {t}: {n}% placed. The file's open.",
+        ],
+        helloDone: [
+          "All {t} accounted for. We're just tightening the case now.",
+          "Every box filled. Extra matchups sharpen the evidence.",
+        ],
+        climb: [
+          "{w}, #{a} to #{b}. The evidence was there all along.",
+          "{w} climbs to #{b}. I underestimated them.",
+          "From #{a} to #{b}. {w}'s case reopens.",
+        ],
+        overtake: [
+          "{w} over {l}. New evidence, new order.",
+          "{w} moves above {l}. The file is amended.",
+          "{l} loses their spot to {w}.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. The evidence holds.",
+          "{g} places apart, and your answer agrees.",
+          "#{a} over #{b}. Case consistent.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead of {w}. Back to the evidence.",
+          "#{a} over #{b}. The ladder had it wrong.",
+          "{w} at #{a} beats #{b}. A twist in the case.",
+        ],
+        impactUp: [
+          "{w} turns up in {n} of your top picks. They move up.",
+          "{n} of your top picks with {w} get a lift.",
+        ],
+        impactDown: [
+          "{l} turns up in {n} of your top picks. They slip a little.",
+          "{n} of your top picks with {l} drop a notch.",
+        ],
+        holds: [
+          "{w} holds #{b}. Solid alibi.",
+          "#{b} stays {w}'s.",
+        ],
+        favWin: [
+          "{w}'s favourite star checks out.",
+          "Starred, and the evidence backs it: {w}.",
+        ],
+        favLose: [
+          "{l} has a star, but the verdict goes to {w}.",
+          "Favourite or not, {l} loses to {w}.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, barely a lead until now.",
+          "A first real clue on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Same scenes, and {w} is the reason you'd watch.",
+          "Co-stars. The trail leads to {w}.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Clean record.",
+          "{n} wins, no losses for {w}.",
+        ],
+        recordTurn: [
+          "{w}'s record: {n}–{m}.",
+          "{w}, {n} wins and {m} losses on file.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. A pattern.",
+          "{n} losses for {l}, no wins. The evidence is mounting.",
+        ],
+        revenge: [
+          "{w} gets one back on {l}.",
+          "Last time it was {l}. Case reopened: {w}.",
+        ],
+        again: [
+          "{w} over {l}, again. Consistent testimony.",
+          "Same verdict: {w}.",
+        ],
+        tieFar: [
+          "Even, though the file had #{a} and #{b}. Moving them closer.",
+          "{w} and {l}, {g} places apart. The evidence says closer.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} were already neighbours.",
+          "Level. The file agrees.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} move closer.",
+          "{w} and {l} were {g} apart. Narrowing it.",
+        ],
+        tieCostar: [
+          "Co-stars, no clear suspect.",
+          "Shared scenes, even verdict.",
+        ],
+        skip: [
+          "Skipped. Not enough evidence.",
+          "Cold case. Moving on.",
+          "Pass. We'll come back to it.",
+        ],
+        done: [
+          "That's every lead for now. {a} answers this visit.",
+          "Case closed for now: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p}, placed at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} solved.",
+          "Case closed: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} solved.",
+        ],
+        placedTwo: [
+          "Two cases closed: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First case closed this visit: {p} ✓",
+          "{p}, placed. First of the visit ✓",
+        ],
+        placedRun: [
+          "{v} cases closed this visit. Latest: {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Your top {n}: every case closed 🏆",
+          "{p} closes your top {n} 🏆",
+        ],
+        progress: [
+          "The case is {n}% solved.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. Case closed 🎉",
+          "Every box filled 🎉",
+        ],
+        answerStreak: [
+          "{n} answers in a row. Good work.",
+          "{n} straight. The file's filling up.",
+        ],
+      },
       page: {
         first: [
           "Name's Curator. I find things. I'll leave a note when I've got a lead.",
@@ -23504,6 +25952,150 @@
       },
     },
     captain: {
+      matchup: {
+        hello: [
+          "Ladder {n}% charted.",
+          "{k} of your top {t} still to bring aboard.",
+          "{k} boxes to fill. Hoist the sails.",
+          "Top {t}, {n}% charted. Ready when you are.",
+        ],
+        helloDone: [
+          "All {t} aboard. From here we're trimming the sails.",
+          "Every box filled. Extra matchups fine-tune the course.",
+        ],
+        climb: [
+          "{w} climbs the rigging: #{a} to #{b}.",
+          "{w} up to #{b}, from #{a}. Full speed.",
+          "From #{a} to #{b}. {w} is moving up the ranks.",
+        ],
+        overtake: [
+          "{w} pulls ahead of {l}.",
+          "{w} overtakes {l} to port.",
+          "{l} falls in behind {w}.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. Steady as she goes.",
+          "{g} places apart, and on course.",
+          "#{a} over #{b}. As charted.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead. Changing course.",
+          "#{a} over #{b}. Recharting.",
+          "{w} at #{a} beats #{b}. New heading.",
+        ],
+        impactUp: [
+          "{w} sails in {n} of your top picks. They rise a little.",
+          "{n} of your top picks with {w} catch a tailwind.",
+        ],
+        impactDown: [
+          "{l} sails in {n} of your top picks. They drop a little.",
+          "{n} of your top picks with {l} hit a headwind.",
+        ],
+        holds: [
+          "{w} holds #{b}. Anchored.",
+          "#{b} stays {w}'s.",
+        ],
+        favWin: [
+          "{w} flies the favourite flag, and wins.",
+          "The favourite star on {w} holds true.",
+        ],
+        favLose: [
+          "{l} flies the favourite flag, but {w} takes it.",
+          "Favourite or not, {l} gives way to {w}.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, uncharted till now.",
+          "First bearings on {w}, with {n} of their scenes in your library.",
+        ],
+        costar: [
+          "Same ship, but {w} is at the helm for you.",
+          "Co-stars. {w} is the draw.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Unbeaten.",
+          "{n} wins, no losses for {w}.",
+        ],
+        recordTurn: [
+          "{w}'s log: {n} wins, {m} losses.",
+          "{w} now {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0 for {n}. Taking on water.",
+          "{n} losses, no wins for {l}.",
+        ],
+        revenge: [
+          "{w} turns the tide on {l}.",
+          "Last time {l}, this time {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Steady.",
+          "Same heading: {w}.",
+        ],
+        tieFar: [
+          "Even, though charted #{a} and #{b}. Bringing them closer.",
+          "{w} and {l}, {g} places apart. Closing the distance.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} already sail together.",
+          "Level, and side by side already.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} draw closer.",
+          "{w} and {l} were {g} apart. Closing in.",
+        ],
+        tieCostar: [
+          "Co-stars, even keel.",
+          "Shared scenes, level pegging.",
+        ],
+        skip: [
+          "Skipped. Onward.",
+          "Pass. Next on the horizon.",
+          "Let that one drift by.",
+        ],
+        done: [
+          "That's all for this voyage: {a} answers.",
+          "Questions done. {a} answers logged; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} anchored at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} aboard.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} aboard.",
+        ],
+        placedTwo: [
+          "Two aboard at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First aboard this visit: {p} ✓",
+          "{p}, placed. First of the voyage ✓",
+        ],
+        placedRun: [
+          "{v} placed this voyage. {p} ✓",
+          "{p} ✓ {v} this visit. Making good time.",
+        ],
+        topPlaced: [
+          "Your top {n}, all aboard 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "{n}% charted.",
+          "{n}% of your top {t} aboard.",
+        ],
+        allPlaced: [
+          "All {t} aboard! 🎉",
+          "Every box filled. Land ho 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Full steam.",
+          "{n} answers, no skips. Shipshape.",
+        ],
+      },
       page: {
         first: [
           "Curator, at the helm. I'll log the odd note here as we go.",
@@ -24763,6 +27355,150 @@
       },
     },
     butler: {
+      matchup: {
+        hello: [
+          "Your ladder is {n}% in order.",
+          "{k} of your top {t} still await a place, if I may.",
+          "{k} boxes to fill, at your convenience.",
+          "Your top {t}, {n}% arranged.",
+        ],
+        helloDone: [
+          "All {t} are placed. Further answers merely refine the order.",
+          "Every box is filled. I shall tidy the order as you wish.",
+        ],
+        climb: [
+          "{w} rises from #{a} to #{b}. Duly noted.",
+          "If I may, {w} now stands at #{b}, up from #{a}.",
+          "{w}, #{a} to #{b}. Moved accordingly.",
+        ],
+        overtake: [
+          "{w} now precedes {l}.",
+          "I've placed {w} above {l}.",
+          "{l} steps aside for {w}.",
+        ],
+        gapAgree: [
+          "{w} at #{a}, {l} at #{b}. Quite in order.",
+          "{g} places apart, and you concur.",
+          "#{a} over #{b}, as arranged.",
+        ],
+        gapSurprise: [
+          "{l} stood {g} places above {w}. I'll rearrange.",
+          "#{a} over #{b}. I had them the other way, my apologies.",
+          "{w} at #{a}, {l} at #{b}. Reordering.",
+        ],
+        impactUp: [
+          "{w} appears in {n} of your top picks. I'll bring them forward a little.",
+          "{n} of your top picks feature {w}. Raising them slightly.",
+        ],
+        impactDown: [
+          "{l} appears in {n} of your top picks. I'll set them back a little.",
+          "{n} of your top picks feature {l}. Lowering them slightly.",
+        ],
+        holds: [
+          "{w} remains at #{b}.",
+          "#{b} stays with {w}.",
+        ],
+        favWin: [
+          "{w}'s favourite star is well placed.",
+          "A favourite who wins: {w}.",
+        ],
+        favLose: [
+          "{l} is a favourite, but {w} carries it.",
+          "Favourite or not, {l} yields to {w}.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, and little to go on until now.",
+          "First proper word on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Shared scenes, and {w} is the attraction.",
+          "Co-stars, with {w} preferred.",
+        ],
+        recordClean: [
+          "{w}: {n} wins, no losses.",
+          "{w} stands at {n}–0.",
+        ],
+        recordTurn: [
+          "{w} stands at {n}–{m}.",
+          "{w}: {n} wins, {m} losses.",
+        ],
+        recordSlide: [
+          "{l}: 0 for {n}. I'll lower them accordingly.",
+          "{n} losses for {l}, and no wins.",
+        ],
+        revenge: [
+          "{w} returns the favour to {l}.",
+          "Last time it was {l}. Now {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Consistent.",
+          "{w} once more.",
+        ],
+        tieFar: [
+          "Even. I'll move #{a} and #{b} closer together.",
+          "{w} and {l}, {g} places apart. Bringing them nearer.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} were already neighbours.",
+          "Level, as arranged.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} move a little closer.",
+          "{w} and {l} were {g} apart. Narrowing that.",
+        ],
+        tieCostar: [
+          "Co-stars, equally welcome.",
+          "Shared scenes, no preference. Very good.",
+        ],
+        skip: [
+          "Skipped. Very good.",
+          "As you wish. Next.",
+          "Passed over.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit, thank you.",
+          "No more questions. {a} answers; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p}, placed at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two placed at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "The first placement of the visit: {p} ✓",
+          "{p}, placed. The first of the visit ✓",
+        ],
+        placedRun: [
+          "{v} placed this visit. Most recently, {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Your top {n}, all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "Your ladder is {n}% in order.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed 🎉",
+          "Every box filled. Your ladder is in order 🎉",
+        ],
+        answerStreak: [
+          "{n} answers in a row. Most efficient.",
+          "{n} without a skip.",
+        ],
+      },
       page: {
         first: [
           "Good day. I'm Curator. I shall leave the occasional note, if I may.",
@@ -26025,7 +28761,7 @@
   let chatVoiceClassic = null;
   let chatVoiceActive = null;
   function chatVoiceTables() {
-    return { page: PAGE_CHAT_LINES, joined: PAGE_CHAT_JOINED, clauses: PAGE_CHAT_CLAUSES, lines: RANKING_LINES, kickers: RANKING_KICKERS, wrap: RANKING_WRAP, facts: RANKING_FACTS };
+    return { page: PAGE_CHAT_LINES, joined: PAGE_CHAT_JOINED, clauses: PAGE_CHAT_CLAUSES, lines: RANKING_LINES, kickers: RANKING_KICKERS, wrap: RANKING_WRAP, facts: RANKING_FACTS, matchup: MATCHUP_CHAT };
   }
   function applyChatVoice(name) {
     const voice = Object.hasOwn(CHAT_VOICES, name) ? name : CHAT_VOICE_DEFAULT;

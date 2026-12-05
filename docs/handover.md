@@ -26,6 +26,16 @@ resident RPC conversion is off the table (disproven — no residency in Stash's
 
 ## Current state
 
+Performer matchups (Curate) are migration 0057 (`performer_matchup`) and
+`core/performermatchup.go`. Answers enter performer priors through a bounded
+Bradley–Terry fit anchored on learned identity (Go `matchupOffsets`, Python
+`_matchup_offsets`), and co-star answers reduce the loser's credit for shared
+scenes (`coStarShare` / `_co_star_share`); both sides must agree. The matchup
+experiment was first applied as 0056 before main took that number, so
+`movedMigrations` in `core/migrations.go` renumbers that exact record to 57 when
+its checksum matches. `scripts/eval_matchups.py` compares a model built from a
+backup with and without the answers.
+
 Pair picks have been retired (`docs/decisions/005-retire-pair-picks.md`). The
 Curate Pick tab, its three operations and the pick label conversion are gone.
 Applied migrations and answered pick rows are preserved as history, and the

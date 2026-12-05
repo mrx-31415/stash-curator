@@ -50,7 +50,7 @@ you choose: a tag, performer, or studio on a larger share of the scenes you watc
 than of your library counts in its favour, and a common one you keep passing over
 counts against it. Lift is shrunk for those with few watched or expected scenes, and
 it adds a small amount of evidence next to outcomes. Your Tag sentiment answers, Why
-these? reasons, and Stash performer and studio favourites and ratings still apply on
+these? reasons, Performer matchup answers, and Stash performer and studio favourites and ratings still apply on
 top.
 
 **Current Fit** is how suitable the item is right now. It starts from Appeal and

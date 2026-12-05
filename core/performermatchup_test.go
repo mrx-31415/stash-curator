@@ -1,0 +1,130 @@
+package main
+
+import (
+	"math"
+	"testing"
+)
+
+// Mirrors test_matchup_fit_weighs_opponents_ties_and_chains.
+func TestMatchupFitWeighsOpponentsTiesAndChains(t *testing.T) {
+	win := func(a, b string) matchupAnswer { return matchupAnswer{a, b, 1} }
+	// One answer between even performers is a moderate, symmetric step.
+	even := matchupOffsets([]matchupAnswer{win("a", "b")}, nil)
+	if even["a"] < 0.03 || even["a"] > 0.04 || math.Abs(even["a"]+even["b"]) > 1e-12 {
+		t.Fatalf("even answer = %v", even)
+	}
+	// An upset (beating someone valued much higher) moves more than a
+	// foregone answer (beating someone valued much lower).
+	upset := matchupOffsets([]matchupAnswer{win("a", "b")}, map[string]float64{"b": 0.3})
+	foregone := matchupOffsets([]matchupAnswer{win("a", "b")}, map[string]float64{"a": 0.3})
+	if !(upset["a"] > 2*even["a"] && foregone["a"] < even["a"]/2) {
+		t.Fatalf("upset %v, foregone %v", upset, foregone)
+	}
+	// A tie barely moves two performers already close, and pulls together
+	// two the ladder puts far apart.
+	close := matchupOffsets([]matchupAnswer{{"a", "b", 0.5}}, map[string]float64{"a": 0.01})
+	far := matchupOffsets([]matchupAnswer{{"a", "b", 0.5}}, map[string]float64{"a": 0.3})
+	if !(math.Abs(close["a"]) < 0.005 && far["a"] < -0.03 && far["b"] > 0.03) {
+		t.Fatalf("close tie = %v, far tie = %v", close, far)
+	}
+	// Two wins and a tie against someone far lower narrow the gap (what such
+	// answers say) but keep the order.
+	mixed := matchupOffsets([]matchupAnswer{win("a", "b"), win("a", "b"), {"a", "b", 0.5}}, map[string]float64{"a": 0.5})
+	if gap := 0.5 + mixed["a"] - mixed["b"]; !(gap < 0.5 && gap > 0.2) {
+		t.Fatalf("wins and a tie = %v", mixed)
+	}
+	// Chains: A > B and B > C put A above C without asking.
+	chain := matchupOffsets([]matchupAnswer{win("a", "b"), win("b", "c")}, nil)
+	if !(chain["a"] > chain["b"] && chain["b"] > chain["c"]) {
+		t.Fatalf("chain = %v", chain)
+	}
+	// Bounded however many answers agree.
+	var many []matchupAnswer
+	for i := 0; i < 100; i++ {
+		many = append(many, win("a", "b"))
+	}
+	if bounded := matchupOffsets(many, map[string]float64{"b": 1}); bounded["a"] > performerMatchupBound {
+		t.Fatalf("unbounded = %v", bounded)
+	}
+}
+
+// A matchup answer must change the model_id, or the build reuses the
+// previous model and the answer never reaches scoring.
+func TestMatchupAnswersChangeTheEvidenceFingerprint(t *testing.T) {
+	db, _ := openTempDB(t)
+	if err := migrate(db, 1); err != nil {
+		t.Fatal(err)
+	}
+	before, err := modelEvidenceFingerprint(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO performer_matchup(left_performer_id, right_performer_id, outcome, occurred_at_ms)
+VALUES ('a', 'b', 'left', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	after, err := modelEvidenceFingerprint(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("evidence fingerprint ignores matchup answers")
+	}
+}
+
+// One answer is a moderate step and repeats firm it up toward the floor.
+// Mirrors test_co_star_share_grows_with_repeated_answers.
+func TestCoStarShareGrowsWithRepeatedAnswers(t *testing.T) {
+	for n, want := range map[float64]float64{1: 0.625, 2: 0.5, 3: 0.4375} {
+		if got := coStarShare(n); math.Abs(got-want) > 1e-12 {
+			t.Errorf("coStarShare(%v) = %v, want %v", n, got, want)
+		}
+	}
+	if coStarShare(1000) < performerMatchupLoserCredit {
+		t.Error("share fell below the floor")
+	}
+}
+
+// The ladder meter: how many decided answers the rest predict, and how many
+// orderings the answers settle (asked or implied by a chain).
+func TestMatchupConfidenceMeasures(t *testing.T) {
+	win := func(a, b string) matchupAnswer { return matchupAnswer{a, b, 1} }
+	answers := []matchupAnswer{win("a", "b"), win("b", "c"), win("a", "c"), {"c", "d", 0.5}}
+	// Held out, a>c follows from the chain a>b>c; a>b and b>c each leave
+	// the two level, so only one of the three is predicted. Ties don't count.
+	predicted, decided := matchupPredictability(answers, nil)
+	if decided != 3 || predicted != 1 {
+		t.Fatalf("predicted %d of %d", predicted, decided)
+	}
+	// Viewing that already orders them predicts the rest too.
+	predicted, _ = matchupPredictability(answers, map[string]float64{"a": 0.2, "b": 0.1, "c": 0})
+	if predicted != 3 {
+		t.Fatalf("with anchors: predicted %d of 3", predicted)
+	}
+	// A contradiction (c over a) is not predicted.
+	predicted, decided = matchupPredictability(append(answers, win("c", "a")), map[string]float64{"a": 0.2, "b": 0.1, "c": 0})
+	if decided != 4 || predicted != 3 {
+		t.Fatalf("with a contradiction: predicted %d of %d", predicted, decided)
+	}
+	if known := matchupKnownOrderings(answers); known != 3 {
+		t.Fatalf("known orderings = %d, want 3 (a>b, b>c, a>c)", known)
+	}
+	if known := matchupKnownOrderings([]matchupAnswer{win("a", "b"), win("b", "c")}); known != 3 {
+		t.Fatalf("chain known orderings = %d, want 3", known)
+	}
+}
+
+// A placed star, in many of your picks, gives way to an open performer in
+// a few: the boxes still to fill come first.
+func TestMatchupPlacedPerformersGiveWay(t *testing.T) {
+	star := matchupCandidate{reach: 0.05, confidence: performerMatchupConfidence(3), answers: 3, placed: true}
+	open := matchupCandidate{reach: 0.012, confidence: 0.2}
+	if matchupMovable(star) >= matchupMovable(open) {
+		t.Fatalf("placed star %.4f should weigh less than open performer %.4f", matchupMovable(star), matchupMovable(open))
+	}
+	unplacedStar := star
+	unplacedStar.placed = false
+	if matchupMovable(unplacedStar) <= matchupMovable(open) {
+		t.Fatalf("an unplaced star still comes first")
+	}
+}

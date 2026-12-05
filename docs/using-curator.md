@@ -337,7 +337,7 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Tag questions, Tag sentiment, and Impact. Pair picks have
+Curate brings together Tag questions, Performer matchups, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
@@ -370,6 +370,38 @@ shows your answer, what viewing points to, and when you answered. **Keep** marks
 it checked in this browser until you change it (or for 180 days), another point on
 the scale plus **Save change** replaces it, and **Clear answer** plus **Save change**
 removes it so viewing decides that tag again.
+
+### Performer matchups
+
+Performer matchups ranks the performers in your recommendations by asking which
+of two you would rather watch. Each card shows the performer's portrait, their
+current place on your ladder, a short line about how often they appear in your
+library and recommendations, and muted preview clips of their scenes (**S**, **M**
+and **L** set the clip size, as in Tag questions). Press **Pick** on a card or the
+**←** and **→** keys, **About the same** or **↓** for a tie, **Skip** or **S** to
+pass, and **Undo** or **U** to take back the last answer. Every answer is saved as
+you pick.
+
+Curator chooses pairs where an answer would change most: performers who appear
+often in For You but whose place is uncertain, including favourites you rarely
+watch, and pairs whose places are close. Pairs of co-stars are mixed in; for them,
+the loser of the answer keeps less of the credit for the scenes they share. Answered
+pairs are not asked again.
+
+The ladder beside the question (a strip above it on a narrow screen) lists every
+performer you have answered about, highest first. **Names** widens it, and **Whole**
+or **Around pair** sets how much of it shows. After each pick the ladder re-sorts,
+a chip says whether the answer was expected or moved someone, and the portraits fly
+back to their rungs. The progress strip, **N% done · your top 100 performers**, has one
+cell per performer; a cell fills a fifth per answer, and one is
+full after five answers, or from the start when your viewing already settles them.
+Curator's comments react to each pick in your chosen chat voice.
+
+Answers become a small, bounded adjustment to each performer's learned affinity,
+fitted across all your answers so that beating a strong performer counts for more
+than beating a weak one. Every five answers Curator updates recommendations, as
+with Tag questions. **Review your answers** lists your answers with **Remove**, and
+Why these? names matchups among a performer's evidence.
 
 ### Why these?
 

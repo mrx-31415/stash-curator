@@ -862,3 +862,80 @@ def test_model_build_new_arrivals_parity(
         "days_since_added": 2,
     }
     assert ordered > 0
+
+
+def _seed_co_star(sidecar: Path, *, answered: bool) -> None:
+    """p2 joins p1 in a liked, played scene; the answer says p2 is the draw."""
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.execute(
+            "INSERT INTO scene_performer(scene_id, performer_id, position)"
+            " VALUES ('old-good', 'p2', 1)"
+        )
+        if answered:
+            connection.execute(
+                "INSERT INTO performer_matchup(left_performer_id, right_performer_id, outcome,"
+                " occurred_at_ms) VALUES ('p1', 'p2', 'right', 50)"
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_co_star_answer_moves_viewing_credit_identically(binary: Path, tmp_path: Path) -> None:
+    """A co-star answer shrinks the loser's credit for the scenes they share,
+    in both builds alike; the winner keeps full credit."""
+    built = []
+    for name, answered in (("plain", False), ("py", True), ("go", True)):
+        directory = tmp_path / name
+        directory.mkdir()
+        db = directory / "curator.sqlite3"
+        make_feature_sidecar(db)
+        _seed_co_star(db, answered=answered)
+        built.append(_run_go_build(binary, db) if name == "go" else _run_python_build(db))
+    _, (py_model, py_artifact), (go_model, go_artifact) = built
+    assert go_model == py_model
+    assert artifact_tolerant_diff(go_artifact, py_artifact) == ""
+    before = _affinities_by_name(tmp_path / "plain" / "curator.sqlite3")
+    after = _affinities_by_name(tmp_path / "go" / "curator.sqlite3")
+    assert abs(after["performer:p1"]) < abs(before["performer:p1"])
+
+
+def _seed_disliked_co_star(sidecar: Path, *, answered: bool) -> None:
+    """p1 joins p2 in the disliked scene; the answer says p1 is the draw."""
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.execute(
+            "INSERT INTO scene_performer(scene_id, performer_id, position)"
+            " VALUES ('disliked', 'p1', 1)"
+        )
+        if answered:
+            connection.execute(
+                "INSERT INTO performer_matchup(left_performer_id, right_performer_id, outcome,"
+                " occurred_at_ms) VALUES ('p1', 'p2', 'left', 50)"
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_co_star_answer_keeps_the_blame_on_the_other_performer(
+    binary: Path, tmp_path: Path
+) -> None:
+    """In a scene that went badly, the performer who is not the draw keeps the
+    blame and the draw sheds most of it: losing a matchup never lifts anyone."""
+    built = []
+    for name, answered in (("plain", False), ("py", True), ("go", True)):
+        directory = tmp_path / name
+        directory.mkdir()
+        db = directory / "curator.sqlite3"
+        make_feature_sidecar(db)
+        _seed_disliked_co_star(db, answered=answered)
+        built.append(_run_go_build(binary, db) if name == "go" else _run_python_build(db))
+    _, (py_model, py_artifact), (go_model, go_artifact) = built
+    assert go_model == py_model
+    assert artifact_tolerant_diff(go_artifact, py_artifact) == ""
+    before = _affinities_by_name(tmp_path / "plain" / "curator.sqlite3")
+    after = _affinities_by_name(tmp_path / "go" / "curator.sqlite3")
+    assert after["performer:p2"] <= before["performer:p2"]
+    assert after["performer:p1"] > before["performer:p1"]

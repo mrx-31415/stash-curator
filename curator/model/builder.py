@@ -8,7 +8,7 @@ import math
 import sqlite3
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import batched
 from pathlib import Path
@@ -544,6 +544,98 @@ def _entity_dormancy_rows(
     return rows
 
 
+# A performer who wins every head-to-head matchup moves as far as a 100
+# rating; a pair answer is relative, so its confidence stays below a rating's.
+PERFORMER_MATCHUP_BOUND = 0.10
+PERFORMER_MATCHUP_MAX_CONFIDENCE = 0.60
+# Floor of the share, in scenes two performers share, that the one co-star
+# answers say is not the draw keeps of the credit for what went well (and the
+# draw of the blame for what went badly); reached only after many answers.
+PERFORMER_MATCHUP_LOSER_CREDIT = 0.25
+
+
+def _co_star_share(n: float) -> float:
+    """Share of credit kept after n net co-star answers: one tap is a moderate
+    step (0.625), two keep 0.5, many approach PERFORMER_MATCHUP_LOSER_CREDIT."""
+    return 1 - (1 - PERFORMER_MATCHUP_LOSER_CREDIT) * n / (n + 1)
+
+
+def _credit_of(
+    credit: dict[str, dict[str, tuple[float, float]]],
+    scene_id: str,
+    feature: StoredFeature,
+    outcome: float,
+) -> float:
+    """A performer feature's share of one piece of evidence from a scene shared
+    in decided co-star answers: the one who is not the draw keeps a reduced
+    share of what went well, the draw of what went badly."""
+    if feature.family != "performer_identity":
+        return 1.0
+    role = credit.get(scene_id, {}).get(feature.name.removeprefix("performer:"))
+    if role is None:
+        return 1.0
+    as_draw, as_other = role
+    if outcome > 0 and as_other > 0:
+        return _co_star_share(as_other)
+    if outcome < 0 and as_draw > 0:
+        return _co_star_share(as_draw)
+    return 1.0
+
+
+PERFORMER_MATCHUP_SCALE = 10.0
+PERFORMER_MATCHUP_RIDGE = 50.0
+PERFORMER_MATCHUP_SWEEPS = 50
+
+
+def _matchup_offsets(
+    answers: Sequence[tuple[str, str, float]], anchors: Mapping[str, float]
+) -> dict[str, float]:
+    """Bradley-Terry fit of every answer (left, right, left score) at once.
+
+    Each performer starts from their anchor (viewing, favourite and rating)
+    and gets an offset, pulled to zero by a ridge, so that P(i beats j) =
+    sigmoid(scale * (anchor_i + offset_i - anchor_j - offset_j)) explains
+    the answers: upsets move more than foregone answers, offsets travel
+    along chains, and a tie (half a win each way) pulls together two
+    performers the ladder puts far apart. Mirrors Go matchupOffsets.
+    """
+    involved: dict[str, list[int]] = {}
+    for index, (left, right, _) in enumerate(answers):
+        involved.setdefault(left, []).append(index)
+        involved.setdefault(right, []).append(index)
+    ids = sorted(involved)
+    offsets = dict.fromkeys(ids, 0.0)
+    for _ in range(PERFORMER_MATCHUP_SWEEPS):
+        for performer in ids:
+            gradient = 2 * PERFORMER_MATCHUP_RIDGE * offsets[performer]
+            curvature = 2 * PERFORMER_MATCHUP_RIDGE
+            for index in involved[performer]:
+                left, right, left_score = answers[index]
+                opponent, score = right, left_score
+                if performer == right:
+                    opponent, score = left, 1 - left_score
+                x = PERFORMER_MATCHUP_SCALE * (
+                    anchors.get(performer, 0.0)
+                    + offsets[performer]
+                    - anchors.get(opponent, 0.0)
+                    - offsets[opponent]
+                )
+                expected = 1 / (1 + math.exp(-x))
+                gradient -= PERFORMER_MATCHUP_SCALE * (score - expected)
+                curvature += (
+                    PERFORMER_MATCHUP_SCALE * PERFORMER_MATCHUP_SCALE * expected * (1 - expected)
+                )
+            offsets[performer] -= gradient / curvature
+    return {
+        performer: max(-PERFORMER_MATCHUP_BOUND, min(PERFORMER_MATCHUP_BOUND, offset))
+        for performer, offset in offsets.items()
+    }
+
+
+def _matchup_confidence(answers: float) -> float:
+    return PERFORMER_MATCHUP_MAX_CONFIDENCE * answers / (answers + 2)
+
+
 class PreferenceModelBuilder:
     def __init__(
         self,
@@ -986,16 +1078,30 @@ class PreferenceModelBuilder:
                 """
             )
         ]
+        document: dict[str, object] = {
+            "labels": payload,
+            "feedback": feedback_state,
+            "exclusions": exclusions,
+            "pruning": pruning,
+            "tag_preferences": tag_preferences,
+            "scene_reasons": scene_reasons,
+        }
+        # Matchup answers feed _performer_priors; only present answers enter,
+        # so a sidecar without any keeps its model_id.
+        matchups = [
+            tuple(row)
+            for row in self.connection.execute(
+                """
+                SELECT matchup_id, left_performer_id, right_performer_id, outcome
+                FROM performer_matchup ORDER BY matchup_id
+                """
+            )
+        ]
+        if matchups:
+            document["performer_matchups"] = matchups
         return hashlib.sha256(
             json.dumps(
-                {
-                    "labels": payload,
-                    "feedback": feedback_state,
-                    "exclusions": exclusions,
-                    "pruning": pruning,
-                    "tag_preferences": tag_preferences,
-                    "scene_reasons": scene_reasons,
-                },
+                document,
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
@@ -1195,6 +1301,7 @@ class PreferenceModelBuilder:
         absolute_label_mean: float,
     ) -> dict[str, _Affinity]:
         accumulators: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
+        credit = self._co_star_credit()
         for scene_id, label in labels.items():
             # Absolute channel only: pairwise evidence is accumulated as
             # matched pairs below, where shared features cancel by construction.
@@ -1202,15 +1309,16 @@ class PreferenceModelBuilder:
                 continue
             absolute_confidence = 1 - math.exp(-label.absolute_evidence)
             for feature in scene_features.get(scene_id, ()):
-                weight = absolute_confidence * feature.confidence * abs(feature.value)
-                accumulators[feature.feature_id].append(
-                    (
-                        scene_id,
-                        weight,
-                        (label.absolute_outcome - absolute_label_mean)
-                        * math.copysign(1, feature.value),
-                    )
+                outcome = (label.absolute_outcome - absolute_label_mean) * math.copysign(
+                    1, feature.value
                 )
+                weight = (
+                    absolute_confidence
+                    * feature.confidence
+                    * abs(feature.value)
+                    * _credit_of(credit, scene_id, feature, outcome)
+                )
+                accumulators[feature.feature_id].append((scene_id, weight, outcome))
         # Pairwise comparisons: matched winner/loser, so a feature both scenes
         # share is skipped entirely (no numerator or support contribution) —
         # only what differed between the two scenes carries information. No
@@ -1222,13 +1330,27 @@ class PreferenceModelBuilder:
             # floating-point sums that must stay byte-identical run to run.
             for feature_id in sorted(winner_features.keys() - loser_features.keys()):
                 feature = winner_features[feature_id]
-                weight = event.confidence * feature.confidence * abs(feature.value)
+                weight = (
+                    event.confidence
+                    * feature.confidence
+                    * abs(feature.value)
+                    * _credit_of(
+                        credit, event.winner_scene, feature, math.copysign(1, feature.value)
+                    )
+                )
                 accumulators[feature_id].append(
                     (event.winner_scene, weight, math.copysign(1, feature.value))
                 )
             for feature_id in sorted(loser_features.keys() - winner_features.keys()):
                 feature = loser_features[feature_id]
-                weight = event.confidence * feature.confidence * abs(feature.value)
+                weight = (
+                    event.confidence
+                    * feature.confidence
+                    * abs(feature.value)
+                    * _credit_of(
+                        credit, event.loser_scene, feature, -math.copysign(1, feature.value)
+                    )
+                )
                 accumulators[feature_id].append(
                     (event.loser_scene, weight, -math.copysign(1, feature.value))
                 )
@@ -1242,7 +1364,7 @@ class PreferenceModelBuilder:
             for feature_id, values in accumulators.items()
         }
         sibling_priors = self._sibling_priors(scene_features, supports, numerators)
-        lift = self._watch_lift(scene_features)
+        lift = self._watch_lift(scene_features, credit)
         for feature_id, (reason_support, reason_numerator) in self._scene_reason_evidence(
             scene_features
         ).items():
@@ -1334,7 +1456,9 @@ class PreferenceModelBuilder:
         return result
 
     def _watch_lift(
-        self, scene_features: dict[str, tuple[StoredFeature, ...]]
+        self,
+        scene_features: dict[str, tuple[StoredFeature, ...]],
+        credit: dict[str, dict[str, tuple[float, float]]] | None = None,
     ) -> dict[str, tuple[float, float]]:
         """Pseudo-evidence from what is chosen for watching, per tag, performer, and studio.
 
@@ -1367,27 +1491,23 @@ class PreferenceModelBuilder:
         if not watched:
             return {}
         library: dict[str, int] = defaultdict(int)
-        chosen: dict[str, int] = defaultdict(int)
+        chosen: dict[str, float] = defaultdict(float)
         family_of: dict[str, str] = {}
         for scene_id in sorted(scene_features):
+            by_id: dict[str, StoredFeature] = {}
             for feature in scene_features[scene_id]:
                 if feature.family in weights:
                     family_of[feature.feature_id] = feature.family
-            for feature_id in sorted(
-                {
-                    feature.feature_id
-                    for feature in scene_features[scene_id]
-                    if feature.family in weights
-                }
-            ):
+                    by_id.setdefault(feature.feature_id, feature)
+            for feature_id in sorted(by_id):
                 library[feature_id] += 1
                 if scene_id in watched:
-                    chosen[feature_id] += 1
+                    chosen[feature_id] += _credit_of(credit or {}, scene_id, by_id[feature_id], 1.0)
         total, watched_count = len(scene_features), len(watched)
         terms: dict[str, tuple[float, float]] = {}
         for feature_id in sorted(library):
             base = library[feature_id] / total
-            with_tag = chosen.get(feature_id, 0)
+            with_tag = chosen.get(feature_id, 0.0)
             lift = math.log(((with_tag + k * base) / (watched_count + k)) / base)
             mass = max(float(with_tag), watched_count * base)
             pseudo = weights[family_of[feature_id]] * mass / (mass + k)
@@ -1586,7 +1706,14 @@ class PreferenceModelBuilder:
         }
         recent_context = self._recent_context(reference_at_ms, vectors)
         eligibility = self._eligibility(reference_at_ms)
-        performer_priors = self._performer_priors()
+        performer_priors = self._performer_priors(
+            {
+                performer: value
+                for performer, (value, _) in self._identity_affinity(
+                    scene_features, affinities
+                ).items()
+            }
+        )
         studio_priors = self._studio_priors()
         studio_names = {
             str(row["studio_id"]): str(row["name"] or "")
@@ -2054,7 +2181,8 @@ class PreferenceModelBuilder:
         result dict is already the production format.
         """
         identity_affinity = self._identity_affinity(scene_features, affinities)
-        for performer_id, prior in self._performer_priors().items():
+        learned = {performer: value for performer, (value, _) in identity_affinity.items()}
+        for performer_id, prior in self._performer_priors(learned).items():
             value, confidence = identity_affinity.get(performer_id, (0.0, 0.0))
             identity_affinity[performer_id] = (
                 value + prior.value,
@@ -2077,7 +2205,10 @@ class PreferenceModelBuilder:
         )
         return cast(dict[str, dict[str, object]], response)
 
-    def _performer_priors(self) -> dict[str, _Prior]:
+    def _performer_priors(self, learned: Mapping[str, float] | None = None) -> dict[str, _Prior]:
+        """Favourite and rating, plus matchup offsets fitted on top of them and
+        the learned identity values (affinity x confidence)."""
+        answers = self._matchup_answers()
         result: dict[str, _Prior] = {}
         for row in self.connection.execute(
             "SELECT performer_id, favorite, rating100 FROM source_performer"
@@ -2092,7 +2223,74 @@ class PreferenceModelBuilder:
                 prior,
                 0.90 if row["favorite"] else 0.75 if row["rating100"] is not None else 0.0,
             )
+        if not answers:
+            return result
+        counts: dict[str, float] = {}
+        for left, right, _ in answers:
+            counts[left] = counts.get(left, 0.0) + 1
+            counts[right] = counts.get(right, 0.0) + 1
+        learned = learned or {}
+        anchors = {
+            performer: learned.get(performer, 0.0)
+            + (result[performer].value if performer in result else 0.0)
+            for performer in counts
+        }
+        offsets = _matchup_offsets(answers, anchors)
+        for performer in sorted(counts):
+            if performer not in result:
+                continue
+            base = result[performer]
+            result[performer] = _Prior(
+                base.value + offsets[performer],
+                max(base.confidence, _matchup_confidence(counts[performer])),
+            )
         return result
+
+    def _co_star_credit(self) -> dict[str, dict[str, tuple[float, float]]]:
+        """scene -> performer -> (net answers as the draw, net answers as not the
+        draw) for the scenes two performers in decided co-star answers share.
+        Answers on a pair net out; ties change nothing."""
+        net: dict[tuple[str, str], float] = defaultdict(float)
+        for row in self.connection.execute(
+            "SELECT left_performer_id, right_performer_id, outcome FROM performer_matchup"
+        ):
+            if row["outcome"] == "tie":
+                continue
+            left, right = str(row["left_performer_id"]), str(row["right_performer_id"])
+            winner = left if row["outcome"] == "left" else right
+            pair = (min(left, right), max(left, right))
+            net[pair] += 1 if winner == pair[0] else -1
+        result: dict[str, dict[str, tuple[float, float]]] = {}
+        for pair in sorted(net):
+            if net[pair] == 0:
+                continue
+            draw, other = pair if net[pair] > 0 else (pair[1], pair[0])
+            n = abs(net[pair])
+            for row in self.connection.execute(
+                """
+                SELECT a.scene_id FROM scene_performer a
+                JOIN scene_performer b ON b.scene_id = a.scene_id AND b.performer_id = ?
+                WHERE a.performer_id = ? ORDER BY a.scene_id
+                """,
+                pair,
+            ):
+                roles = result.setdefault(str(row[0]), {})
+                as_draw, as_other = roles.get(draw, (0.0, 0.0))
+                roles[draw] = (max(as_draw, n), as_other)
+                as_draw, as_other = roles.get(other, (0.0, 0.0))
+                roles[other] = (as_draw, max(as_other, n))
+        return result
+
+    def _matchup_answers(self) -> list[tuple[str, str, float]]:
+        """(left, right, left score) per answer, in the order given."""
+        left_score = {"left": 1.0, "right": 0.0, "tie": 0.5}
+        return [
+            (str(row[0]), str(row[1]), left_score[row[2]])
+            for row in self.connection.execute(
+                "SELECT left_performer_id, right_performer_id, outcome"
+                " FROM performer_matchup ORDER BY matchup_id"
+            )
+        ]
 
     def _studio_priors(self) -> dict[str, _Prior]:
         return {

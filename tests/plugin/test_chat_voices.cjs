@@ -5,7 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.js"), "utf8");
-const TABLES = { page: "PAGE_CHAT_LINES", joined: "PAGE_CHAT_JOINED", clauses: "PAGE_CHAT_CLAUSES", lines: "RANKING_LINES", kickers: "RANKING_KICKERS", wrap: "RANKING_WRAP", facts: "RANKING_FACTS" };
+const TABLES = { page: "PAGE_CHAT_LINES", joined: "PAGE_CHAT_JOINED", clauses: "PAGE_CHAT_CLAUSES", lines: "RANKING_LINES", kickers: "RANKING_KICKERS", wrap: "RANKING_WRAP", facts: "RANKING_FACTS", matchup: "MATCHUP_CHAT" };
 
 function literal(name) {
   const start = source.indexOf(`  const ${name} = {`);

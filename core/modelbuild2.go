@@ -153,7 +153,7 @@ func modelPerformerSimilarityScores(db dbx, featureVersion string,
 		}
 	}
 	identityPayload := jvObj()
-	priors, err := performerPriors(db)
+	priors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
 		return jvNull(), err
 	}
@@ -223,8 +223,14 @@ type modelPrior struct {
 	confidence float64
 }
 
-// performerPriors mirrors _performer_priors.
-func performerPriors(db dbx) (map[string]modelPrior, error) {
+// performerPriors mirrors _performer_priors: favourite and rating, plus the
+// matchup offsets fitted on top of them and the learned identity values.
+func performerPriors(db dbx, learned map[string]float64) (map[string]modelPrior, error) {
+	// Read before the performer query: the sidecar has one connection.
+	answers, err := readMatchupAnswers(db)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer`)
 	if err != nil {
 		return nil, err
@@ -243,6 +249,25 @@ func performerPriors(db dbx) (map[string]modelPrior, error) {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(answers) == 0 {
+		return result, nil
+	}
+	counts := matchupAnswerCounts(answers)
+	anchors := make(map[string]float64, len(counts))
+	for performerID := range counts {
+		anchors[performerID] = learned[performerID] + result[performerID].value
+	}
+	offsets := matchupOffsets(answers, anchors)
+	for _, performerID := range sortedStringKeys(counts) {
+		prior, known := result[performerID]
+		if !known {
+			continue
+		}
+		result[performerID] = modelPrior{
+			value:      prior.value + offsets[performerID],
+			confidence: math.Max(prior.confidence, performerMatchupConfidence(counts[performerID])),
+		}
 	}
 	return result, nil
 }
@@ -1175,7 +1200,7 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}
-	performerPriors, err := performerPriors(db)
+	performerPriors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}
