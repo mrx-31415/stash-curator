@@ -9,7 +9,7 @@ scenes you already have. Open **Why this?** to see why a scene appeared and corr
 the model when it gets something wrong. Connect [StashDB](https://stashdb.org)
 for optional external metadata leads scored against your local taste model.
 
-[Install](#install) · [Watch the video tour](https://mrx-31415.github.io/stash-curator/curator/#tour)
+[Install](#install) · [Watch the video tour](https://mrx-31415.github.io/stash-curator/#tour)
 
 <details open>
   <summary>Animated tour (show or hide)</summary>
@@ -18,7 +18,7 @@ for optional external metadata leads scored against your local taste model.
   </p>
 </details>
 
-<p align="center">The animated tour uses fictional metadata and <a href="https://mrx-31415.github.io/stash-curator/curator/#tour">credited Blender film clips</a>; no personal library appears. <a href="https://mrx-31415.github.io/stash-curator/curator/#tour">Watch with playback controls</a>.</p>
+<p align="center">The animated tour uses fictional metadata and <a href="https://mrx-31415.github.io/stash-curator/#tour">credited Blender film clips</a>; no personal library appears. <a href="https://mrx-31415.github.io/stash-curator/#tour">Watch with playback controls</a>.</p>
 
 ## Install
 
@@ -41,21 +41,13 @@ Once the model is ready, start with **Recommendations → For You**. Open **Why 
 to inspect a suggestion, and use thumbs up/down or **Curate → Tag questions** to teach
 Curator your preferences. Feedback affects rankings after a model update.
 
-## Auto Seek
+## Companion plugins
 
-**Stop scrubbing. Skip to the part you want.** Auto Seek is a separate plugin from the
-same plugin source. It finds where the action starts in each scene and skips there, and
-maps every act across the scene on a timeline under the player.
-[Site and guide](https://mrx-31415.github.io/stash-auto-seek/) ·
-[Source](https://github.com/mrx-31415/stash-auto-seek)
-
-## Incognito
-
-**Watch without a trace.** Incognito is a small plugin from the same plugin source. It
-adds a switch to Stash's navbar. While it is on, this browser records no plays: Stash
-saves no resume point, play count or history, and Curator learns nothing from what
-you watch. Curator is optional. [Details](docs/privacy.md#choosing-which-viewing-counts) ·
-[Source](https://github.com/mrx-31415/stash-incognito)
+The same author makes [Auto Seek](https://github.com/mrx-31415/stash-auto-seek), which
+skips to where the action starts and maps every act in a scene, and
+[Incognito](https://github.com/mrx-31415/stash-incognito), which pauses play history
+in one browser ([how it works with Curator](docs/privacy.md#choosing-which-viewing-counts)).
+Each has its own repository and works without Curator.
 
 ## Explore Curator
 
