@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.62.0](https://github.com/mrx-31415/stash-curator/compare/v0.61.0...v0.62.0) (2026-12-05)
+
+
+### Features
+
+* add Performer matchups to Curate ([#513](https://github.com/mrx-31415/stash-curator/issues/513)) ([09e33e9](https://github.com/mrx-31415/stash-curator/commit/09e33e9eb1d4f9f1568563ac597fd39c54b15243))
+* hide Find dismissals for good and drop Not now from Find ([#512](https://github.com/mrx-31415/stash-curator/issues/512)) ([82b33af](https://github.com/mrx-31415/stash-curator/commit/82b33af70170351ebceb69aac0520841256d179c))
+
+
+### Bug Fixes
+
+* keep working when a newer Curator has migrated the database ([#509](https://github.com/mrx-31415/stash-curator/issues/509)) ([65aab6c](https://github.com/mrx-31415/stash-curator/commit/65aab6cde29856f23b3d012af72c8ee3e865f063))
+
+
+### Performance Improvements
+
+* reuse in-memory content features when publishing a model ([#511](https://github.com/mrx-31415/stash-curator/issues/511)) ([216a644](https://github.com/mrx-31415/stash-curator/commit/216a6449b2603c58cec63239d884befdae4653da))
+
 ## [0.61.0](https://github.com/mrx-31415/stash-curator/compare/v0.60.0...v0.61.0) (2026-12-02)
 
 
