@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.62.1](https://github.com/mrx-31415/stash-curator/compare/v0.62.0...v0.62.1) (2026-12-05)
+
+
+### Documentation
+
+* make the site and README about Curator now that Auto Seek has its own home ([#515](https://github.com/mrx-31415/stash-curator/issues/515)) ([d7b3b58](https://github.com/mrx-31415/stash-curator/commit/d7b3b587b8007159353d85c84b2453d20094a03c))
+
 ## [0.62.0](https://github.com/mrx-31415/stash-curator/compare/v0.61.0...v0.62.0) (2026-12-05)
 
 
