@@ -349,6 +349,11 @@ func matchupMovable(c matchupCandidate) float64 {
 	return worth
 }
 
+// performerMatchupFocusCostarBonus: for an asked-for performer, a co-star
+// opponent counts this much more than an equally close stranger (the shared
+// scene makes the question concrete).
+const performerMatchupFocusCostarBonus = 1.5
+
 // performerMatchupUntestedFavorite: below this viewing confidence a Stash
 // favourite is flagged as one you've rarely watched.
 const performerMatchupUntestedFavorite = 0.5
@@ -377,6 +382,10 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 			excluded[id.asString()] = true
 		}
 	}
+	// focus_performer_id: "Match up a performer" asks for a pair with this
+	// performer first, even one outside For You or already shown.
+	focusID := strings.TrimSpace(pythonStrOrEmpty(args.get("focus_performer_id")))
+	delete(excluded, focusID)
 	db, err := openAPISidecar(pluginDir, payload, settings)
 	if err != nil {
 		return jvNull(), err
@@ -603,6 +612,65 @@ GROUP BY sp.performer_id`)
 		}
 		return worth
 	}
+	// addFocusPair puts the asked-for performer against the opponent whose
+	// estimate is closest (so the answer is not foregone), co-stars first,
+	// then the performers For You leans on most. Pairs already answered are
+	// left out.
+	addFocusPair := func(id string) error {
+		f := candidate(id)
+		var opponents []string
+		for _, c := range costars {
+			if c.a == id {
+				opponents = append(opponents, c.b)
+			} else if c.b == id {
+				opponents = append(opponents, c.a)
+			}
+		}
+		sort.Strings(opponents)
+		costarCount := len(opponents)
+		for _, other := range sortedStringKeys(members) {
+			opponents = append(opponents, other)
+		}
+		type scored struct {
+			id     string
+			worth  float64
+			costar bool
+		}
+		var scoredOpponents []scored
+		seen := map[string]bool{}
+		for i, other := range opponents {
+			if other == id || seen[other] || excluded[other] || answeredPairs[pairKey(id, other)] {
+				continue
+			}
+			seen[other] = true
+			o := candidate(other)
+			if o.library < 1 {
+				continue
+			}
+			ambiguity := 1 / (1 + mathAbs(f.value-o.value)/performerMatchupCloseness)
+			worth := ambiguity * (1 + movable(o))
+			if i < costarCount {
+				worth *= performerMatchupFocusCostarBonus
+			}
+			scoredOpponents = append(scoredOpponents, scored{other, worth, i < costarCount})
+		}
+		sort.SliceStable(scoredOpponents, func(i, j int) bool { return scoredOpponents[i].worth > scoredOpponents[j].worth })
+		// The first opponent where both sides have scenes of their own.
+		for _, o := range scoredOpponents {
+			kind, context, shared := "cross", "", 0
+			if c := costars[pairKey(id, o.id)]; o.costar && c != nil {
+				kind, context, shared = "costar", c.context, c.shared
+			}
+			before := len(pairs.arr)
+			if err := add(f, candidate(o.id), kind, context, shared, o.worth); err != nil {
+				return err
+			}
+			if len(pairs.arr) > before {
+				return nil
+			}
+		}
+		return nil
+	}
 	type rankedPair struct {
 		a, b    matchupCandidate
 		kind    string
@@ -668,6 +736,11 @@ GROUP BY sp.performer_id`)
 	// Alternate kinds, co-star first: cross pairs reach more but would use
 	// up the performers co-star pairs need, and a co-star answer is the
 	// firmer one (it also moves the shared scenes' credit).
+	if focusID != "" {
+		if err := addFocusPair(focusID); err != nil {
+			return jvNull(), err
+		}
+	}
 	queues := map[string][]rankedPair{}
 	for _, r := range ranked {
 		queues[r.kind] = append(queues[r.kind], r)

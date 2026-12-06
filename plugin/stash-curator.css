@@ -4626,10 +4626,23 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 }
 
 .curator-matchup-face {
+  position: relative;
   width: 100%;
   aspect-ratio: 3 / 4;
   flex: none;
   border-radius: 8px;
+}
+
+/* A tag card's looping marker preview fades in over its still. */
+.curator-ladder-portrait img.is-motion {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.curator-ladder-portrait img.is-motion.is-ready {
+  opacity: 1;
 }
 
 .curator-matchup-face.is-away {
@@ -4660,6 +4673,17 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   gap: 0.5rem;
   min-height: 44px;
   font-weight: 600;
+}
+
+.curator-matchup-pick-face,
+.curator-matchup-pick-rank {
+  display: none;
+}
+
+.curator-matchup-pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .curator-matchup-key {
@@ -9250,6 +9274,166 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   }
 }
 
+/* Tag ladder tools (pilot): ask about a tag, and the "not for me" line. */
+.curator-tag-ladder-tools{display:grid;gap:8px;margin-top:12px}
+.curator-tag-line-list{list-style:none;margin:0;padding:0;display:grid;gap:2px;max-height:420px;overflow:auto}
+.curator-tag-line-list button{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:4px;color:inherit;padding:3px 8px}
+.curator-tag-line-list button:hover,.curator-tag-line-list button:focus-visible{border-color:rgba(255,255,255,.25)}
+.curator-tag-line-list small{opacity:.6;font-variant-numeric:tabular-nums}
+.curator-tag-line-list li.is-below button{color:#e5675c}
+.curator-tag-line-mark{border-top:2px solid #e5675c;color:#e5675c;font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;padding:2px 8px}
+.curator-ladder-rung.is-below .curator-ladder-name{color:#e5675c}
+.curator-ladder-rung.is-below .curator-ladder-portrait{filter:grayscale(.8) brightness(.8)}
+.curator-tag-line-list li.is-unsure button{color:#e5a19a}
+.curator-tag-line-unsure{font-style:normal;font-size:.7rem;opacity:.75;margin-left:auto;padding:0 6px;white-space:nowrap}
+.curator-ladder-rung.is-below.is-unsure .curator-ladder-name{color:#e5a19a}
+.curator-ladder-rung.is-below.is-unsure .curator-ladder-portrait{filter:grayscale(.4) brightness(.9)}
+
+/* Tag matchups: "doesn't matter to me". */
+.curator-matchup-ignore,
+.curator-tag-line-skip {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--bs-secondary-color, #8a94a6);
+  font-size: 0.78rem;
+  text-decoration: underline dotted;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.curator-matchup-ignore:hover,
+.curator-tag-line-skip:hover { color: inherit; }
+.curator-tag-line-list li { display: flex; align-items: center; gap: 0.5rem; }
+.curator-tag-line-list li > button:first-child { flex: 1; }
+.curator-tag-line-skip { opacity: 0; }
+.curator-tag-line-list li:hover .curator-tag-line-skip,
+.curator-tag-line-skip:focus-visible { opacity: 1; }
+@media (hover: none) { .curator-tag-line-skip { opacity: 1; } }
+.curator-tag-skipped { margin-top: 0.5rem; }
+.curator-tag-skipped summary { cursor: pointer; width: fit-content; }
+.curator-tag-skipped-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.curator-tag-skipped-back { margin-left: 0.35rem; opacity: 0.6; font-size: 0.75em; }
+.curator-tag-line-list button { align-items: baseline; }
+.curator-tag-line-list .curator-tag-line-rank { min-width: 2.6em; opacity: .5; }
+.curator-tag-line-name { flex: 1; }
+.curator-tag-line-here { opacity: 0 !important; color: #e5675c; white-space: nowrap; }
+.curator-tag-line-list li > button:first-child:hover .curator-tag-line-here,
+.curator-tag-line-list li > button:first-child:focus-visible .curator-tag-line-here { opacity: .9 !important; }
+.curator-matchups h3.curator-matchup-ask { font-family: var(--curator-font-ui, inherit); font-size: 1.05rem; font-weight: 600; margin: 0 0 0.6rem; text-align: center; }
+.curator-tag-skipped-chip {
+  border: 1px solid rgba(138, 148, 166, 0.4);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 0.8rem;
+  padding: 0.1rem 0.6rem;
+  cursor: pointer;
+}
+.curator-tag-skipped-chip:hover { border-color: currentColor; }
+.curator-tag-line-list .curator-tag-line-skip { width: auto; flex: none; white-space: nowrap; border: 0; padding: 0 4px; color: var(--bs-secondary-color, #8a94a6); }
+.curator-matchup-side.is-ignored { position: relative; transform: scale(0.97); }
+.curator-matchup-side.is-ignored > :not(.curator-matchup-ignored-mark) {
+  opacity: 0.35;
+  filter: grayscale(1);
+  transition: opacity 300ms, filter 300ms;
+}
+.curator-matchup-ignored-mark {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  padding: 0.4rem 1rem;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  background: rgba(16, 22, 26, 0.85);
+  color: #fff;
+  font-size: 1.15rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: curator-matchup-pop 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.curator-matchup-chip.is-ignored { background: var(--curator-text-muted); }
+.curator-matchup-ignored-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid var(--curator-text-muted);
+  border-radius: 6px;
+  background: var(--curator-surface-raised);
+}
+.curator-matchup-ignored-note > span { flex: 1 1 18rem; }
+
+/* Tag matchups: ask about a tag (fuzzy dropdown above the pair). */
+.curator-tag-ask { position: relative; flex: 0 1 18rem; min-width: 12rem; }
+.curator-tag-ask input { width: 100%; }
+.curator-tag-ask-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 22rem;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid rgba(138, 148, 166, 0.35);
+  border-radius: 8px;
+  background: var(--curator-surface-raised, #202b33);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.curator-tag-ask-options li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.curator-tag-ask-options li.is-active { background: rgba(72, 175, 240, 0.25); }
+.curator-tag-ask-options small { opacity: 0.6; white-space: nowrap; }
+.curator-tag-ask-note {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  white-space: nowrap;
+  color: var(--curator-text-muted, #8a94a6);
+}
+@container (max-width: 760px) {
+  .curator-tag-ask { flex: 1 1 100%; order: 5; min-width: 0; }
+}
+
+/* The "not for me" line on the ladder rail and strip, and on the cards. */
+.curator-ladder-line{position:absolute;left:0;right:0;height:0;border-top:2px solid #e5675c;z-index:2;pointer-events:none;transition:top 650ms cubic-bezier(.2,.8,.2,1),left 650ms cubic-bezier(.2,.8,.2,1)}
+.curator-ladder-line > span{position:absolute;right:4px;top:-1px;font-size:.65rem;font-weight:600;letter-spacing:.03em;color:#e5675c;background:var(--curator-surface,#1f262e);padding:0 4px;border-radius:0 0 4px 4px}
+.curator-ladder-strip .curator-ladder-line{top:0;bottom:0;right:auto;height:72px;width:0;border-top:0;border-left:2px solid #e5675c}
+.curator-ladder-gap.has-line{color:#e5675c}
+.curator-matchup-line-side{display:block;font-size:.8rem;font-weight:600}
+.curator-matchup-line-side.is-below{color:#e5675c}
+.curator-matchup-line-side.is-unsure{color:#e5a19a}
+.curator-matchup-line-side.is-above{color:var(--curator-text-muted);font-weight:400}
+.curator-matchup-side-actions{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+.curator-matchup-side-action{font-size:.78rem;padding:.15rem .5rem;max-width:100%;text-align:left}
+.curator-tag-ladder-tools > .curator-tag-ladder-toggle{justify-self:start;display:inline-flex;align-items:center;gap:.25rem;margin:.5rem 0}
+.curator-matchup-ignored-note.is-line{border-left-color:#e5675c}
+@media (prefers-reduced-motion: reduce){.curator-ladder-line{transition:none}}
+
+/* Phones: the name column is narrow, so the actions stack with short
+   labels and the line status is shortened. */
+.curator-narrow-text{display:none}
+@container (max-width: 760px) {
+  .curator-matchup-line-side .curator-wide-text{display:none}
+  .curator-matchup-line-side .curator-narrow-text{display:inline}
+  .curator-matchup-side-actions{flex-direction:column;align-items:stretch;gap:.25rem;margin-top:.25rem}
+  .curator-matchup-side-action{padding:.15rem .4rem;font-size:.72rem;white-space:nowrap}
+}
+
 /* Curate → Same tags */
 .curator-tag-groups { container-type: inline-size; }
 .curator-tag-groups h3 { font-family: inherit; font-size: 1rem; font-weight: 600; margin: 1rem 0 0.5rem; }
@@ -9300,4 +9484,97 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   .curator-tag-group-pick .form-control { flex-basis: 100%; max-width: none; }
   .curator-tag-group-pick > .curator-tag-group-and { display: none; }
   .curator-tag-group-filter { max-width: none; }
+}
+
+/* Phones, both matchup kinds: the cards stack, each a full-width clip in
+   its own 16:9 frame (landscape scenes, uncropped). The Pick button sits
+   over the clip's bottom corner, full-bleed, and carries who it is (the
+   portrait, the name, the rank): left for the first card, right for the
+   second, like the arrow keys. A tap anywhere on the clip picks too. The
+   ladder flights land on the button's portrait. A tag's line status and
+   actions take one short row under its clip; a performer card has none. */
+@container (max-width: 760px) {
+  .curator-matchups .curator-matchup-sides { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin: 0.5rem 0; }
+  .curator-matchups .curator-matchup-vs { display: none; }
+  .curator-matchups .curator-matchup-side {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "clips" "who";
+    grid-template-rows: auto auto;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .curator-matchups .curator-matchup-pick {
+    grid-area: clips;
+    align-self: end;
+    justify-self: start;
+    z-index: 2;
+    margin: 0.5rem;
+    max-width: calc(100% - 1rem);
+    min-height: 40px;
+    padding: 0.3rem 0.7rem 0.3rem 0.3rem;
+    justify-content: flex-start;
+    text-align: left;
+    font-size: 0.9rem;
+    line-height: 1.2;
+    color: #fff;
+    background: rgba(12, 16, 22, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  }
+  .curator-matchups .curator-matchup-pick:hover,
+  .curator-matchups .curator-matchup-pick:focus,
+  .curator-matchups .curator-matchup-pick:active { color: #fff; background: rgba(19, 106, 176, 0.85); border-color: rgba(255, 255, 255, 0.3); }
+  /* The right card mirrors the left: its button on the right, like → is. */
+  .curator-matchups .curator-matchup-slot.is-right .curator-matchup-pick {
+    justify-self: end;
+    flex-direction: row-reverse;
+    text-align: right;
+    padding: 0.3rem 0.3rem 0.3rem 0.7rem;
+  }
+  .curator-matchups .curator-matchup-pick-face {
+    display: block;
+    width: 2.4rem;
+    height: 2.4rem;
+    flex: none;
+    border-radius: 50%;
+    object-fit: cover;
+    object-position: top;
+  }
+  .curator-matchups.is-tags .curator-matchup-pick-face { object-position: center; }
+  .curator-matchups .curator-matchup-pick-face.is-away { visibility: hidden; }
+  .curator-matchups .curator-matchup-pick-rank { display: block; font-size: 0.72rem; font-weight: 500; opacity: 0.85; }
+  .curator-matchups .curator-matchup-pick-verb { display: none; }
+  /* Name, rank and portrait are on the button; what's left under a tag's
+     clip is its line status and actions, in one row. */
+  .curator-matchups .curator-matchup-name,
+  .curator-matchups .curator-matchup-rank,
+  .curator-matchups .curator-matchup-face { display: none; }
+  .curator-matchups:not(.is-tags) .curator-matchup-who { display: none; }
+  .curator-matchups .curator-matchup-who { padding: 0.4rem 0.5rem; }
+  .curator-matchups .curator-matchup-id {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.3rem 0.5rem;
+  }
+  .curator-matchups .curator-matchup-examples > * {
+    flex-basis: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 0;
+  }
+  .curator-matchups .curator-matchup-examples video { padding: 0; }
+  /* The legend is the desktop's; on a phone the boxes speak for themselves. */
+  .curator-matchups .curator-matchup-legend { display: none; }
+  .curator-matchups .curator-matchup-line-side { font-size: 0.75rem; }
+  .curator-matchups .curator-matchup-side-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+  .curator-matchups h3.curator-matchup-ask { font-size: 1rem; margin: 0.25rem 0 0; }
+  .curator-matchups .curator-matchup-layout { gap: 0.5rem; }
+  /* The clip-size control is hidden here, so a row with no chat bubble is empty. */
+  .curator-matchups .curator-matchup-row:has(.curator-matchup-row-chat.is-hidden) { display: none; }
 }

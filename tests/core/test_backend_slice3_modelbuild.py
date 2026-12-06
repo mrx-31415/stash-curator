@@ -1092,3 +1092,87 @@ def test_tag_group_counts_once_in_both_implementations(binary: Path, tmp_path: P
     finally:
         connection.close()
     assert 0.75 in declared
+
+
+def _tag_affinities(sidecar: Path, model_id: str, artifact: Path) -> dict[str, float]:
+    connection = sqlite3.connect(sidecar)
+    try:
+        feature_version = connection.execute(
+            "SELECT feature_version FROM model_version WHERE model_id=?", (model_id,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    derived = sidecar.parent / f"{sidecar.stem}-derived"
+    connection = sqlite3.connect(next(derived.glob(f"feature-{feature_version}.sqlite3")))
+    try:
+        names = dict(connection.execute("SELECT feature_id, name FROM feature_definition"))
+    finally:
+        connection.close()
+    connection = sqlite3.connect(artifact)
+    try:
+        return {
+            names[feature_id].removeprefix("tag:"): float(value)
+            for feature_id, value in connection.execute(
+                "SELECT feature_id, affinity FROM feature_affinity"
+            )
+            if names.get(feature_id, "").startswith("tag:")
+        }
+    finally:
+        connection.close()
+
+
+def test_tag_matchups_count_only_through_line_and_skips(binary: Path, tmp_path: Path) -> None:
+    """Picks alone change nothing; a "not for me" line pushes tags below it
+    down and a "doesn't matter" tag keeps half its value. Both
+    implementations agree, and the line and skips enter the model_id."""
+    picks = [("good", "bad", "left")] * 3 + [("good", "unusual", "left")]
+    variants = {
+        "base": ([], {}),
+        "picks": (picks, {}),
+        "line": (picks, {"tag_matchup_line": "good"}),
+        "skip": (picks, {"tag_matchup_skip": json.dumps(["unusual"])}),
+    }
+    built: dict[tuple[str, str], tuple[str, Path, Path]] = {}
+    for variant, (answers, meta) in variants.items():
+        for name in ("py", "go"):
+            directory = tmp_path / f"{variant}-{name}"
+            directory.mkdir()
+            sidecar = directory / "curator.sqlite3"
+            make_feature_sidecar(sidecar)
+            connection = sqlite3.connect(sidecar)
+            try:
+                connection.executemany(
+                    "INSERT INTO tag_matchup(left_tag_id, right_tag_id, outcome, occurred_at_ms)"
+                    " VALUES (?, ?, ?, ?)",
+                    [(*answer, REFERENCE_MS - 3_600_000) for answer in answers],
+                )
+                connection.executemany(
+                    "INSERT INTO application_meta(key, value) VALUES (?, ?)", meta.items()
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            model_id, artifact = (
+                _run_python_build(sidecar) if name == "py" else _run_go_build(binary, sidecar)
+            )
+            built[(variant, name)] = (model_id, artifact, sidecar)
+        (py_model, py_artifact, _), (go_model, go_artifact, _) = (
+            built[(variant, "py")],
+            built[(variant, "go")],
+        )
+        assert go_model == py_model, variant
+        assert artifact_tolerant_diff(go_artifact, py_artifact) == "", variant
+
+    def affinities(variant: str) -> dict[str, float]:
+        model_id, artifact, sidecar = built[(variant, "py")]
+        return _tag_affinities(sidecar, model_id, artifact)
+
+    base = affinities("base")
+    assert built[("picks", "py")][0] == built[("base", "py")][0]  # no line, no skip: no effect
+    line = affinities("line")
+    assert built[("line", "py")][0] != built[("base", "py")][0]
+    assert line["bad"] < base["bad"] - 0.05
+    assert line["good"] == base["good"]
+    skip = affinities("skip")
+    assert skip["unusual"] == pytest.approx(0.5 * base["unusual"])
+    assert skip["bad"] == base["bad"]

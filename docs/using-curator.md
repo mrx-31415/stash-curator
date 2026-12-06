@@ -388,6 +388,10 @@ watch, and pairs whose places are close. Pairs of co-stars are mixed in; for the
 the loser of the answer keeps less of the credit for the scenes they share. Answered
 pairs are not asked again.
 
+To ask about someone in particular, type their name in **Match up a performer** and
+choose them: the current pair is replaced by one with that performer, against a
+co-star or someone whose place on your ladder is close.
+
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
 or **Around pair** sets how much of it shows. After each pick the ladder re-sorts,

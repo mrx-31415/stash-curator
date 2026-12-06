@@ -10,7 +10,7 @@
   const { Button, ButtonGroup, Nav } = libraries.Bootstrap;
   const { NavLink, useHistory, useLocation } = libraries.ReactRouterDOM;
   const { FontAwesomeIcon } = libraries.ReactFontAwesome;
-  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
+  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
   const componentTransforms = window.StashCuratorComponentTransforms ||= {};
 
   function transformComponentProps(name, props) {
@@ -252,6 +252,12 @@
       label: "Performer matchups",
       icon: faUser,
       description: "Pick who you would rather watch, for performers Curator is unsure about.",
+    },
+    {
+      value: "tag-matchups",
+      label: "Tag matchups",
+      icon: faBalanceScale,
+      description: "Rank the tags that shape your picks, two at a time, and mark where “not for me” starts.",
     },
     {
       value: "same_tags",
@@ -2810,16 +2816,305 @@
   const MATCHUP_FLY_MS = 650;
   const MATCHUP_SETTLE_MS = 650;
   const MATCHUP_LADDER_KEY = "curator.matchupLadder";
+  // Each kind remembers its own ladder view (performers keep the old key).
+  function matchupLadderKey(kind) {
+    return kind === MATCHUP_KINDS.tags ? `${MATCHUP_LADDER_KEY}.tags` : MATCHUP_LADDER_KEY;
+  }
+  // What a matchup page asks about. The page works in performer_id terms;
+  // tag matchups (a pilot) map their tag_id onto it at the edge, here, and
+  // carry each tag's still (tags have no pictures of their own).
+  const matchupTagStills = new Map();
+  const matchupTagMotion = new Map();
+  // A rung below the "not for me" line that the picks have not settled yet.
+  function tagLineUnsure(rung) {
+    return Boolean(rung && rung.below_line && Number(rung.below_sure ?? 1) < 0.5);
+  }
+
+  function asMatchupShape(value) {
+    if (Array.isArray(value)) return value.map(asMatchupShape);
+    if (!value || typeof value !== "object") return value;
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key === "tag_id" ? "performer_id" : key] = asMatchupShape(item);
+    if (out.performer_id != null && out.portrait) matchupTagStills.set(String(out.performer_id), out.portrait);
+    if (out.performer_id != null && out.portrait_motion) matchupTagMotion.set(String(out.performer_id), out.portrait_motion);
+    return out;
+  }
+  const tagOperation = (args) => operation(args).then(asMatchupShape);
+  // A tag or performer asked for by name ("Match up…"), sent with the next
+  // fetch only.
+  let matchupFocus = "";
+
+  // How well a tag name matches what was typed: whole name, then start of
+  // the name, start of a word, anywhere, every word somewhere, and last the
+  // letters in order ("bmn" finds Black Man). Null when it doesn't match.
+  function fuzzyTagScore(name, query) {
+    const n = name.toLowerCase();
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    if (n === q) return 1000;
+    if (n.startsWith(q)) return 800 - n.length;
+    if (n.split(/[\s/()-]+/).some((word) => word.startsWith(q))) return 600 - n.length;
+    if (n.includes(q)) return 400 - n.length;
+    const words = q.split(/\s+/).filter(Boolean);
+    if (words.length > 1 && words.every((word) => n.includes(word))) return 300 - n.length;
+    let at = -1;
+    let gaps = 0;
+    for (const ch of q.replace(/\s+/g, "")) {
+      const next = n.indexOf(ch, at + 1);
+      if (next < 0) return null;
+      if (at >= 0) gaps += next - at - 1;
+      at = next;
+    }
+    return 200 - gaps - n.length / 10;
+  }
+
+  // Match up…: type a tag or performer, pick from the list, and the current
+  // pair is replaced by one with it.
+  function MatchupAskBox({ onAsk, skipped }) {
+    const kind = React.useContext(MatchupKindContext);
+    const [tags, setTags] = React.useState(null);
+    const [query, setQuery] = React.useState("");
+    const [open, setOpen] = React.useState(false);
+    const [active, setActive] = React.useState(0);
+    const [note, setNote] = React.useState("");
+    const [asking, setAsking] = React.useState(false);
+    React.useEffect(() => {
+      let current = true;
+      kind.askOptions()
+        .then((options) => { if (current) setTags(options); })
+        .catch(() => { if (current) setTags([]); });
+      return () => { current = false; };
+    }, [kind]);
+    const off = new Set((skipped || []).map((tag) => String(tag.performer_id)));
+    const matches = React.useMemo(() => {
+      if (!tags || !query.trim()) return [];
+      return tags
+        .map((tag) => ({ tag, score: fuzzyTagScore(tag.name, query) }))
+        .filter((item) => item.score !== null)
+        .sort((a, b) => b.score - a.score || b.tag.scenes - a.tag.scenes)
+        .slice(0, 10)
+        .map((item) => item.tag);
+    }, [tags, query]);
+    async function choose(tag) {
+      if (!tag || asking) return;
+      setQuery("");
+      setOpen(false);
+      setAsking(true);
+      setNote(`Finding a matchup for ${tag.name}…`);
+      try {
+        setNote(await onAsk(tag));
+      } finally {
+        setAsking(false);
+      }
+    }
+    function onKeyDown(event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setOpen(true);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setActive((index) => (matches.length ? (index + step + matches.length) % matches.length : 0));
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        choose(matches[Math.min(active, matches.length - 1)]);
+      } else if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    const listId = `curator-${kind.plural}-ask-options`;
+    const shown = open && matches.length > 0;
+    return React.createElement(
+      "div",
+      { className: "curator-tag-ask" },
+      React.createElement("input", {
+        className: "form-control form-control-sm",
+        type: "search",
+        role: "combobox",
+        "aria-label": kind.askLabel,
+        "aria-expanded": shown,
+        "aria-controls": listId,
+        "aria-autocomplete": "list",
+        "aria-activedescendant": shown ? `${listId}-${active}` : undefined,
+        placeholder: tags ? `${kind.askLabel}…` : `Loading ${kind.plural}…`,
+        disabled: asking,
+        value: query,
+        onChange: (event) => { setQuery(event.target.value); setActive(0); setOpen(true); setNote(""); },
+        onFocus: () => setOpen(true),
+        onBlur: () => setOpen(false),
+        onKeyDown,
+      }),
+      shown && React.createElement(
+        "ul",
+        { id: listId, className: "curator-tag-ask-options", role: "listbox" },
+        matches.map((tag, index) => React.createElement(
+          "li",
+          {
+            key: tag.id, id: `${listId}-${index}`, role: "option", "aria-selected": index === active,
+            className: index === active ? "is-active" : "",
+            onMouseDown: (event) => { event.preventDefault(); choose(tag); },
+            onMouseEnter: () => setActive(index),
+          },
+          React.createElement("span", null, tag.name),
+          React.createElement("small", null, [tag.person ? "person" : "", `${tag.scenes} scenes`, off.has(tag.id) ? "you don't care" : ""].filter(Boolean).join(" · "))
+        ))
+      ),
+      note && React.createElement("small", { className: "curator-tag-ask-note", role: "status" }, note)
+    );
+  }
+
+  // Tag ladder tools (pilot): tags that don't matter, and the "not for me"
+  // line. A pick says only which of two you prefer; the line says where
+  // liking ends. Click a tag to put the line right below it.
+  function TagLadderTools({ ladder, onLadder, skipped, onSkipped }) {
+    const [open, setOpen] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+    const listRef = React.useRef(null);
+    // Open at the line: it usually sits far down a long ladder.
+    React.useEffect(() => {
+      const list = listRef.current;
+      const mark = list?.querySelector(".curator-tag-line-mark");
+      if (open && list && mark) list.scrollTop = Math.max(0, mark.offsetTop - list.offsetTop - list.clientHeight / 2);
+    }, [open]);
+    async function setLine(afterId) {
+      setBusy(true);
+      try {
+        const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: afterId });
+        if (result.ladder) onLadder(result.ladder);
+      } finally {
+        setBusy(false);
+      }
+    }
+    async function setSkip(id, skip) {
+      setBusy(true);
+      try {
+        onSkipped(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip }));
+      } finally {
+        setBusy(false);
+      }
+    }
+    const hasLine = ladder.some((rung) => rung.line_after);
+    return React.createElement(
+      "section",
+      { className: "curator-tag-ladder-tools" },
+      React.createElement(Button, { size: "sm", variant: "secondary", className: "curator-tag-ladder-toggle", "aria-expanded": open, onClick: () => setOpen(!open) },
+        React.createElement(FontAwesomeIcon, { icon: faList, "aria-hidden": "true" }), " ",
+        open ? "Hide your ladder" : hasLine ? "Your whole ladder and \"not for me\" line" : "Draw your \"not for me\" line"),
+      open && React.createElement(
+        "div",
+        { className: "curator-tag-line" },
+        React.createElement("p", { className: "curator-tag-question-reason" },
+          "Your ladder, best liked first. Click the last tag you still want, and the red line goes under it: every tag below counts against a scene. You can also move it from a matchup card with \"Not for me\" or \"Still for me\". Above the line, the order is for you only; it doesn't change your recommendations."),
+        React.createElement(
+          "ol",
+          { className: "curator-tag-line-list", ref: listRef },
+          ladder.map((rung, index) => React.createElement(
+            React.Fragment,
+            { key: rung.performer_id },
+            React.createElement("li", { className: rung.below_line ? (tagLineUnsure(rung) ? "is-below is-unsure" : "is-below") : "" },
+              React.createElement("button", { type: "button", disabled: busy, onClick: () => { if (!rung.line_after) setLine(rung.performer_id); }, title: rung.line_after ? "Your line is right below this tag" : tagLineUnsure(rung) ? "Not sure yet: one or two close picks put it below your line, so it only counts a little against. A few more picks will tell." : "Line goes right below this tag" },
+                React.createElement("small", { className: "curator-tag-line-rank" }, `#${index + 1}`),
+                React.createElement("span", { className: "curator-tag-line-name" }, rung.name),
+                tagLineUnsure(rung) && React.createElement("em", { className: "curator-tag-line-unsure" }, "not sure yet"),
+                !rung.line_after && React.createElement("small", { className: "curator-tag-line-here", "aria-hidden": "true" }, "line here")),
+              React.createElement("button", { type: "button", className: "curator-tag-line-skip", disabled: busy, onClick: () => setSkip(rung.performer_id, true), title: `I don't care about ${rung.name}: take it off the ladder` }, "Don't care")),
+            rung.line_after && React.createElement("li", { className: "curator-tag-line-mark", "aria-label": "Not for me below this line" }, "Not for me below this line")
+          ))
+        ),
+        ladder.some(tagLineUnsure) && React.createElement("p", { className: "curator-tag-question-reason" },
+          React.createElement("em", null, "Not sure yet"), ": one or two close picks put the tag below your line, so it counts only a little against a scene until a few more picks confirm it."),
+        hasLine && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setLine("") }, "Remove the line")
+      ),
+      skipped.length > 0 && React.createElement(
+        "details",
+        { className: "curator-tag-skipped" },
+        React.createElement("summary", { className: "curator-tag-question-reason" },
+          `${skipped.length} ${skipped.length === 1 ? "tag" : "tags"} you don't care about`),
+        React.createElement("p", { className: "curator-tag-question-reason" }, "Each keeps half of what your viewing taught me and stays out of matchups. Click one to bring it back."),
+        React.createElement("div", { className: "curator-tag-skipped-chips" },
+          [...skipped].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((tag) => React.createElement("button", { key: tag.performer_id, type: "button", className: "curator-tag-skipped-chip", disabled: busy, onClick: () => setSkip(tag.performer_id, false), title: `Bring ${tag.name} back to the ladder` },
+            tag.name, React.createElement(FontAwesomeIcon, { icon: faRotateLeft, className: "curator-tag-skipped-back", "aria-hidden": "true" }))))
+      )
+    );
+  }
+  const MATCHUP_KINDS = {
+    performers: {
+      activity: "performer-matchups",
+      plural: "performers",
+      ladderLabel: "Your performer ladder",
+      ladderNote: "Performers you've answered about, best liked first.",
+      question: "who would you rather watch?",
+      heading: (pair) => `${pair.left.name} or ${pair.right.name}: who would you rather watch?`,
+      none: "No matchups right now. Curator has a clear enough view of every performer in your current recommendations.",
+      chat: true,
+      appliesToModel: true,
+      get: (exclude) => {
+        const focus = matchupFocus;
+        matchupFocus = "";
+        return operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: exclude, ...(focus ? { focus_performer_id: focus } : {}) });
+      },
+      submit: (left, right, outcome) => operation({ operation: "submit_performer_matchup", left_performer_id: left, right_performer_id: right, outcome }),
+      undo: (matchupId) => operation(matchupId == null ? { operation: "undo_performer_matchup" } : { operation: "undo_performer_matchup", matchup_id: matchupId }),
+      list: (limit) => operation({ operation: "list_performer_matchups", limit }),
+      portrait: (id) => `/performer/${id}/image`,
+      motion: () => "",
+      href: (id) => `/performers/${id}`,
+      fallbackName: (id) => `Performer ${id}`,
+      sideLine: (side) => matchupSideLine(side),
+      askLabel: "Match up a performer",
+      // Every performer in the library, by name.
+      askOptions: () => stashQuery("query { findPerformers(filter: { per_page: -1 }) { performers { id name scene_count } } }", {})
+        .then((data) => data.findPerformers.performers.map((performer) => ({ id: String(performer.id), name: performer.name || "", scenes: Number(performer.scene_count) || 0 }))),
+      noPair: (name) => `No matchup for ${name} right now: it needs scenes without the other performer. Here's another pair.`,
+    },
+    tags: {
+      activity: "tag-matchups",
+      plural: "tags",
+      ladderLabel: "Your tag ladder",
+      ladderNote: "Tags you've answered about, best liked first. Below the red line: not for me.",
+      question: "which one draws you more?",
+      heading: (pair) => `${pair.left.name} or ${pair.right.name}: which one draws you more?`,
+      none: "No tag matchups right now. Every tag that shapes your recommendations is placed on your ladder.",
+      chat: true,
+      appliesToModel: false,
+      get: (exclude) => {
+        const focus = matchupFocus;
+        matchupFocus = "";
+        return tagOperation({ operation: "get_tag_matchups", limit: 5, exclude_tag_ids: exclude, ...(focus ? { focus_tag_id: focus } : {}) });
+      },
+      submit: (left, right, outcome) => tagOperation({ operation: "submit_tag_matchup", left_tag_id: left, right_tag_id: right, outcome }),
+      undo: (matchupId) => tagOperation(matchupId == null ? { operation: "undo_tag_matchup" } : { operation: "undo_tag_matchup", matchup_id: matchupId }),
+      list: (limit) => tagOperation({ operation: "list_tag_matchups", limit }),
+      portrait: (id) => matchupTagStills.get(String(id)) || "",
+      motion: (id) => matchupTagMotion.get(String(id)) || "",
+      href: (id) => `/tags/${id}`,
+      fallbackName: (id) => `Tag ${id}`,
+      askLabel: "Match up a tag",
+      // The tags that shape your picks, from your taste profile.
+      askOptions: () => operation({ operation: "get_taste_profile" })
+        .then((result) => (result.items || [])
+          .filter((item) => item.role === "content" || item.role === "performer_attribute")
+          .map((item) => ({ id: String(item.tag_id), name: item.name, scenes: Number(item.scene_count) || 0, person: item.role === "performer_attribute" || !!item.describes_performer }))),
+      noPair: (name) => `No matchup for ${name} right now: it needs enough scenes without the other tag. Here's another pair.`,
+      sideLine: (side, other) => {
+        const picks = Number(side.pool_scenes) || 0;
+        const own = Number(side.own_scenes) || 0;
+        const category = String(side.category || "").split("/").pop();
+        return `${category ? `${category} · ` : ""}${picks ? `in ${picks} of your top ${TAG_MATCHUP_POOL} picks` : `${(Number(side.library_scenes) || 0).toLocaleString()} scenes in your library`} · clips from its ${own.toLocaleString()} scenes without ${other?.name || "the other"}`;
+      },
+    },
+  };
+  const MatchupKindContext = React.createContext(MATCHUP_KINDS.performers);
+  // core tagMatchupPoolSize: the For You picks a tag's reach is counted in.
+  const TAG_MATCHUP_POOL = 300;
   const LADDER_GEOMETRY = {
     rail: { unit: 46, gap: 22, reach: 3, portrait: { x: 40, y: 3, w: 30, h: 40 } },
     strip: { unit: 56, gap: 28, reach: 2, portrait: { x: 9, y: 4, w: 38, h: 50 } },
   };
   // Matchup answers by performer, for "Why this?": loaded once per page
   // visit and dropped whenever an answer is added or removed.
-  let matchupAnswerCache = null;
-  function matchupAnswersByPerformer() {
-    if (!matchupAnswerCache) {
-      matchupAnswerCache = operation({ operation: "list_performer_matchups", limit: 1000 })
+  let matchupAnswerCache = {};
+  function matchupAnswersByPerformer(kind = MATCHUP_KINDS.performers) {
+    if (!matchupAnswerCache[kind.activity]) {
+      matchupAnswerCache[kind.activity] = kind.list(1000)
         .then((result) => {
           const byPerformer = {};
           const entry = (id) => (byPerformer[id] ||= { won: [], lost: [], even: [] });
@@ -2835,11 +3130,11 @@
           }
           return byPerformer;
         })
-        .catch(() => { matchupAnswerCache = null; return {}; });
+        .catch(() => { delete matchupAnswerCache[kind.activity]; return {}; });
     }
-    return matchupAnswerCache;
+    return matchupAnswerCache[kind.activity];
   }
-  function forgetMatchupAnswers() { matchupAnswerCache = null; }
+  function forgetMatchupAnswers() { matchupAnswerCache = {}; }
   function namesList(names) {
     const unique = [...new Set(names)];
     if (unique.length <= 2) return unique.join(" and ");
@@ -2888,13 +3183,13 @@
     ladder.forEach((rung, i) => {
       const id = rung.performer_id;
       if (visible(i)) {
-        if (hidden) { gaps.push({ at, hidden }); at += g.gap; }
+        if (hidden) { gaps.push({ at, hidden, last: i - 1 }); at += g.gap; }
         pos[id] = at; shown[id] = true; at += g.unit; hidden = 0;
       } else {
         pos[id] = at; shown[id] = false; hidden += 1;
       }
     });
-    if (hidden) { gaps.push({ at, hidden }); at += g.gap; }
+    if (hidden) { gaps.push({ at, hidden, last: ladder.length - 1 }); at += g.gap; }
     return { pos, shown, gaps, size: at, rank };
   }
 
@@ -2952,7 +3247,12 @@
     };
   })();
 
-  function MatchupClip({ sceneId }) {
+  // On a phone a tap on the clip picks it (the card is the button there);
+  // a long press still opens the scene. Elsewhere the clip opens the scene.
+  const MATCHUP_PHONE_WIDTH = 760;
+  function MatchupClip({ example, onPick, disabled }) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
     const video = React.useRef(null);
     const release = React.useRef(null);
     const attach = React.useCallback((node) => {
@@ -2973,29 +3273,56 @@
     React.useEffect(() => () => release.current?.(), []);
     return React.createElement(
       "a",
-      { className: "curator-tag-question-example scene-card", href: `/scenes/${sceneId}`, title: "Open scene" },
+      {
+        className: "curator-tag-question-example scene-card",
+        href: marker ? `/scenes/${sceneId}?t=${Math.floor(Number(marker.seconds) || 0)}` : `/scenes/${sceneId}`,
+        title: marker ? "Open scene at this moment" : "Open scene",
+        onClick: onPick && ((event) => {
+          const root = event.currentTarget.closest(".curator-matchups");
+          if (!root || root.clientWidth > MATCHUP_PHONE_WIDTH) return;
+          event.preventDefault();
+          if (!disabled) onPick();
+        }),
+      },
       React.createElement("video", {
         ref: attach,
         className: "scene-card-image card-section",
-        src: `/scene/${sceneId}/preview`,
-        poster: `/scene/${sceneId}/screenshot`,
+        src: marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/stream` : `/scene/${sceneId}/preview`,
+        poster: marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/screenshot` : `/scene/${sceneId}/screenshot`,
         muted: true,
         loop: true,
         playsInline: true,
         preload: "none",
-      })
+      }),
+      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
     );
   }
 
-  function MatchupPortrait({ performerId, className, hidden, innerRef }) {
+  // Stash answers a marker preview that was never generated with this
+  // placeholder image, so a portrait seeing it keeps its still.
+  const STASH_MISSING_PREVIEW = { width: 500, height: 240 };
+  function MatchupPortrait({ performerId, className, hidden, innerRef, moving }) {
+    const kind = React.useContext(MatchupKindContext);
+    const src = kind.portrait(performerId);
+    const motion = moving && !matchupReducedMotion() ? kind.motion(performerId) : "";
+    const [ready, setReady] = React.useState(false);
+    React.useEffect(() => { setReady(false); }, [motion]);
+    const loaded = (event) => {
+      const image = event.currentTarget;
+      setReady(!(image.naturalWidth === STASH_MISSING_PREVIEW.width && image.naturalHeight === STASH_MISSING_PREVIEW.height));
+    };
     return React.createElement(
       "span",
       { ref: innerRef, className: `curator-ladder-portrait ${className || ""}${hidden ? " is-away" : ""}` },
-      !hidden && React.createElement("img", { src: `/performer/${performerId}/image`, alt: "", loading: "lazy", draggable: false })
+      !hidden && src && React.createElement("img", { src, alt: "", loading: "lazy", draggable: false }),
+      // A tag's card plays its marker's looping preview over the still once
+      // it has loaded: moving footage shows the act a single frame misses.
+      !hidden && motion && React.createElement("img", { className: `is-motion${ready ? " is-ready" : ""}`, src: motion, alt: "", draggable: false, onLoad: loaded })
     );
   }
 
-  function MatchupSide({ side, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, clipSize, keyHint, disabled, onPick }) {
+  function MatchupSide({ side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore }) {
+    const kind = React.useContext(MatchupKindContext);
     const examples = side.examples || [];
     return React.createElement(
       "div",
@@ -3004,31 +3331,52 @@
       React.createElement(
         "div",
         { className: `curator-matchup-side${state ? ` is-${state}` : ""}` },
+        state === "ignored" && React.createElement("div", { className: "curator-matchup-ignored-mark", "aria-hidden": "true" }, "You don't care about this"),
         React.createElement(
           "div",
           { className: "curator-matchup-who" },
-          React.createElement(MatchupPortrait, { performerId: side.performer_id, className: "curator-matchup-face", hidden: !showPortrait, innerRef: portraitRef }),
+          React.createElement(MatchupPortrait, { performerId: side.performer_id, className: "curator-matchup-face", hidden: !showPortrait, innerRef: portraitRef, moving: true }),
           React.createElement(
             "div",
             { className: "curator-matchup-id" },
-            React.createElement("a", { className: "curator-matchup-name", href: `/performers/${side.performer_id}` }, side.name || `Performer ${side.performer_id}`),
+            React.createElement("a", { className: "curator-matchup-name", href: kind.href(side.performer_id) }, side.name || kind.fallbackName(side.performer_id)),
             rankText && React.createElement("span", { className: `curator-matchup-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText),
-            React.createElement("span", { className: "curator-tag-question-reason" }, matchupSideLine(side))
+            lineText && React.createElement("span", { className: `curator-matchup-line-side is-${lineText.tone}`, title: lineText.text },
+              React.createElement("span", { className: "curator-wide-text" }, lineText.tone === "above" ? lineText.text : `✕ ${lineText.text}`),
+              React.createElement("span", { className: "curator-narrow-text", "aria-hidden": "true" }, lineText.tone === "above" ? "above line" : lineText.tone === "unsure" ? "✕ below line?" : "✕ below line")),
+            React.createElement("span", { className: "curator-tag-question-reason" }, kind.sideLine(side, other)),
+            (onIgnore || lineAction) && React.createElement(
+              "span",
+              { className: "curator-matchup-side-actions" },
+              lineAction && React.createElement(Button, { size: "sm", variant: lineAction.below ? "outline-success" : "outline-danger", className: "curator-matchup-side-action", disabled, onClick: lineAction.run, title: `${lineAction.label}: ${lineAction.title}` },
+                React.createElement(FontAwesomeIcon, { icon: lineAction.below ? faThumbsUp : faThumbsDown, "aria-hidden": "true" }),
+                React.createElement("span", { className: "curator-action-text" }, ` ${lineAction.label}`)),
+              onIgnore && React.createElement(Button, { size: "sm", variant: "outline-secondary", className: "curator-matchup-side-action", disabled, onClick: onIgnore, title: `I don't care about ${side.name}: it leaves your ladder and won't come up again. It keeps half of what your viewing taught me.` },
+                React.createElement(FontAwesomeIcon, { icon: faBan, "aria-hidden": "true" }),
+                React.createElement("span", { className: "curator-action-text" }, " Don't care"))
+            )
           )
         ),
         React.createElement(
           "div",
           { className: `curator-matchup-examples curator-tag-clips-${clipSize}` },
-          examples.map((sceneId) => React.createElement(MatchupClip, { key: sceneId, sceneId }))
+          examples.map((example) => React.createElement(MatchupClip, { key: typeof example === "object" ? `${example.scene_id}-${example.marker_id || ""}` : example, example, onPick, disabled }))
         ),
-        React.createElement(Button, { className: "curator-matchup-pick", variant: "primary", disabled, onClick: onPick },
-          React.createElement("span", null, `Pick ${side.name}`),
+        // On a phone the button carries who it is (portrait, name, rank) over
+        // its clip's corner on its own side; the name above it is hidden
+        // there, and the ladder flights land on the button's portrait.
+        React.createElement(Button, { className: "curator-matchup-pick", variant: "primary", disabled, onClick: onPick, "aria-label": `Pick ${side.name}` },
+          kind.portrait(side.performer_id) && React.createElement("img", { className: `curator-matchup-pick-face${showPortrait ? "" : " is-away"}`, src: kind.portrait(side.performer_id), alt: "", loading: "lazy", draggable: false }),
+          React.createElement("span", { className: "curator-matchup-pick-text" },
+            React.createElement("span", null, React.createElement("span", { className: "curator-matchup-pick-verb" }, "Pick "), side.name),
+            rankText && React.createElement("small", { className: `curator-matchup-pick-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText)),
           React.createElement("kbd", { className: "curator-matchup-key" }, keyHint))
       )
     );
   }
 
   function MatchupLadder({ ladder, pairIds, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+    const kind = React.useContext(MatchupKindContext);
     const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
     const strip = ladderLayout(ladder, pairIds, "strip", mode);
     const rowClass = (id) => {
@@ -3036,6 +3384,8 @@
       let cls = inPair ? " is-pair" : "";
       if (outcome && outcome.winner === id) cls += " is-won";
       if (outcome && outcome.loser === id) cls += " is-lost";
+      const rung = ladder.find((item) => item.performer_id === id);
+      if (rung?.below_line) cls += tagLineUnsure(rung) ? " is-below is-unsure" : " is-below";
       return cls;
     };
     const rungs = (layout, axis) => ladder.map((rung, i) => React.createElement(
@@ -3051,17 +3401,33 @@
       axis === "rail" && React.createElement("span", { className: "curator-ladder-name" }, rung.name),
       axis === "rail" && rung.answers > 0 && React.createElement("span", { className: "curator-ladder-answers", "aria-label": `${rung.answers} answers` }, "•".repeat(Math.min(rung.answers, 4)))
     ));
+    // The "not for me" line, right under its tag; inside a gap when that
+    // tag is hidden there.
+    const lineAt = ladder.findIndex((rung) => rung.line_after);
+    const gapHasLine = (gap) => lineAt >= 0 && lineAt <= gap.last && lineAt > gap.last - gap.hidden;
     const gaps = (layout, axis) => layout.gaps.map((gap) => React.createElement(
       "div",
-      { key: `gap-${gap.at}`, className: "curator-ladder-gap", style: { [axis === "rail" ? "top" : "left"]: `${gap.at}px` } },
-      axis === "rail" ? `· · · ${gap.hidden} more · · ·` : "···"
+      {
+        key: `gap-${gap.at}`, className: `curator-ladder-gap${gapHasLine(gap) ? " has-line" : ""}`,
+        style: { [axis === "rail" ? "top" : "left"]: `${gap.at}px` },
+        title: gapHasLine(gap) ? "Your \"not for me\" line is among these" : undefined,
+      },
+      axis === "rail" ? (gapHasLine(gap) ? `· · · ${gap.hidden} more · line · · ·` : `· · · ${gap.hidden} more · · ·`) : "···"
     ));
+    const lineMark = (layout, axis) => {
+      if (lineAt < 0 || !layout.shown[ladder[lineAt].performer_id]) return null;
+      const at = layout.pos[ladder[lineAt].performer_id] + LADDER_GEOMETRY[axis].unit;
+      return React.createElement("div", {
+        key: "line", className: "curator-ladder-line", title: "Not for me below this line",
+        style: { [axis === "rail" ? "top" : "left"]: `${at}px` },
+      }, axis === "rail" ? React.createElement("span", null, "not for me ↓") : null);
+    };
     return React.createElement(
       React.Fragment,
       null,
       React.createElement(
         "aside",
-        { className: `curator-ladder-rail${named ? " is-named" : ""}`, "aria-label": "Your performer ladder" },
+        { className: `curator-ladder-rail${named ? " is-named" : ""}`, "aria-label": kind.ladderLabel },
         React.createElement(
           "div",
           { className: "curator-ladder-head" },
@@ -3078,18 +3444,18 @@
           "div",
           { className: "curator-ladder-scroll", ref: railScrollRef },
           React.createElement("div", { className: "curator-ladder-track", ref: railRef, style: { height: `${rail.size}px` } },
-            gaps(rail, "rail"), rungs(rail, "rail"))
+            gaps(rail, "rail"), rungs(rail, "rail"), lineMark(rail, "rail"))
         ),
-        React.createElement("p", { className: "curator-ladder-note" }, "Performers you've answered about, best liked first.")
+        React.createElement("p", { className: "curator-ladder-note" }, kind.ladderNote)
       ),
       React.createElement(
         "section",
-        { className: "curator-ladder-strip", "aria-label": "Your performer ladder" },
+        { className: "curator-ladder-strip", "aria-label": kind.ladderLabel },
         React.createElement(
           "div",
           { className: "curator-ladder-scroll", ref: stripScrollRef },
           React.createElement("div", { className: "curator-ladder-track", ref: stripRef, style: { width: `${strip.size}px` } },
-            gaps(strip, "strip"), rungs(strip, "strip"))
+            gaps(strip, "strip"), rungs(strip, "strip"), lineMark(strip, "strip"))
         )
       )
     );
@@ -3097,13 +3463,14 @@
 
   // Answers so far, newest first, each removable.
   function MatchupAnswerList({ refreshKey, onRemoved }) {
+    const kind = React.useContext(MatchupKindContext);
     const [open, setOpen] = React.useState(false);
     const [items, setItems] = React.useState(null);
     const [busy, setBusy] = React.useState(null);
     React.useEffect(() => {
       if (!open) return undefined;
       let current = true;
-      operation({ operation: "list_performer_matchups", limit: 500 })
+      kind.list(500)
         .then((result) => { if (current) setItems(result.items || []); })
         .catch(() => { if (current) setItems([]); });
       return () => { current = false; };
@@ -3111,7 +3478,7 @@
     async function remove(item) {
       setBusy(item.matchup_id);
       try {
-        const result = await operation({ operation: "undo_performer_matchup", matchup_id: item.matchup_id });
+        const result = await kind.undo(item.matchup_id);
         setItems((current) => (current || []).filter((row) => row.matchup_id !== item.matchup_id));
         onRemoved(result);
       } finally {
@@ -3246,6 +3613,7 @@
 
   // What a progress box stands for, on hover, focus or tap.
   function MatchupCellCard({ target, left, top, answers, rank }) {
+    const kind = React.useContext(MatchupKindContext);
     const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
     const status = settled ? "Settled by your viewing"
       : answers >= MATCHUP_PLACED_ANSWERS ? `Placed: ${answers} answers`
@@ -3253,15 +3621,16 @@
     return React.createElement(
       "span",
       { className: "curator-matchup-cell-card", style: { left: `${left}px`, top: `${top}px` }, role: "tooltip" },
-      React.createElement("img", { src: `/performer/${target.performer_id}/image`, alt: "" }),
+      kind.portrait(target.performer_id) && React.createElement("img", { src: kind.portrait(target.performer_id), alt: "" }),
       React.createElement("span", null,
-        React.createElement("strong", null, target.name || `Performer ${target.performer_id}`),
+        React.createElement("strong", null, target.name || kind.fallbackName(target.performer_id)),
         rank != null && React.createElement("small", null, `#${rank + 1} on your ladder`),
         React.createElement("small", null, status))
     );
   }
 
   function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced }) {
+    const kind = React.useContext(MatchupKindContext);
     const nodes = React.useRef({});
     const percent = done == null ? null : Math.floor(done);
     const [hovered, setHovered] = React.useState(null);
@@ -3278,14 +3647,14 @@
     return React.createElement(
       "div",
       { className: `curator-matchup-progress${filling ? " is-filling" : ""}${justPlaced?.size ? " is-celebrating" : ""}`, title: [
-        `Your top ${targets.length} performers by weight in For You, one cell each. A cell fills a fifth per answer about that performer; ones your viewing has clearly settled start full.`,
+        `Your top ${targets.length} ${kind.plural} by weight in For You, one cell each. A cell fills a fifth per answer about it; ones your viewing has clearly settled start full.`,
         agreement != null ? `Curator predicts ${agreement}% of your picks from your viewing and your other answers.` : "",
       ].filter(Boolean).join(" ") },
       React.createElement("div", { className: "curator-matchup-progress-head" },
         React.createElement("span", null, "Ranking"),
         React.createElement("strong", null, `${shown}%`),
         React.createElement("span", null, "done"),
-        React.createElement("small", null, `· your top ${targets.length} performers`),
+        React.createElement("small", null, `· your top ${targets.length} ${kind.plural}`),
         React.createElement("span", { className: "curator-matchup-spacer" }),
         React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
           streak > 0 && React.createElement("span", {
@@ -3321,7 +3690,7 @@
           answers: answers[hovered.target.performer_id] || 0, rank: rank[hovered.target.performer_id],
         })),
       React.createElement("p", { className: "curator-matchup-legend" },
-        `Each box is one of your top ${targets.length} performers. `,
+        `Each box is one of your top ${targets.length} ${kind.plural}. `,
         React.createElement("span", { className: "curator-matchup-swatch is-settled", "aria-hidden": "true" }), " settled by viewing ",
         React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), ` fills a fifth per answer `,
         React.createElement("span", { className: "curator-matchup-swatch is-placed", "aria-hidden": "true" }), " placed ",
@@ -3385,6 +3754,30 @@
     favLose: [
       "{l} is a favourite, but {w} wins this one.",
       "{w} beats favourite {l}.",
+    ],
+    tagNewcomer: [
+      "Little data on {w} so far, across {n} scenes in your library.",
+      "This is the first clear signal on {w}, which tags {n} scenes in your library.",
+    ],
+    tagReach: [
+      "{w} is in {n} of your top picks.",
+      "{n} of your top picks carry {w}.",
+    ],
+    tagConfirmsBelow: [
+      "{l} stays below your “not for me” line.",
+      "That backs up {l} sitting below your line.",
+    ],
+    tagDropsBelow: [
+      "{l} drops below your “not for me” line.",
+      "{l} is now under your line.",
+    ],
+    tagRisesAbove: [
+      "{w} climbs back above your “not for me” line.",
+      "{w} is above your line again.",
+    ],
+    tagDone: [
+      "That's all the useful questions for now. {a} answers this visit.",
+      "No more questions for now. {a} answers this visit.",
     ],
     newcomer: [
       "Little data on {w} so far, and {n} of their scenes are in your library.",
@@ -3555,15 +3948,26 @@
     }
     const lifts = Number(winner.pool_scenes) || 0;
     const cools = Number(loser.pool_scenes) || 0;
-    if (lifts >= 3) add("impactUp", 2, { n: lifts });
-    if (cools >= 3) add("impactDown", 1.5, { n: cools });
+    if (session.tags) {
+      // A tag pick alone changes no scores: only the "not for me" line and
+      // Don't care do. So the lines are about the line, not the picks.
+      const below = (rungs, side) => !!rungs.find((rung) => rung.performer_id === side.performer_id)?.below_line;
+      const hasLine = after.some((rung) => rung.line_after);
+      if (hasLine && below(before, winner) && !below(after, winner)) add("tagRisesAbove", 4);
+      else if (hasLine && !below(before, loser) && below(after, loser)) add("tagDropsBelow", 4);
+      else if (hasLine && below(after, loser) && !below(after, winner)) add("tagConfirmsBelow", 2);
+      if (lifts >= 3) add("tagReach", 1.5, { n: lifts });
+    } else {
+      if (lifts >= 3) add("impactUp", 2, { n: lifts });
+      if (cools >= 3) add("impactDown", 1.5, { n: cools });
+    }
     // Many performers are favourites, so a favourite line comes at most
     // every few picks and once per performer in a visit.
     const favouriteOk = (side) => side.untested_favorite && !session.favourites.has(side.performer_id)
       && session.total - session.favouriteAt >= MATCHUP_CHAT_FAVOURITE_GAP;
     if (favouriteOk(winner)) add("favWin", 1);
     if (favouriteOk(loser)) add("favLose", 1);
-    if (matchupChatFresh(winner) && Number(winner.library_scenes) >= 2) add("newcomer", 2, { n: Number(winner.library_scenes) });
+    if (matchupChatFresh(winner) && Number(winner.library_scenes) >= 2) add(session.tags ? "tagNewcomer" : "newcomer", 2, { n: Number(winner.library_scenes) });
     if (costar) add("costar", 1);
     const record = session.record || {};
     const won = record[winner.performer_id] || { won: [], lost: [], even: [] };
@@ -3687,14 +4091,14 @@
 
   // A message for the chat by the heading: the line, then a second beat,
   // with the pair's names linked to their pages.
-  function matchupChatSpecs(message, sides = []) {
+  function matchupChatSpecs(message, sides = [], href = (id) => `/performers/${id}`) {
     const linked = (text) => {
       const links = [];
       for (const side of sides) {
         if (!side?.name) continue;
         let at = text.indexOf(side.name);
         while (at >= 0) {
-          if (!links.some((link) => at < link.end && at + side.name.length > link.start)) links.push({ start: at, end: at + side.name.length, to: `/performers/${side.performer_id}` });
+          if (!links.some((link) => at < link.end && at + side.name.length > link.start)) links.push({ start: at, end: at + side.name.length, to: href(side.performer_id) });
           at = text.indexOf(side.name, at + side.name.length);
         }
       }
@@ -3739,11 +4143,19 @@
     );
   }
 
-  function PerformerMatchups() {
+  // The matchup page, for performers or (a pilot) tags: `kind` says which.
+  function Matchups({ kind }) {
+    return React.createElement(MatchupKindContext.Provider, { value: kind }, React.createElement(MatchupPage, { key: kind.activity, kind }));
+  }
+  function MatchupPage({ kind }) {
     const [items, setItems] = React.useState(null);
     const [index, setIndex] = React.useState(0);
     const [ladder, setLadder] = React.useState([]);
     const [confidence, setConfidence] = React.useState(null);
+    const [skipped, setSkipped] = React.useState([]);
+    const [ignoredNote, setIgnoredNote] = React.useState(null);
+    const [lineNote, setLineNote] = React.useState(null);
+    const lastAdded = React.useRef([]);
     const [targets, setTargets] = React.useState(null);
     const [streak, setStreak] = React.useState(0);
     const [streakEnded, setStreakEnded] = React.useState(0);
@@ -3756,20 +4168,24 @@
     const chatSession = React.useRef(null);
     const [rowChat, setRowChat] = React.useState(null);
     const say = (message, sides) => {
-      const specs = matchupChatSpecs(message, sides);
+      const specs = matchupChatSpecs(message, sides, kind.href);
       setRowChat((current) => ({ id: (current?.id || 0) + 1, specs }));
     };
     React.useEffect(() => {
       let active = true;
       const session = matchupChatSession();
+      session.tags = kind === MATCHUP_KINDS.tags;
       chatSession.current = session;
+      if (!kind.chat) { setChatHidden(true); return undefined; }
       getPluginSettings().then((settings) => {
         if (!active) return;
         if (settings.hidePageComments === true) { setChatHidden(true); return; }
         setChatHidden(false);
         // Optional flavour, loaded once per visit: earlier answers for
         // records and rematches, plays for facts, traits for taste lines.
-        matchupAnswersByPerformer().then((byPerformer) => { session.record = matchupChatRecord(byPerformer); });
+        matchupAnswersByPerformer(kind).then((byPerformer) => { session.record = matchupChatRecord(byPerformer); });
+        // Plays and traits are about performers; tags go without them.
+        if (session.tags) return;
         const affinities = loadPerformerAffinities().then((result) => result.affinities);
         affinities.catch(() => {});
         stashQuery(RANKING_PLAYS_QUERY, {}).then((data) => { session.plays = rankingPlays(data.findScenes.scenes); }).catch(() => {});
@@ -3797,7 +4213,9 @@
     const [answersKey, setAnswersKey] = React.useState(0);
     const [clipSize, setClipSize] = React.useState(storedTagClipSize);
     const [ladderPrefs, setLadderPrefs] = React.useState(() => {
-      try { return { mode: "window", named: false, ...JSON.parse(localStorage.getItem(MATCHUP_LADDER_KEY) || "{}") }; } catch (_) { return { mode: "window", named: false }; }
+      // Tag stills are scene frames, so tag rungs show their names by default.
+      const named = kind === MATCHUP_KINDS.tags;
+      try { return { mode: "window", named, ...JSON.parse(localStorage.getItem(matchupLadderKey(kind)) || "{}") }; } catch (_) { return { mode: "window", named }; }
     });
     // Performers already shown in this visit are not asked again until the
     // next visit; answered ones come back later only if still uncertain.
@@ -3808,7 +4226,7 @@
     const unapplied = React.useRef(0);
     React.useEffect(() => {
       const apply = () => {
-        if (unapplied.current <= 0) return;
+        if (!kind.appliesToModel || unapplied.current <= 0) return;
         unapplied.current = 0;
         runTask("Apply recent Curator feedback").catch(() => {});
       };
@@ -3841,7 +4259,7 @@
     });
     itemsRef.current = items;
     indexRef.current = index;
-    useCuratorActivity("performer-matchups", items === null && !error, "Finding useful matchups…");
+    useCuratorActivity(kind.activity, items === null && !error, "Finding useful matchups…");
     React.useEffect(() => () => timers.current.forEach(clearTimeout), []);
     const later = (ms, fn) => { timers.current.push(setTimeout(fn, ms)); };
 
@@ -3865,7 +4283,7 @@
     function chooseLadder(change) {
       setLadderPrefs((current) => {
         const next = { ...current, ...change };
-        try { localStorage.setItem(MATCHUP_LADDER_KEY, JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+        try { localStorage.setItem(matchupLadderKey(kind), JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
         return next;
       });
     }
@@ -3875,15 +4293,19 @@
       fetching.current = true;
       setError("");
       try {
-        const kept = (itemsRef.current || []).slice(0, fresh ? indexRef.current + 1 : undefined);
+        // "replace" swaps out the pair on screen too (asking about a tag).
+        const kept = (itemsRef.current || []).slice(0, fresh === "replace" ? indexRef.current : fresh ? indexRef.current + 1 : undefined);
         const exclude = new Set(handled.current);
         for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
-        const result = await operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: [...exclude] });
+        if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
+        const result = await kind.get([...exclude]);
         const added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
+        lastAdded.current = added;
         setItems([...kept, ...added]);
         setExhausted(added.length === 0);
         if (result.ladder) setLadder(result.ladder);
         if (result.confidence) setConfidence(result.confidence);
+        if (result.skipped) setSkipped(result.skipped);
         // Best liked first, fixed for the visit: boxes stay put while you
         // answer (the ladder shows the movement) and re-sort next time.
         if (result.ranking_targets) setTargets((current) => current || result.ranking_targets.slice().sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)));
@@ -3927,9 +4349,16 @@
       }
       return null;
     }
+    // The card's portrait, or on a phone (where it is hidden) the one on
+    // the Pick button.
+    function cardFace(side) {
+      const node = portraitRefs[side].current;
+      if (node?.getBoundingClientRect().width) return node;
+      return node?.closest(".curator-matchup-side")?.querySelector(".curator-matchup-pick-face") || null;
+    }
     function cardSpot(side) {
       const root = rootRef.current;
-      const node = portraitRefs[side].current;
+      const node = cardFace(side);
       if (!root || !node) return null;
       const origin = root.getBoundingClientRect();
       const box = node.getBoundingClientRect();
@@ -3977,7 +4406,9 @@
       const fresh = [];
       const landing = new Set();
       for (const side of sides) {
-        const from = spotOf(portraitRefs[side.key].current);
+        // A phone's cards hide the still: the sparks leave from the button's.
+        const portrait = cardFace(side.key);
+        const from = spotOf(portrait) || spotOf(portraitRefs[side.key].current?.closest(".curator-matchup-side"));
         const cell = cellNodes.current[side.performer_id];
         const to = spotOf(cell || streakRef.current);
         if (!from || !to) continue;
@@ -4041,6 +4472,8 @@
 
     async function pick(choice) {
       if (!pair || phase !== "ask" || !cardShown) return;
+      setIgnoredNote(null);
+      setLineNote(null);
       const item = pair;
       const before = shownLadder;
       setPhase("picked");
@@ -4050,12 +4483,7 @@
       });
       let result;
       try {
-        result = await operation({
-          operation: "submit_performer_matchup",
-          left_performer_id: item.left.performer_id,
-          right_performer_id: item.right.performer_id,
-          outcome: choice,
-        });
+        result = await kind.submit(item.left.performer_id, item.right.performer_id, choice);
       } catch (failure) {
         setError(failure.message);
         setPhase("ask");
@@ -4136,6 +4564,121 @@
       });
     }
 
+    // Tags only: "doesn't matter to me" takes the tag off the ladder and out
+    // of pairs, then moves on like Skip.
+    async function ignoreTag(which) {
+      if (!pair || phase !== "ask" || !cardShown) return;
+      const item = pair;
+      const tag = item[which];
+      // The card says what happened before the pair leaves: greyed out,
+      // "Doesn't matter to you", and a note below with a way back.
+      setPhase("ignoring");
+      setOutcome({ ignored: tag.performer_id });
+      setChip({ side: which, tone: "ignored", text: "✕ Off your ladder" });
+      let result;
+      try {
+        result = await tagOperation({ operation: "set_tag_matchup_skip", tag_id: tag.performer_id, skip: true });
+      } catch (failure) {
+        setPhase("ask");
+        setOutcome(null);
+        setChip(null);
+        setError(failure.message);
+        return;
+      }
+      if (result.skipped) setSkipped(result.skipped);
+      setIgnoredNote({ id: tag.performer_id, name: tag.name });
+      later(1100, () => {
+        setPhase("leaving");
+        if (result.ladder) setLadder(result.ladder);
+        sendHome(item, shownLadder, () => advance(item));
+      });
+      topUp(true);
+    }
+    // Match up…: wait for the pair on screen to settle, then fetch with
+    // that tag first and put its pair in place of the current one.
+    const phaseRef = React.useRef(phase);
+    phaseRef.current = phase;
+    async function askAbout(tag) {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      matchupFocus = tag.id;
+      lastAdded.current = [];
+      await topUp("replace");
+      matchupFocus = "";
+      const first = lastAdded.current[0];
+      if (!first || ![first.left.performer_id, first.right.performer_id].map(String).includes(tag.id)) {
+        return kind.noPair(tag.name);
+      }
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return "";
+    }
+    function restoreTag(result) {
+      if (result.skipped) setSkipped(result.skipped);
+      if (result.ladder) setLadder(result.ladder);
+      setIgnoredNote((note) => (note && !(result.skipped || []).some((tag) => tag.performer_id === note.id) ? null : note));
+      topUp(true);
+    }
+    // The "not for me" line, moved from a card: "Not for me" hangs it right
+    // above the tag, "Still for me" right below it. Undo puts it back.
+    async function moveLine(afterId, text) {
+      const previous = ladder.find((rung) => rung.line_after)?.performer_id || "";
+      try {
+        const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: afterId });
+        if (result.ladder) setLadder(result.ladder);
+        setLineNote(text ? { text, previous } : null);
+      } catch (failure) {
+        setError(failure.message);
+      }
+    }
+    function cardLine(side) {
+      if (kind !== MATCHUP_KINDS.tags) return { text: null, action: null };
+      const tag = pair[side];
+      const now = shownLadder.findIndex((rung) => rung.performer_id === tag.performer_id);
+      if (now < 0) return { text: null, action: null };
+      const lineAt = shownLadder.findIndex((rung) => rung.line_after);
+      const below = lineAt >= 0 && now > lineAt;
+      const text = lineAt < 0 ? null
+        : below ? (tagLineUnsure(shownLadder[now]) ? { text: "below your line, not sure yet", tone: "unsure" } : { text: "below your line", tone: "below" })
+          : { text: "above your line", tone: "above" };
+      if (below) {
+        const moved = now - lineAt;
+        return {
+          text,
+          action: {
+            label: "Still for me",
+            below: true,
+            title: moved > 1
+              ? `Move your "not for me" line to just below ${tag.name}: it and ${moved - 1} more ${moved === 2 ? "tag" : "tags"} count for you again`
+              : `Move your "not for me" line to just below ${tag.name}: it counts for you again`,
+            run: () => moveLine(tag.performer_id, moved > 1
+              ? `${tag.name} counts for you again, and so ${moved === 2 ? "does the tag" : `do the ${moved - 1} tags`} between your old line and it.`
+              : `${tag.name} counts for you again.`),
+          },
+        };
+      }
+      if (now === 0) return { text, action: null };
+      const moved = lineAt < 0 ? shownLadder.length - now : lineAt - now + 1;
+      return {
+        text,
+        action: {
+          label: "Not for me",
+          title: lineAt < 0
+            ? `Draw your "not for me" line just above ${tag.name}: it and every tag below it will count against a scene`
+            : `Move your "not for me" line up to just above ${tag.name}: it${moved > 1 ? ` and ${moved - 1} more ${moved === 2 ? "tag" : "tags"}` : ""} will count against a scene`,
+          run: () => moveLine(shownLadder[now - 1].performer_id, moved > 1
+            ? `${tag.name} is now not for you, and so ${lineAt < 0 ? "is every tag below it" : moved === 2 ? "is the tag between it and your old line" : `are the ${moved - 1} tags between it and your old line`}.`
+            : `${tag.name} is now not for you.`),
+        },
+      };
+    }
+    async function bringBack(id) {
+      try {
+        restoreTag(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip: false }));
+      } catch (failure) {
+        setError(failure.message);
+      }
+    }
+
     function skip() {
       if (!pair || phase !== "ask" || !cardShown) return;
       setStreakEnded(streak);
@@ -4150,7 +4693,7 @@
       if (!history.length || phase !== "ask") return;
       let result;
       try {
-        result = await operation({ operation: "undo_performer_matchup" });
+        result = await kind.undo(null);
       } catch (failure) {
         setError(failure.message);
         return;
@@ -4208,7 +4751,7 @@
     React.useEffect(() => {
       if (pair || !exhausted || !items?.length || answered === 0 || doneSaid.current || chatHidden !== false) return;
       doneSaid.current = true;
-      say({ mood: "🙌", line: matchupChatText("done", { a: answered }) });
+      say({ mood: "🙌", line: matchupChatText(kind === MATCHUP_KINDS.tags ? "tagDone" : "done", { a: answered }) });
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pair, exhausted, items, answered, chatHidden]);
 
@@ -4216,6 +4759,7 @@
     const busy = phase !== "ask" || !cardShown;
     const sideState = (side) => {
       if (!outcome) return "";
+      if (outcome.ignored) return outcome.ignored === pair[side].performer_id ? "ignored" : "";
       if (outcome.tie) return "even";
       return outcome.winner === pair[side].performer_id ? "won" : "lost";
     };
@@ -4228,10 +4772,10 @@
     };
     return React.createElement(
       "div",
-      { className: "curator-tag-questions curator-matchups", ref: rootRef },
+      { className: `curator-tag-questions curator-matchups${kind === MATCHUP_KINDS.tags ? " is-tags" : ""}`, ref: rootRef },
       error && React.createElement("div", { className: "alert alert-warning curator-matchup-error", role: "status" }, `${error} Trying again shortly.`),
       !error && items.length === 0 && React.createElement("div", { className: "alert alert-info" },
-        "No matchups right now. Curator has a clear enough view of every performer in your current recommendations."),
+        kind.none),
       targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
         done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
         ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced,
@@ -4254,15 +4798,18 @@
             )),
           pair && React.createElement(
             "section",
-            { key: pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: who would you rather watch?` },
+            { key: pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
+            React.createElement("h3", { className: "curator-matchup-ask" }, kind.heading(pair)),
             React.createElement(
               "div",
               { className: `curator-matchup-sides${phase === "leaving" ? " is-leaving" : ""}${cardShown ? " is-landed" : ""}` },
               ["left", "right"].flatMap((side, i) => {
                 const rank = rankLabel(side);
+                const line = cardLine(side);
                 const node = React.createElement(MatchupSide, {
                   key: side,
                   side: pair[side],
+                  other: pair[side === "left" ? "right" : "left"],
                   costar: !!pair.context_scene_id,
                   state: sideState(side),
                   chip: chip && chip.side === side ? chip : null,
@@ -4270,10 +4817,13 @@
                   showPortrait: cardShown,
                   rankText: rank.text,
                   rankTone: rank.tone,
+                  lineText: line.text,
+                  lineAction: line.action,
                   clipSize,
                   keyHint: side === "left" ? "←" : "→",
                   disabled: busy,
                   onPick: () => pick(side),
+                  onIgnore: kind === MATCHUP_KINDS.tags ? () => ignoreTag(side) : null,
                 });
                 return i === 0 ? [node, React.createElement("span", { key: "vs", className: "curator-matchup-vs", "aria-hidden": "true" }, "vs")] : [node];
               })
@@ -4281,19 +4831,33 @@
             React.createElement(
               "div",
               { className: "curator-curate-actions" },
-              React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, onClick: () => pick("tie") }, "About the same ",
+              React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, onClick: () => pick("tie"), title: "Saved as a tie: you like both about the same" }, "Both the same ",
                 React.createElement("kbd", { className: "curator-matchup-key" }, "↓")),
-              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: skip }, "Skip ",
+              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: skip, title: "Next pair. Nothing is saved." }, "Skip ",
                 React.createElement("kbd", { className: "curator-matchup-key" }, "S")),
+              React.createElement(MatchupAskBox, { onAsk: askAbout, skipped: kind === MATCHUP_KINDS.tags ? skipped : [] }),
               React.createElement("span", { className: "curator-matchup-spacer" }),
               React.createElement(Button, { size: "sm", variant: "link", disabled: !history.length || busy, onClick: undo },
                 history.length ? `Undo (${history.length})` : "Undo", " ", React.createElement("kbd", { className: "curator-matchup-key" }, "U"))
             )
           ),
+          ignoredNote && React.createElement(
+            "div",
+            { className: "curator-matchup-ignored-note", role: "status" },
+            React.createElement("span", null, React.createElement("strong", null, ignoredNote.name), " is off your ladder and won't come up in matchups. From the next model update it counts half as much as your viewing alone would make it. Your earlier picks with it are kept, in case you change your mind."),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => bringBack(ignoredNote.id) }, "Bring it back")
+          ),
+          lineNote && React.createElement(
+            "div",
+            { className: "curator-matchup-ignored-note is-line", role: "status" },
+            React.createElement("span", null, lineNote.text, " From the next model update, tags below your line count against a scene, more so as your picks confirm they belong there."),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => moveLine(lineNote.previous, null) }, "Undo")
+          ),
           !pair && !exhausted && !error && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" }, "Finding more matchups…"),
           !pair && exhausted && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" },
             answered > 0 ? "That's every useful matchup for now. Your answers are saved." : "That's every useful matchup for now."),
-          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList })
+          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList }),
+          kind === MATCHUP_KINDS.tags && React.createElement(TagLadderTools, { ladder, onLadder: setLadder, skipped, onSkipped: restoreTag })
         ),
         shownLadder.length > 0 && React.createElement(MatchupLadder, {
           ladder: shownLadder,
@@ -4324,7 +4888,7 @@
       flyers.map((flyer) => React.createElement(
         "span",
         { key: flyer.id, className: "curator-ladder-flyer", style: { left: `${flyer.x}px`, top: `${flyer.y}px`, width: `${flyer.w}px`, height: `${flyer.h}px` }, "aria-hidden": "true" },
-        React.createElement("img", { src: `/performer/${flyer.id}/image`, alt: "", draggable: false })
+        kind.portrait(flyer.id) && React.createElement("img", { src: kind.portrait(flyer.id), alt: "", draggable: false })
       ))
     );
   }
@@ -5975,7 +6539,8 @@
     const chatFeed = React.useMemo(() => pageChatCurateFeed(active.value), [active.value]);
     const bodies = {
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
-      performers: () => React.createElement(PerformerMatchups),
+      performers: () => React.createElement(Matchups, { kind: MATCHUP_KINDS.performers }),
+      "tag-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.tags }),
       same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
@@ -17814,6 +18379,30 @@
           "Hm, a favourite that doesn't win. {l} drops a bit.",
           "The star on {l} counted for less than I thought.",
         ],
+        tagNewcomer: [
+          "I barely knew {w}: {n} scenes in your library, hardly any watched. Good to hear from you on it.",
+          "{w} tags {n} scenes here, and this answer is most of what I know about it.",
+        ],
+        tagReach: [
+          "{w} turns up in {n} of your top picks, so that one's worth knowing.",
+          "{n} of your top picks have {w} in them. Good to have that settled.",
+        ],
+        tagConfirmsBelow: [
+          "Yep, {l} stays under your “not for me” line.",
+          "That fits: {l} is below your line, and it stays there.",
+        ],
+        tagDropsBelow: [
+          "{l} slips under your “not for me” line now.",
+          "Okay, {l} goes below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} makes it back above your “not for me” line.",
+          "Oh, {w} is above your line again.",
+        ],
+        tagDone: [
+          "That's everything useful for now. {a} answers this visit, thank you!",
+          "All done for now: {a} answers this visit.",
+        ],
         newcomer: [
           "I barely knew {w}: {n} scenes in your library, hardly any watched. Good first impression.",
           "{w} has {n} scenes here and almost no plays, so this answer is most of what I know.",
@@ -19260,6 +19849,30 @@
           "Favourite {l} outvoted by {w}. Noted.",
           "{l} is starred, but the vote goes to {w}. Recorded.",
         ],
+        tagNewcomer: [
+          "{w}: {n} scenes on file, little other data. First entry made.",
+          "New data on {w}. It tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w}: present in {n} of your top picks. Recorded.",
+          "Noted. {w} appears in {n} top picks.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains below the “not for me” line. Confirmed.",
+          "Entry consistent: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} moved below the “not for me” line.",
+          "Line updated: {l} is now below it.",
+        ],
+        tagRisesAbove: [
+          "{w} moved above the “not for me” line.",
+          "Line updated: {w} is above it again.",
+        ],
+        tagDone: [
+          "No further questions on file. {a} answers this visit.",
+          "Queue empty. {a} answers recorded this visit.",
+        ],
         newcomer: [
           "{w}: {n} scenes on file, little other data. First entry made.",
           "New data on {w}. {n} of their scenes are in your library.",
@@ -20662,6 +21275,30 @@
         favLose: [
           "Even a favourite yields: {w} over {l}.",
           "The star on {l} wasn't enough against {w}.",
+        ],
+        tagNewcomer: [
+          "{w} is a fresh discovery: {n} scenes in your library, little else to go on.",
+          "A first real impression of {w}, across {n} scenes in your collection.",
+        ],
+        tagReach: [
+          "{w} graces {n} of your top picks. A telling preference.",
+          "{n} of your top picks feature {w}. Worth knowing.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains beneath your “not for me” line, as it should.",
+          "Consistent taste: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} falls beneath your “not for me” line.",
+          "{l} now rests below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} rises above your “not for me” line once more.",
+          "A reprieve: {w} is above your line again.",
+        ],
+        tagDone: [
+          "That's every worthwhile question for now. {a} answers this visit.",
+          "Nothing more to ask for now. {a} answers this visit.",
         ],
         newcomer: [
           "{w} is a fresh discovery: {n} scenes in your library, little else to go on.",
@@ -22066,6 +22703,30 @@
           "{l} has a star; {w} has the win.",
           "The favourite star on {l} didn't help much against {w}.",
         ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library and a mystery until now.",
+          "Fresh intel on {w}, which tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} shows up in {n} of your top picks. Busy tag.",
+          "{n} of your top picks carry {w}. It gets around.",
+        ],
+        tagConfirmsBelow: [
+          "{l} stays on the wrong side of your “not for me” line.",
+          "{l}, still below the line. No appeal.",
+        ],
+        tagDropsBelow: [
+          "{l} slides under your “not for me” line.",
+          "And {l} is now below the line. Mind the gap.",
+        ],
+        tagRisesAbove: [
+          "{w} climbs back over your “not for me” line.",
+          "Comeback: {w} is above the line again.",
+        ],
+        tagDone: [
+          "That's all the good questions, for now. {a} answers this visit.",
+          "Out of questions. {a} answers this visit, nicely done.",
+        ],
         newcomer: [
           "{w}: {n} scenes in your library and a mystery until now.",
           "Fresh intel on {w}, and {n} of their scenes are sitting in your library.",
@@ -23469,6 +24130,30 @@
           "{l}, starred, loses.",
           "{w} over favourite {l}.",
         ],
+        tagNewcomer: [
+          "{w}: first signal. {n} scenes here.",
+          "New on {w}. {n} scenes.",
+        ],
+        tagReach: [
+          "{w}: {n} top picks.",
+          "In {n} top picks: {w}.",
+        ],
+        tagConfirmsBelow: [
+          "{l}: still below the line.",
+          "{l} stays below.",
+        ],
+        tagDropsBelow: [
+          "{l}: below the line now.",
+          "{l} drops below.",
+        ],
+        tagRisesAbove: [
+          "{w}: above the line again.",
+          "{w} back above.",
+        ],
+        tagDone: [
+          "Done for now. {a} answers.",
+          "No more for now. {a} answers.",
+        ],
         newcomer: [
           "{w}: first signal. {n} scenes here.",
           "New on {w}. {n} scenes.",
@@ -24853,6 +25538,30 @@
         favLose: [
           "{l} has a star, but the verdict goes to {w}.",
           "Favourite or not, {l} loses to {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, barely a lead until now.",
+          "A first real clue on {w}, across {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} turns up in {n} of your top picks. A strong lead.",
+          "Evidence: {w} is in {n} of your top picks.",
+        ],
+        tagConfirmsBelow: [
+          "The evidence holds: {l} stays below your “not for me” line.",
+          "{l} stays below your line. Case consistent.",
+        ],
+        tagDropsBelow: [
+          "New evidence puts {l} below your “not for me” line.",
+          "{l} now falls below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} is cleared: back above your “not for me” line.",
+          "Case reopened: {w} is above your line again.",
+        ],
+        tagDone: [
+          "No more leads for now. {a} answers this visit.",
+          "That's the file closed for now. {a} answers this visit.",
         ],
         newcomer: [
           "{w}: {n} scenes in your library, barely a lead until now.",
@@ -26257,6 +26966,30 @@
           "{l} flies the favourite flag, but {w} takes it.",
           "Favourite or not, {l} gives way to {w}.",
         ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, uncharted till now.",
+          "First bearings on {w}, across {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} is aboard {n} of your top picks.",
+          "{n} of your top picks fly the {w} colours.",
+        ],
+        tagConfirmsBelow: [
+          "{l} holds below your “not for me” line.",
+          "Steady: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} goes below your “not for me” line.",
+          "{l} now sails below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} is back above your “not for me” line.",
+          "{w} clears your line again.",
+        ],
+        tagDone: [
+          "That's every useful question for now. {a} answers this visit.",
+          "All questions answered for now. {a} this visit.",
+        ],
         newcomer: [
           "{w}: {n} scenes in your library, uncharted till now.",
           "First bearings on {w}, with {n} of their scenes in your library.",
@@ -27659,6 +28392,30 @@
         favLose: [
           "{l} is a favourite, but {w} carries it.",
           "Favourite or not, {l} yields to {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, and little to go on until now.",
+          "First proper word on {w}, which tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} appears in {n} of your top picks, if I may note it.",
+          "{n} of your top picks include {w}.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains below your “not for me” line, very good.",
+          "Quite so: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} now goes below your “not for me” line.",
+          "I shall place {l} below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} returns above your “not for me” line.",
+          "{w} is restored above your line.",
+        ],
+        tagDone: [
+          "That concludes the useful questions for now. {a} answers this visit.",
+          "Nothing further for now. {a} answers this visit.",
         ],
         newcomer: [
           "{w}: {n} scenes in your library, and little to go on until now.",
