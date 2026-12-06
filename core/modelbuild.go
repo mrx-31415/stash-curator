@@ -749,6 +749,13 @@ FROM performer_matchup ORDER BY matchup_id`)
 	if len(matchups.arr) > 0 {
 		doc.set("performer_matchups", matchups)
 	}
+	tagMatchups, err := tagMatchupModelInput(db)
+	if err != nil {
+		return "", err
+	}
+	if tagMatchups.kind != jNull {
+		doc.set("tag_matchups", tagMatchups)
+	}
 	return sha256Hex(doc.marshalSortedKeys()), nil
 }
 
@@ -1231,7 +1238,130 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 	if err := inheritTagPreferences(db, groups, tagFeatures, result); err != nil {
 		return nil, err
 	}
+	if err := applyTagMatchups(db, tagFeatures, result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+// tagMatchupModelInput mirrors _tag_matchup_model_input: what of Tag
+// matchups reaches scores (applyTagMatchups), stored as given. Null until a
+// line is drawn or a tag marked "doesn't matter", so picks alone keep the
+// model_id.
+func tagMatchupModelInput(db dbx) (jVal, error) {
+	meta := map[string]string{}
+	rows, err := db.Query(`SELECT key, value FROM application_meta WHERE key IN (?, ?)`, tagMatchupLineKey, tagMatchupSkipKey)
+	if err != nil {
+		return jvNull(), err
+	}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return jvNull(), err
+		}
+		meta[key] = value
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return jvNull(), err
+	}
+	if len(meta) == 0 {
+		return jvNull(), nil
+	}
+	answers := jvArr()
+	rows, err = db.Query(`SELECT matchup_id, left_tag_id, right_tag_id, outcome FROM tag_matchup ORDER BY matchup_id`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return jvNull(), nil
+		}
+		return jvNull(), err
+	}
+	for rows.Next() {
+		var id int64
+		var left, right, outcome string
+		if err := rows.Scan(&id, &left, &right, &outcome); err != nil {
+			rows.Close()
+			return jvNull(), err
+		}
+		answers.arr = append(answers.arr, jvArr(jvInt(id), jvStr(left), jvStr(right), jvStr(outcome)))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return jvNull(), err
+	}
+	return jvObj(
+		jvKey("answers", answers),
+		jvKey("line", jvStr(meta[tagMatchupLineKey])),
+		jvKey("skip", jvStr(meta[tagMatchupSkipKey])),
+	), nil
+}
+
+// tagMatchupNotForMe is how far below the "not for me" line a tag the picks
+// are sure about is pushed.
+const tagMatchupNotForMe = 0.3
+
+// applyTagMatchups mirrors _apply_tag_matchups: Tag matchups change scores
+// only through what the user marked. Without a "not for me" line and without
+// "doesn't matter" tags nothing moves.
+//   - Below the line: a tag goes down to its ladder place under the line,
+//     pushed a further tagMatchupNotForMe, as far as the picks are sure it is
+//     below (one close pick moves it a little). Never up.
+//   - Above the line the order stays viewing's: picks there only place tags.
+//   - "Doesn't matter": the tag keeps tagMatchupSkipKeep of what viewing
+//     learned.
+func applyTagMatchups(db dbx, tagFeatures map[string]string, result map[string]modelAffinity) error {
+	answers, err := readTagMatchupAnswers(db)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil
+		}
+		return err
+	}
+	skipped, err := tagMatchupSkipped(db)
+	if err != nil {
+		return err
+	}
+	answers = tagMatchupKept(answers, skipped)
+	line, err := tagMatchupLine(db)
+	if err != nil {
+		return err
+	}
+	if line != "" && !skipped[line] {
+		// The ladder as the page shows it: this build's affinity plus the
+		// fitted offset.
+		ladderTags := matchupAnswerCounts(answers)
+		ladderTags[line]++ // on the ladder even before a pick includes it
+		anchor := map[string]float64{}
+		for tagID := range ladderTags {
+			anchor[tagID] = result[tagFeatures[tagID]].affinity
+		}
+		offsets, spread := tagMatchupFit(answers, anchor)
+		place := map[string]float64{}
+		for id := range anchor {
+			place[id] = anchor[id] + offsets[id]
+		}
+		zero := tagMatchupLineZero(place, line)
+		sure := tagMatchupBelow(place, spread, line)
+		for _, id := range sortedStringKeys(sure) {
+			a, ok := result[tagFeatures[id]]
+			if !ok || sure[id] == 0 {
+				continue // a tag with no scene feature has nothing to move
+			}
+			full := math.Min(a.affinity, place[id]-zero-tagMatchupNotForMe)
+			a.affinity = clamp(a.affinity + sure[id]*(full-a.affinity))
+			result[tagFeatures[id]] = a
+		}
+	}
+	for _, id := range sortedStringKeys(skipped) {
+		a, ok := result[tagFeatures[id]]
+		if !ok {
+			continue
+		}
+		a.affinity = clamp(tagMatchupSkipKeep * a.affinity)
+		result[tagFeatures[id]] = a
+	}
+	return nil
 }
 
 // watchLiftSupport mirrors ModelConfig.watch_lift_support,

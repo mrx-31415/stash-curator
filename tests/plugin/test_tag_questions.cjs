@@ -10,6 +10,9 @@ function createRuntime() {
   let hooks = [], cursor = 0, pendingEffects = [];
   const React = {
     createElement: (type, props, ...children) => ({ type, props: { ...props, children: children.flat() } }),
+    // Contexts are read at their default value: no provider is rendered.
+    createContext: (value) => ({ value }),
+    useContext: (context) => context.value,
     useState(initial) {
       const index = cursor++;
       if (!(index in hooks)) hooks[index] = typeof initial === "function" ? initial() : initial;

@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.js"), "utf8");
 
-const context = { window: {}, Math, Number, Object, JSON };
+const context = { window: {}, Math, Number, Object, JSON, React: { createContext: (value) => ({ value }) } };
 vm.createContext(context);
 vm.runInContext(
   source.slice(source.indexOf("  // Performer matchups: two performers"), source.indexOf("  function matchupSideLine(")),
