@@ -13,7 +13,7 @@ const context = {
 vm.createContext(context);
 vm.runInContext(slice("  const RANKING_RESULT_PICKS", "  // A liked trait the winner has"), context);
 vm.runInContext(slice("  const RANKING_UPSET = 15;", "  function rankingWrap("), context);
-vm.runInContext(slice("  // Curator's chat on the matchups page", "  function PerformerMatchups() {"), context);
+vm.runInContext(slice("  // Curator's chat on the matchups page", "  // The matchup page, for performers or (a pilot) tags"), context);
 const { matchupVerdict, matchupKicker, matchupChatSession, matchupChatTier, matchupChatNote, matchupChatUnnote, matchupChatRecord } = context;
 
 const side = (id, extra = {}) => ({ performer_id: id, name: `Name ${id}`, confidence: 0.6, answers: 1, value: 0, ...extra });

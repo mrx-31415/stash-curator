@@ -337,7 +337,7 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Tag questions, Performer matchups, Tag sentiment, and Impact. Pair picks have
+Curate brings together Tag questions, Performer matchups, Same tags, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
@@ -388,6 +388,10 @@ watch, and pairs whose places are close. Pairs of co-stars are mixed in; for the
 the loser of the answer keeps less of the credit for the scenes they share. Answered
 pairs are not asked again.
 
+To ask about someone in particular, type their name in **Match up a performer** and
+choose them: the current pair is replaced by one with that performer, against a
+co-star or someone whose place on your ladder is close.
+
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
 or **Around pair** sets how much of it shows. After each pick the ladder re-sorts,
@@ -423,6 +427,25 @@ Curator learns from it that much (without adding the scene to Prune review). **J
 in the answer's direction, but Curator learns nothing about its tags, performers, or
 studio from it. Answered scenes are not asked again.
 
+### Same tags
+
+Libraries often carry two names for one thing, such as **Blond Hair** and **Blonde
+Hair (Female)**, or a studio's tag next to the StashDB one. Each name then gets its
+own taste, its own share of what you watch and its own answers. Same tags suggests
+pairs that look like one tag and says why: most scenes with either carry both, the
+names match apart from wording (a "Female" qualifier, a plural, a common synonym),
+StashDB lists one as an alias of the other, or, under **Maybe a narrower kind**, one
+name adds a detail and nearly all its scenes carry the other tag too.
+
+**Treat as one** groups the pair; **Not the same** keeps it apart and stops
+suggesting it. **Group tags yourself** groups any two tags on your scenes, or adds a
+tag to an existing group. **Counted as one** lists the groups, with **Count
+separately** (↺) to undo one. A group is shown under its general tag, or the one on
+more scenes. Curator counts a group as one tag for scoring, viewing patterns, tag
+answers (several answers in a group are averaged), Why these? taps and StashDB
+results in Find. Grouping starts a model update. Stash's own tags are not changed, and
+**Never** still applies to the tag it was set on.
+
 ### Tag sentiment
 
 **Moods** hide selected tags and their descendants from every recommendation
@@ -449,7 +472,10 @@ direct answer; answering the tag itself replaces that. Never blocks are not pass
 down this way. Answers are queued locally during transient failures. Direct answers affect
 tag fit but do not count as separate behavioral corroboration. Search includes classified
 local tags, including performer attributes and tags that currently appear on zero scenes,
-so preferences can be declared before that content enters the library.
+so preferences can be declared before that content enters the library. An answer on a
+performer attribute (a hair colour, a body type) other than **Neutral** counts toward a
+scene's score like a content tag answer, but such tags never decide which scenes count
+as similar or what Stretch offers.
 
 ### Impact
 

@@ -603,6 +603,10 @@ func confirmedTagCandidates(contributions jVal) jVal {
 		if metadata.kind != jObj || !metadata.has("tag_id") {
 			continue
 		}
+		// A performer trait the user leans against is not a taste to stretch.
+		if flag := metadata.get("describes_performer"); flag.kind == jBool && flag.b {
+			continue
+		}
 		if !strings.HasPrefix(metadata.get("role_reason").asString(), "stashdb_") {
 			continue
 		}
@@ -790,7 +794,8 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 	}{{"content", 0.35}, {"structure", 0.05}} {
 		var contributions jVal = jvArr()
 		for _, feature := range features {
-			if feature.family != family.name {
+			// Answered performer traits score with the content tags.
+			if feature.family != family.name && !(family.name == "content" && feature.family == "trait") {
 				continue
 			}
 			affinity, ok := c.affinities[feature.featureID]

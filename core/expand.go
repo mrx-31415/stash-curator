@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -953,6 +954,18 @@ WHERE d.feature_version=? AND d.family='content'`, featureVersion)
 			mappings["id:"+external] = append(mappings["id:"+external], def.name)
 		}
 	}
+	// A grouped tag on an external scene counts as its group.
+	aliases, err := tagGroupAliasKeys(s.db, stashdbEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	for _, pair := range aliases {
+		for _, name := range mappings[pair[0]] {
+			if !slices.Contains(mappings[pair[1]], name) {
+				mappings[pair[1]] = append(mappings[pair[1]], name)
+			}
+		}
+	}
 	parents := map[string][]string{}
 	parentRows, err := s.db.Query(`SELECT tag_id, parent_tag_id FROM tag_parent`)
 	if err != nil {
@@ -1687,7 +1700,7 @@ FROM feature_affinity a JOIN feature_definition d USING(feature_id)
 JOIN source_tag t ON d.name='tag:' || t.tag_id
 LEFT JOIN source_tag_stash_id ids ON ids.tag_id=t.tag_id
   AND lower(rtrim(ids.endpoint, '/'))=lower(rtrim(?, '/'))
-WHERE a.model_id=? AND d.feature_version=? AND d.family='content'`,
+WHERE a.model_id=? AND d.feature_version=? AND d.family IN ('content', 'trait')`,
 		stashdbEndpoint, modelID, featureVersion)
 	if err != nil {
 		return nil, nil, err
@@ -1709,6 +1722,18 @@ WHERE a.model_id=? AND d.feature_version=? AND d.family='content'`,
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	// A grouped tag scores as its group.
+	aliases, err := tagGroupAliasKeys(s.db, stashdbEndpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, pair := range aliases {
+		if value, ok := tagAffinity[pair[0]]; ok {
+			if _, own := tagAffinity[pair[1]]; !own {
+				tagAffinity[pair[1]] = value
+			}
+		}
 	}
 	prefRows, err := s.db.Query(`
 SELECT ids.stash_id, COALESCE(t.name, '') AS name, p.value

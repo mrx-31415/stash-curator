@@ -9,7 +9,7 @@ import sqlite3
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from itertools import batched
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +21,7 @@ from curator.features import FeatureBuilder, FeatureStore
 from curator.features.builder import _fingerprint_table
 from curator.features.profiles import NUMERIC_BLOCKS, NUMERIC_SCALES
 from curator.features.store import StoredFeature
+from curator.features.tag_groups import TagGroups, read_tag_groups
 from curator.model.boundaries import scene_eligibility
 from curator.model.curves import blend_appeal, direct_confidence, scene_recovery
 from curator.model.fingerprint import SCORING_FINGERPRINT
@@ -349,6 +350,9 @@ def _confirmed_tag_candidates(contributions: list[dict[str, object]]) -> list[di
         metadata = item.get("metadata")
         if not isinstance(metadata, dict) or metadata.get("tag_id") is None:
             continue
+        # A performer trait the user leans against is not a taste to stretch.
+        if metadata.get("describes_performer") is True:
+            continue
         reason = metadata.get("role_reason")
         if not (isinstance(reason, str) and reason.startswith("stashdb_")):
             continue
@@ -630,6 +634,88 @@ def _matchup_offsets(
         performer: max(-PERFORMER_MATCHUP_BOUND, min(PERFORMER_MATCHUP_BOUND, offset))
         for performer, offset in offsets.items()
     }
+
+
+# Tag matchups (mirror core/tagmatchup.go and applyTagMatchups): a tag valued
+# this far from zero has a clear view, and picks only nudge it; nearer zero
+# they may move it up to TAG_MATCHUP_OPEN_BOUND with a weaker ridge.
+TAG_MATCHUP_OPINION = 0.3
+TAG_MATCHUP_OPEN_BOUND = 0.4
+TAG_MATCHUP_SKIP_KEEP = 0.5
+TAG_MATCHUP_SURE_CHANCE = 0.8
+TAG_MATCHUP_NOT_FOR_ME = 0.3
+TAG_MATCHUP_LINE_KEY = "tag_matchup_line"
+TAG_MATCHUP_SKIP_KEY = "tag_matchup_skip"
+
+
+def _tag_matchup_ridge(anchor: float) -> float:
+    return PERFORMER_MATCHUP_RIDGE * (0.2 + 0.8 * min(1.0, abs(anchor) / TAG_MATCHUP_OPINION))
+
+
+def _tag_matchup_fit(
+    answers: Sequence[tuple[str, str, float]], anchors: Mapping[str, float]
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Each answered tag's offset and the spread of its place. Mirrors Go
+    tagMatchupFit: per-tag ridge and bound set by how clear its value is."""
+    involved: dict[str, list[int]] = {}
+    for index, (left, right, _) in enumerate(answers):
+        involved.setdefault(left, []).append(index)
+        involved.setdefault(right, []).append(index)
+    ids = sorted(involved)
+    offsets = dict.fromkeys(ids, 0.0)
+    spread: dict[str, float] = {}
+    for _ in range(PERFORMER_MATCHUP_SWEEPS):
+        for tag in ids:
+            ridge = _tag_matchup_ridge(anchors.get(tag, 0.0))
+            gradient = 2 * ridge * offsets[tag]
+            curvature = 2 * ridge
+            for index in involved[tag]:
+                left, right, left_score = answers[index]
+                opponent, score = right, left_score
+                if tag == right:
+                    opponent, score = left, 1 - left_score
+                x = PERFORMER_MATCHUP_SCALE * (
+                    anchors.get(tag, 0.0)
+                    + offsets[tag]
+                    - anchors.get(opponent, 0.0)
+                    - offsets[opponent]
+                )
+                expected = 1 / (1 + math.exp(-x))
+                gradient -= PERFORMER_MATCHUP_SCALE * (score - expected)
+                curvature += (
+                    PERFORMER_MATCHUP_SCALE * PERFORMER_MATCHUP_SCALE * expected * (1 - expected)
+                )
+            offsets[tag] -= gradient / curvature
+            clear = min(1.0, abs(anchors.get(tag, 0.0)) / TAG_MATCHUP_OPINION)
+            bound = PERFORMER_MATCHUP_BOUND + (TAG_MATCHUP_OPEN_BOUND - PERFORMER_MATCHUP_BOUND) * (
+                1 - clear
+            )
+            offsets[tag] = max(-bound, min(bound, offsets[tag]))
+            spread[tag] = 1 / math.sqrt(curvature)
+    return offsets, spread
+
+
+def _tag_matchup_line_zero(place: Mapping[str, float], line: str) -> float:
+    if line not in place:
+        return 0.0
+    below = [value for value in place.values() if value < place[line]]
+    following = max(below) if below else place[line] - 0.1
+    return (place[line] + following) / 2
+
+
+def _tag_matchup_below(
+    place: Mapping[str, float], spread: Mapping[str, float], line: str
+) -> dict[str, float]:
+    if line not in place:
+        return {}
+    zero = _tag_matchup_line_zero(place, line)
+    out: dict[str, float] = {}
+    for tag, value in place.items():
+        if tag == line or value >= zero:
+            continue
+        chance = 0.5 * math.erfc((value - zero) / (spread[tag] * math.sqrt(2)))
+        out[tag] = min(1.0, (chance - 0.5) / (TAG_MATCHUP_SURE_CHANCE - 0.5))
+    return out
 
 
 def _matchup_confidence(answers: float) -> float:
@@ -1099,6 +1185,9 @@ class PreferenceModelBuilder:
         ]
         if matchups:
             document["performer_matchups"] = matchups
+        tag_matchups = self._tag_matchup_model_input()
+        if tag_matchups is not None:
+            document["tag_matchups"] = tag_matchups
         return hashlib.sha256(
             json.dumps(
                 document,
@@ -1422,20 +1511,27 @@ class PreferenceModelBuilder:
             str(feature.metadata["tag_id"]): feature.feature_id
             for features in scene_features.values()
             for feature in features
-            if feature.family == "content" and feature.metadata.get("tag_id")
+            if feature.family in ("content", "trait") and feature.metadata.get("tag_id")
         }
+        groups = read_tag_groups(self.connection)
+        # Answers on a group's members count once, as their mean.
+        declared: dict[str, tuple[float, int]] = {}
         for row in self.connection.execute(
             "SELECT tag_id, value FROM direct_tag_preference ORDER BY tag_id"
         ):
-            direct_feature_id = tag_features.get(str(row["tag_id"]))
+            direct_feature_id = tag_features.get(groups.of(str(row["tag_id"])))
             if direct_feature_id is None:
                 continue
+            total, count = declared.get(direct_feature_id, (0.0, 0))
+            declared[direct_feature_id] = (total + float(row["value"]), count + 1)
+        for direct_feature_id in sorted(declared):
+            total, count = declared[direct_feature_id]
             learned = result.get(
                 direct_feature_id,
                 _Affinity(direct_feature_id, 0.0, 0.0, 0.0, 0, {}),
             )
             direct_support = 8.0
-            direct_value = float(row["value"])
+            direct_value = total / count
             result[direct_feature_id] = _Affinity(
                 direct_feature_id,
                 _clamp(
@@ -1452,8 +1548,86 @@ class PreferenceModelBuilder:
                     "learned_confidence": learned.confidence,
                 },
             )
-        self._inherit_tag_preferences(tag_features, result)
+        self._inherit_tag_preferences(groups, tag_features, result)
+        self._apply_tag_matchups(groups, tag_features, result)
         return result
+
+    def _tag_matchup_meta(self) -> dict[str, str]:
+        return {
+            str(row[0]): str(row[1])
+            for row in self.connection.execute(
+                "SELECT key, value FROM application_meta WHERE key IN (?, ?)",
+                (TAG_MATCHUP_LINE_KEY, TAG_MATCHUP_SKIP_KEY),
+            )
+        }
+
+    def _apply_tag_matchups(
+        self, groups: TagGroups, tag_features: dict[str, str], result: dict[str, _Affinity]
+    ) -> None:
+        """Tag matchups move scores only through what the user marked.
+
+        Below the "not for me" line a tag goes down toward its ladder place
+        under the line, pushed a further TAG_MATCHUP_NOT_FOR_ME, as far as
+        the picks are sure it is below; never up. Above the line the order
+        stays viewing's. A "doesn't matter" tag keeps TAG_MATCHUP_SKIP_KEEP
+        of its value. Tags count as their Same tags group. Mirrors Go
+        applyTagMatchups.
+        """
+        try:
+            rows = self.connection.execute(
+                "SELECT left_tag_id, right_tag_id, outcome FROM tag_matchup ORDER BY matchup_id"
+            ).fetchall()
+        except sqlite3.OperationalError as error:
+            if "no such table" in str(error):
+                return
+            raise
+        meta = self._tag_matchup_meta()
+        skipped: set[str] = set()
+        if TAG_MATCHUP_SKIP_KEY in meta:
+            try:
+                raw = json.loads(meta[TAG_MATCHUP_SKIP_KEY])
+            except ValueError:
+                raw = []
+            if isinstance(raw, list):
+                skipped = {groups.of(str(tag)) for tag in raw if isinstance(tag, str)}
+        scores = {"left": 1.0, "right": 0.0, "tie": 0.5}
+        answers: list[tuple[str, str, float]] = []
+        for row in rows:
+            left, right = groups.of(str(row[0])), groups.of(str(row[1]))
+            if left == right or left in skipped or right in skipped:
+                continue
+            answers.append((left, right, scores.get(str(row[2]), 0.0)))
+        line = groups.of(meta[TAG_MATCHUP_LINE_KEY]) if TAG_MATCHUP_LINE_KEY in meta else ""
+
+        def affinity(tag: str) -> float:
+            found = result.get(tag_features.get(tag, ""))
+            return found.affinity if found is not None else 0.0
+
+        if line and line not in skipped:
+            ladder = {tag for answer in answers for tag in answer[:2]} | {line}
+            anchor = {tag: affinity(tag) for tag in ladder}
+            offsets, spread = _tag_matchup_fit(answers, anchor)
+            place = {tag: anchor[tag] + offsets.get(tag, 0.0) for tag in anchor}
+            zero = _tag_matchup_line_zero(place, line)
+            sure = _tag_matchup_below(place, spread, line)
+            for tag in sorted(sure):
+                feature_id = tag_features.get(tag, "")
+                current = result.get(feature_id)
+                if current is None or sure[tag] == 0:
+                    continue
+                full = min(current.affinity, place[tag] - zero - TAG_MATCHUP_NOT_FOR_ME)
+                result[feature_id] = replace(
+                    current,
+                    affinity=_clamp(current.affinity + sure[tag] * (full - current.affinity)),
+                )
+        for tag in sorted(skipped):
+            feature_id = tag_features.get(tag, "")
+            current = result.get(feature_id)
+            if current is None:
+                continue
+            result[feature_id] = replace(
+                current, affinity=_clamp(TAG_MATCHUP_SKIP_KEEP * current.affinity)
+            )
 
     def _watch_lift(
         self,
@@ -1476,6 +1650,7 @@ class PreferenceModelBuilder:
             family: weight
             for family, weight in (
                 ("content", self.config.model.watch_lift_support),
+                ("trait", self.config.model.watch_lift_support),
                 ("performer_identity", self.config.model.entity_watch_lift_support),
                 ("studio", self.config.model.entity_watch_lift_support),
             )
@@ -1528,10 +1703,11 @@ class PreferenceModelBuilder:
         weight = self.config.model.scene_reason_support
         if weight <= 0:
             return {}
+        groups = read_tag_groups(self.connection)
         subjects: dict[tuple[str, str], str] = {}
         for features in scene_features.values():
             for feature in features:
-                if feature.family == "content" and feature.metadata.get("tag_id"):
+                if feature.family in ("content", "trait") and feature.metadata.get("tag_id"):
                     subjects[("tag", str(feature.metadata["tag_id"]))] = feature.feature_id
                 elif feature.family == "performer_identity":
                     subjects[("performer", feature.name.removeprefix("performer:"))] = (
@@ -1547,7 +1723,10 @@ class PreferenceModelBuilder:
             """
         ):
             kind = "tag" if row["subject_type"] == "missing_tag" else str(row["subject_type"])
-            feature_id = subjects.get((kind, str(row["subject_id"])))
+            subject_id = str(row["subject_id"])
+            if kind == "tag":
+                subject_id = groups.of(subject_id)
+            feature_id = subjects.get((kind, subject_id))
             if feature_id is None:
                 continue
             support, numerator = terms.get(feature_id, (0.0, 0.0))
@@ -1555,29 +1734,37 @@ class PreferenceModelBuilder:
         return terms
 
     def _inherit_tag_preferences(
-        self, tag_features: dict[str, str], result: dict[str, _Affinity]
+        self, groups: TagGroups, tag_features: dict[str, str], result: dict[str, _Affinity]
     ) -> None:
         """Blend the nearest answered ancestors' mean answer into unanswered tags.
 
         Half a direct answer's support: a replay on real answers found a
         parent's answer predicts a child's far better than learned history.
-        Never answers do not propagate here.
+        Never answers do not propagate here. Group members answer, and
+        inherit, as their group's canonical tag; several answers in one group
+        count as their mean.
         """
-        answers: dict[str, float] = {}
+        sums: dict[str, tuple[float, int]] = {}
         answered: set[str] = set()
         for row in self.connection.execute(
             "SELECT tag_id, value, blocked FROM direct_tag_preference ORDER BY tag_id"
         ):
-            answered.add(str(row["tag_id"]))
+            tag_id = groups.of(str(row["tag_id"]))
+            answered.add(tag_id)
             if not row["blocked"]:
-                answers[str(row["tag_id"])] = float(row["value"])
-        if not answers:
+                total, count = sums.get(tag_id, (0.0, 0))
+                sums[tag_id] = (total + float(row["value"]), count + 1)
+        if not sums:
             return
+        answers = {tag_id: total / count for tag_id, (total, count) in sums.items()}
         parents: dict[str, list[str]] = defaultdict(list)
         for row in self.connection.execute(
             "SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id"
         ):
-            parents[str(row["tag_id"])].append(str(row["parent_tag_id"]))
+            child = groups.of(str(row["tag_id"]))
+            parent = groups.of(str(row["parent_tag_id"]))
+            if child != parent and parent not in parents[child]:
+                parents[child].append(parent)
         for tag_id in sorted(tag_features):
             if tag_id in answered or not parents.get(tag_id):
                 continue
@@ -1739,7 +1926,10 @@ class PreferenceModelBuilder:
             ):
                 contributions = []
                 for feature in features:
-                    if feature.family != family:
+                    # Answered performer traits score with the content tags.
+                    if feature.family != family and not (
+                        family == "content" and feature.family == "trait"
+                    ):
                         continue
                     affinity = affinities.get(feature.feature_id)
                     if affinity is None:
@@ -2280,6 +2470,31 @@ class PreferenceModelBuilder:
                 as_draw, as_other = roles.get(other, (0.0, 0.0))
                 roles[other] = (as_draw, max(as_other, n))
         return result
+
+    def _tag_matchup_model_input(self) -> dict[str, object] | None:
+        """What of Tag matchups reaches scores, stored as given; None until a
+        line is drawn or a tag marked "doesn't matter". Mirrors Go
+        tagMatchupModelInput."""
+        meta = self._tag_matchup_meta()
+        if not meta:
+            return None
+        try:
+            answers = [
+                tuple(row)
+                for row in self.connection.execute(
+                    "SELECT matchup_id, left_tag_id, right_tag_id, outcome"
+                    " FROM tag_matchup ORDER BY matchup_id"
+                )
+            ]
+        except sqlite3.OperationalError as error:
+            if "no such table" in str(error):
+                return None
+            raise
+        return {
+            "answers": answers,
+            "line": meta.get(TAG_MATCHUP_LINE_KEY, ""),
+            "skip": meta.get(TAG_MATCHUP_SKIP_KEY, ""),
+        }
 
     def _matchup_answers(self) -> list[tuple[str, str, float]]:
         """(left, right, left score) per answer, in the order given."""

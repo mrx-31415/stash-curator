@@ -361,3 +361,32 @@ def test_favourites_you_rarely_watch_are_flagged_as_open_questions(
         assert side["untested_favorite"] == (viewing < 0.5), side
         # The favourite flag lends no confidence when picking questions.
         assert side["confidence"] <= max(viewing, 0.6)
+
+
+def test_focus_performer_comes_first_even_when_excluded(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    plain = _run(binary, payload("get_performer_matchups", sidecar, stub_stash, limit=5))
+    shown = {
+        p[side]["performer_id"] for p in plain["output"]["items"] for side in ("left", "right")
+    }
+    focus = sorted(shown)[-1]
+    result = _run(
+        binary,
+        payload(
+            "get_performer_matchups",
+            sidecar,
+            stub_stash,
+            limit=5,
+            exclude_performer_ids=[focus],
+            focus_performer_id=focus,
+        ),
+    )
+    items = result["output"]["items"]
+    assert items, result
+    first = {items[0]["left"]["performer_id"], items[0]["right"]["performer_id"]}
+    assert focus in first
+    # The focus appears once: the other pairs leave it out.
+    assert all(
+        focus not in {p["left"]["performer_id"], p["right"]["performer_id"]} for p in items[1:]
+    )

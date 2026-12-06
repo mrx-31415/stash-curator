@@ -276,6 +276,14 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetSceneAffinities(pluginDir, payload)
 	case "get_tag_questions":
 		return opGetTagQuestions(pluginDir, payload)
+	case "get_tag_groups":
+		return opGetTagGroups(pluginDir, payload)
+	case "set_tag_group":
+		return opSetTagGroup(pluginDir, payload)
+	case "split_tag_group":
+		return opSplitTagGroup(pluginDir, payload)
+	case "not_same_tags":
+		return opNotSameTags(pluginDir, payload)
 	case "get_performer_matchups":
 		return opGetPerformerMatchups(pluginDir, payload)
 	case "submit_performer_matchup":
@@ -284,6 +292,18 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opUndoPerformerMatchup(pluginDir, payload)
 	case "list_performer_matchups":
 		return opListPerformerMatchups(pluginDir, payload)
+	case "get_tag_matchups":
+		return opGetTagMatchups(pluginDir, payload)
+	case "submit_tag_matchup":
+		return opSubmitTagMatchup(pluginDir, payload)
+	case "undo_tag_matchup":
+		return opUndoTagMatchup(pluginDir, payload)
+	case "list_tag_matchups":
+		return opListTagMatchups(pluginDir, payload)
+	case "set_tag_matchup_skip":
+		return opSetTagMatchupSkip(pluginDir, payload)
+	case "set_tag_matchup_line":
+		return opSetTagMatchupLine(pluginDir, payload)
 	case "get_answer_review":
 		return opGetAnswerReview(pluginDir, payload)
 	case "get_curation_impact":
