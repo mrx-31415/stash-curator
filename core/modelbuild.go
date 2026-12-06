@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1163,13 +1164,23 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 	tagFeatures := map[string]string{}
 	for _, features := range sceneFeatures {
 		for _, feature := range features {
-			if feature.family == "content" {
+			if feature.family == "content" || feature.family == "trait" {
 				if tagID := feature.metadata.get("tag_id").asString(); tagID != "" {
 					tagFeatures[tagID] = feature.featureID
 				}
 			}
 		}
 	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return nil, err
+	}
+	// Answers on a group's members count once, as their mean.
+	type declaredSum struct {
+		total float64
+		count int
+	}
+	declared := map[string]declaredSum{}
 	rows, err := db.Query(`SELECT tag_id, value FROM direct_tag_preference ORDER BY tag_id`)
 	if err != nil {
 		return nil, err
@@ -1181,10 +1192,19 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 			rows.Close()
 			return nil, err
 		}
-		featureID, ok := tagFeatures[tagID]
+		featureID, ok := tagFeatures[groups.of(tagID)]
 		if !ok {
 			continue
 		}
+		sum := declared[featureID]
+		declared[featureID] = declaredSum{sum.total + directValue, sum.count + 1}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, featureID := range sortedStringKeys(declared) {
+		directValue := declared[featureID].total / float64(declared[featureID].count)
 		learned, exists := result[featureID]
 		if !exists {
 			learned = modelAffinity{featureID: featureID}
@@ -1208,11 +1228,7 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 			contexts:   contextJSON,
 		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := inheritTagPreferences(db, tagFeatures, result); err != nil {
+	if err := inheritTagPreferences(db, groups, tagFeatures, result); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -1237,7 +1253,8 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature, credit map
 	terms := map[string]watchLiftTerm{}
 	weights := map[string]float64{}
 	for family, weight := range map[string]float64{
-		"content": watchLiftSupport, "performer_identity": entityWatchLiftSupport, "studio": entityWatchLiftSupport,
+		"content": watchLiftSupport, "trait": watchLiftSupport,
+		"performer_identity": entityWatchLiftSupport, "studio": entityWatchLiftSupport,
 	} {
 		if weight > 0 {
 			weights[family] = weight
@@ -1325,11 +1342,15 @@ func modelSceneReasons(db dbx, sceneFeatures map[string][]storedFeature) (map[st
 	if sceneReasonSupport <= 0 {
 		return terms, nil
 	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return nil, err
+	}
 	subjects := map[[2]string]string{}
 	for _, features := range sceneFeatures {
 		for _, feature := range features {
 			switch feature.family {
-			case "content":
+			case "content", "trait":
 				if tagID := feature.metadata.get("tag_id").asString(); tagID != "" {
 					subjects[[2]string{"tag", tagID}] = feature.featureID
 				}
@@ -1356,6 +1377,9 @@ ORDER BY occurred_at_ms, answer_id, subject_type, subject_id`)
 		if kind == "missing_tag" {
 			kind = "tag"
 		}
+		if kind == "tag" {
+			subjectID = groups.of(subjectID)
+		}
 		featureID, ok := subjects[[2]string{kind, subjectID}]
 		if !ok {
 			continue
@@ -1377,8 +1401,11 @@ const inheritedSupport = 4.0
 // inheritTagPreferences mirrors PreferenceModelBuilder._inherit_tag_preferences.
 // Only tags without their own answer inherit, from the nearest generation of
 // ancestors holding any non-Never answer.
-func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[string]modelAffinity) error {
+// Group members answer, and inherit, as their group's canonical tag; several
+// answers in one group count as their mean.
+func inheritTagPreferences(db dbx, groups tagGroups, tagFeatures map[string]string, result map[string]modelAffinity) error {
 	answers := map[string]float64{}
+	answerCounts := map[string]int{}
 	answered := map[string]bool{}
 	rows, err := db.Query(`SELECT tag_id, value, blocked FROM direct_tag_preference ORDER BY tag_id`)
 	if err != nil {
@@ -1392,9 +1419,11 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 			rows.Close()
 			return err
 		}
+		tagID = groups.of(tagID)
 		answered[tagID] = true
 		if blocked == 0 {
-			answers[tagID] = value
+			answers[tagID] += value
+			answerCounts[tagID]++
 		}
 	}
 	rows.Close()
@@ -1403,6 +1432,9 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 	}
 	if len(answers) == 0 {
 		return nil
+	}
+	for tagID, count := range answerCounts {
+		answers[tagID] /= float64(count)
 	}
 	parents := map[string][]string{}
 	rows, err = db.Query(`SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id`)
@@ -1415,7 +1447,10 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 			rows.Close()
 			return err
 		}
-		parents[tagID] = append(parents[tagID], parentTagID)
+		tagID, parentTagID = groups.of(tagID), groups.of(parentTagID)
+		if tagID != parentTagID && !slices.Contains(parents[tagID], parentTagID) {
+			parents[tagID] = append(parents[tagID], parentTagID)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

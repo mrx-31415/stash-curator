@@ -276,6 +276,14 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetSceneAffinities(pluginDir, payload)
 	case "get_tag_questions":
 		return opGetTagQuestions(pluginDir, payload)
+	case "get_tag_groups":
+		return opGetTagGroups(pluginDir, payload)
+	case "set_tag_group":
+		return opSetTagGroup(pluginDir, payload)
+	case "split_tag_group":
+		return opSplitTagGroup(pluginDir, payload)
+	case "not_same_tags":
+		return opNotSameTags(pluginDir, payload)
 	case "get_performer_matchups":
 		return opGetPerformerMatchups(pluginDir, payload)
 	case "submit_performer_matchup":
