@@ -939,3 +939,156 @@ def test_co_star_answer_keeps_the_blame_on_the_other_performer(
     after = _affinities_by_name(tmp_path / "go" / "curator.sqlite3")
     assert after["performer:p2"] <= before["performer:p2"]
     assert after["performer:p1"] > before["performer:p1"]
+
+
+def _add_trait_tags(sidecar: Path) -> None:
+    """Two performer-describing tags on the unseen scene: one answered
+    (Dislike), one unanswered."""
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.executemany(
+            "INSERT INTO source_tag(tag_id, name, source_hash) VALUES (?, ?, ?)",
+            (("brown", "Brown Hair", "tbh"), ("green", "Green Eyes", "tge")),
+        )
+        connection.executemany(
+            "INSERT INTO scene_tag(scene_id, tag_id, provenance) VALUES (?, ?, 'scene')",
+            (("unseen-good", "brown"), ("unseen-good", "green"), ("unlabeled", "brown")),
+        )
+        for table in ("direct_tag_preference_history", "direct_tag_preference"):
+            connection.execute(
+                f"""
+                INSERT INTO {table}(preference_id, tag_id, value, blocked, occurred_at_ms)
+                VALUES ('pref-brown', 'brown', -1.0, 0, ?)
+                """,
+                (REFERENCE_MS - 86_400_000,),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_answered_trait_tag_scores_like_a_content_tag(binary: Path, tmp_path: Path) -> None:
+    """A tag that describes a performer only becomes a scoring feature once
+    it has a non-neutral answer; both implementations agree."""
+    built = {}
+    for name in ("py", "go"):
+        directory = tmp_path / name
+        directory.mkdir()
+        sidecar = directory / "curator.sqlite3"
+        make_feature_sidecar(sidecar)
+        _add_trait_tags(sidecar)
+        model_id, artifact = (
+            _run_python_build(sidecar) if name == "py" else _run_go_build(binary, sidecar)
+        )
+        built[name] = (model_id, artifact, sidecar)
+    (py_model, py_artifact, py_db), (go_model, go_artifact, _) = built["py"], built["go"]
+    assert go_model == py_model
+    assert artifact_tolerant_diff(go_artifact, py_artifact) == ""
+
+    connection = sqlite3.connect(py_db)
+    try:
+        feature_version = connection.execute(
+            "SELECT feature_version FROM model_version WHERE model_id=?", (py_model,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    derived = py_db.parent / f"{py_db.stem}-derived"
+    connection = sqlite3.connect(next(derived.glob(f"feature-{feature_version}.sqlite3")))
+    try:
+        families = dict(connection.execute("SELECT name, family FROM feature_definition"))
+    finally:
+        connection.close()
+    # Scored, but kept out of the content vectors that similarity reads.
+    assert families.get("tag:brown") == "trait"
+    assert "tag:green" not in families
+    connection = sqlite3.connect(py_artifact)
+    try:
+        declared = [
+            json.loads(row[0]).get("declared_preference")
+            for row in connection.execute("SELECT metadata_json FROM feature_affinity")
+        ]
+    finally:
+        connection.close()
+    assert -1.0 in declared
+    connection = sqlite3.connect(py_artifact)
+    try:
+        components = json.loads(
+            connection.execute(
+                "SELECT components_json FROM model_scene_score WHERE scene_id='unseen-good'"
+            ).fetchone()[0]
+        )
+    finally:
+        connection.close()
+    brown = [item for item in components["content"]["top"] if item["name"] == "tag:brown"]
+    assert brown and brown[0]["value"] < 0
+
+
+def test_tag_group_counts_once_in_both_implementations(binary: Path, tmp_path: Path) -> None:
+    """Grouped tags become one feature under the canonical tag; answers on
+    members combine; both implementations agree."""
+    built = {}
+    for name in ("py", "go"):
+        directory = tmp_path / name
+        directory.mkdir()
+        sidecar = directory / "curator.sqlite3"
+        make_feature_sidecar(sidecar)
+        connection = sqlite3.connect(sidecar)
+        try:
+            connection.execute(
+                "INSERT INTO application_meta(key, value) VALUES ('tag_groups', ?)",
+                (json.dumps({"groups": [["good", "unusual"]], "not_same": []}),),
+            )
+            for tag_id, value in (("good", 1.0), ("unusual", 0.5)):
+                for table in ("direct_tag_preference_history", "direct_tag_preference"):
+                    connection.execute(
+                        f"""
+                        INSERT INTO {table}(preference_id, tag_id, value, blocked, occurred_at_ms)
+                        VALUES (?, ?, ?, 0, ?)
+                        """,
+                        (f"pref-{tag_id}", tag_id, value, REFERENCE_MS - 86_400_000),
+                    )
+            connection.commit()
+        finally:
+            connection.close()
+        model_id, artifact = (
+            _run_python_build(sidecar) if name == "py" else _run_go_build(binary, sidecar)
+        )
+        built[name] = (model_id, artifact, sidecar)
+    (py_model, py_artifact, py_db), (go_model, go_artifact, _) = built["py"], built["go"]
+    assert go_model == py_model
+    assert artifact_tolerant_diff(go_artifact, py_artifact) == ""
+
+    connection = sqlite3.connect(py_db)
+    try:
+        feature_version = connection.execute(
+            "SELECT feature_version FROM model_version WHERE model_id=?", (py_model,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    derived = py_db.parent / f"{py_db.stem}-derived"
+    connection = sqlite3.connect(next(derived.glob(f"feature-{feature_version}.sqlite3")))
+    try:
+        names = {row[0] for row in connection.execute("SELECT name FROM feature_definition")}
+        on_unusual = {
+            row[0]
+            for row in connection.execute(
+                """
+                SELECT fd.name FROM entity_feature ef
+                JOIN feature_definition fd USING(feature_id)
+                WHERE ef.entity_type='scene' AND ef.entity_id='unusual'
+                """
+            )
+        }
+    finally:
+        connection.close()
+    assert "tag:unusual" not in names
+    assert "tag:good" in on_unusual
+    connection = sqlite3.connect(py_artifact)
+    try:
+        declared = [
+            json.loads(row[0]).get("declared_preference")
+            for row in connection.execute("SELECT metadata_json FROM feature_affinity")
+        ]
+    finally:
+        connection.close()
+    assert 0.75 in declared

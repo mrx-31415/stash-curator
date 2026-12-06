@@ -254,6 +254,12 @@
       description: "Pick who you would rather watch, for performers Curator is unsure about.",
     },
     {
+      value: "same_tags",
+      label: "Same tags",
+      icon: faClone,
+      description: "Tags that mean the same thing, counted as one.",
+    },
+    {
       value: "reasons",
       label: "Why these?",
       icon: faThumbsUp,
@@ -5717,12 +5723,260 @@
     return React.createElement(TasteSummary, { onOpenSentiment });
   }
 
+  // Same tags: pairs of tags that mostly sit on the same scenes (or are
+  // named alike), which the user can have Curator count as one. Stash's own
+  // tags never change; a group only changes how the model counts them.
+  function tagGroupScenes(count) {
+    return `${count.toLocaleString()} scene${count === 1 ? "" : "s"}`;
+  }
+
+  // Why a pair is suggested, strongest reason first, in plain words.
+  function tagGroupWhy(item) {
+    const reasons = item.reasons || (item.same_name ? ["name"] : []);
+    const smaller = item.left.scenes <= item.right.scenes ? item.left : item.right;
+    const bigger = smaller === item.left ? item.right : item.left;
+    const parts = [];
+    if (reasons.includes("stashdb")) {
+      parts.push(item.stashdb_name ? `StashDB counts both as ${item.stashdb_name}` : "StashDB counts both as one tag");
+    }
+    if (reasons.includes("name")) parts.push("same name apart from wording");
+    if (reasons.includes("nested") && !reasons.includes("overlap")) {
+      parts.push(`${Math.round(item.contained * 100)}% of ${smaller.name} scenes are also tagged ${bigger.name}`);
+    } else if (item.both === 0) {
+      parts.push("never on the same scene, so likely from different taggers");
+    } else if (item.overlap < 0.1) {
+      parts.push(`only ${tagGroupScenes(item.both)} ${item.both === 1 ? "has" : "have"} both, so likely from different taggers`);
+    } else {
+      parts.push(`${Math.round(item.overlap * 100)}% of scenes with either tag have both`);
+    }
+    if (item.relation === "right_under_left") parts.push(`${item.right.name} sits under ${item.left.name} in Stash`);
+    if (item.relation === "left_under_right") parts.push(`${item.left.name} sits under ${item.right.name} in Stash`);
+    return parts.join(" · ");
+  }
+
+  function tagGroupNarrower(item) {
+    return (item.reasons || []).length === 1 && item.reasons[0] === "nested";
+  }
+
+  function TagGroups() {
+    const [data, setData] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [busy, setBusy] = React.useState("");
+    const [note, setNote] = React.useState(null);
+    const [filter, setFilter] = React.useState("");
+    const [pick, setPick] = React.useState({ first: "", second: "" });
+    const listId = "curator-tag-group-tags";
+    useCuratorActivity("tag-groups", data === null && !error, "Looking for tags that mean the same…");
+
+    React.useEffect(() => {
+      operation({ operation: "get_tag_groups" })
+        .then(setData)
+        .catch((err) => setError(String((err && err.message) || err)));
+    }, []);
+
+    const run = async (key, request, nextNote) => {
+      setBusy(key);
+      setError("");
+      try {
+        setData(await operation(request));
+        setNote(nextNote);
+        return true;
+      } catch (err) {
+        setError(String((err && err.message) || err));
+        return false;
+      } finally {
+        setBusy("");
+      }
+    };
+
+    const merge = (item) => run(`merge:${item.left.tag_id}:${item.right.tag_id}`,
+      { operation: "set_tag_group", tag_ids: [item.left.tag_id, item.right.tag_id] },
+      {
+        text: `${item.left.name} and ${item.right.name} now count as one tag. Recommendations follow after the next model update.`,
+        undo: { operation: "split_tag_group", tag_id: item.left.tag_id, remember: false },
+      });
+    const apart = (item) => run(`apart:${item.left.tag_id}:${item.right.tag_id}`,
+      { operation: "not_same_tags", left_tag_id: item.left.tag_id, right_tag_id: item.right.tag_id },
+      {
+        text: `Keeping ${item.left.name} and ${item.right.name} apart.`,
+        undo: { operation: "not_same_tags", left_tag_id: item.left.tag_id, right_tag_id: item.right.tag_id, undo: true },
+      });
+    const split = (group) => run(`split:${group.tag_id}`,
+      { operation: "split_tag_group", tag_id: group.tag_id },
+      {
+        text: `${group.members.map((member) => member.name).join(" and ")} count separately again.`,
+        undo: { operation: "set_tag_group", tag_ids: group.members.map((member) => member.tag_id) },
+      });
+
+    if (data === null) {
+      return error
+        ? React.createElement("div", { className: "alert alert-danger" }, error)
+        : React.createElement("p", { className: "curator-insight-hint" }, "Looking for tags that mean the same…");
+    }
+    const suggestions = data.suggestions || [];
+    const likely = suggestions.filter((item) => !tagGroupNarrower(item));
+    const narrower = suggestions.filter(tagGroupNarrower);
+    const groups = [...(data.groups || [])].sort((x, y) => y.scenes - x.scenes);
+    const tags = data.tags || [];
+    const byName = new Map(tags.map((tag) => [tag.name.toLowerCase(), tag]));
+    const groupOf = new Map();
+    for (const group of groups) for (const member of group.members) groupOf.set(member.tag_id, group);
+    const first = byName.get(pick.first.trim().toLowerCase());
+    const second = byName.get(pick.second.trim().toLowerCase());
+    const sameGroup = first && second && groupOf.get(first.tag_id) && groupOf.get(first.tag_id) === groupOf.get(second.tag_id);
+    const canPick = first && second && first.tag_id !== second.tag_id && !sameGroup;
+    const pickHint = !pick.first.trim() || !pick.second.trim() ? ""
+      : !first || !second ? `No tag called ${!first ? pick.first.trim() : pick.second.trim()} on your scenes.`
+        : first.tag_id === second.tag_id ? "Pick two different tags."
+          : sameGroup ? `${first.name} and ${second.name} already count as one.`
+            : groupOf.get(first.tag_id) || groupOf.get(second.tag_id)
+              ? `Adds to the group shown as ${(groupOf.get(first.tag_id) || groupOf.get(second.tag_id)).members[0].name}.`
+              : "";
+    const submitPick = async (event) => {
+      event.preventDefault();
+      if (!canPick) return;
+      const ok = await run(`pick:${first.tag_id}:${second.tag_id}`,
+        { operation: "set_tag_group", tag_ids: [first.tag_id, second.tag_id] },
+        {
+          text: `${first.name} and ${second.name} now count as one tag. Recommendations follow after the next model update.`,
+          undo: groupOf.get(first.tag_id) || groupOf.get(second.tag_id)
+            ? null
+            : { operation: "split_tag_group", tag_id: first.tag_id, remember: false },
+        });
+      if (ok) setPick({ first: "", second: "" });
+    };
+    const needle = filter.trim().toLowerCase();
+    const shownGroups = needle
+      ? groups.filter((group) => group.members.some((member) => member.name.toLowerCase().includes(needle)))
+      : groups;
+
+    const heading = (text, count) => React.createElement("h3", null, text,
+      count > 0 && React.createElement("span", { className: "curator-tag-group-heading-count" }, count));
+    const names = (members, withCounts) => React.createElement(
+      "div",
+      { className: "curator-tag-group-names" },
+      members.map((member, index) => React.createElement(
+        React.Fragment,
+        { key: member.tag_id },
+        React.createElement(
+          "span",
+          { className: "curator-tag-group-member" },
+          index > 0 && React.createElement("span", { className: "curator-tag-group-and", "aria-hidden": "true" }, "="),
+          React.createElement("strong", null, member.name),
+          withCounts && React.createElement("span", { className: "curator-tag-group-count" }, tagGroupScenes(member.scenes))
+        )
+      ))
+    );
+    const suggestionList = (items) => React.createElement(
+      "ul",
+      { className: "curator-tag-group-list" },
+      items.map((item) => React.createElement(
+        "li",
+        { key: `${item.left.tag_id}:${item.right.tag_id}`, className: "curator-tag-group-row" },
+        names([item.left, item.right], true),
+        React.createElement("div", { className: "curator-tag-group-why" }, tagGroupWhy(item)),
+        React.createElement(
+          "div",
+          { className: "curator-tag-group-actions" },
+          React.createElement(Button, {
+            variant: "primary", size: "sm", disabled: Boolean(busy),
+            onClick: () => merge(item),
+          }, React.createElement(FontAwesomeIcon, { icon: faClone }), " Treat as one"),
+          React.createElement(Button, {
+            variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+            onClick: () => apart(item),
+          }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), " Not the same")
+        )
+      ))
+    );
+    const tagInput = (field, label) => React.createElement("input", {
+      type: "text",
+      className: "form-control form-control-sm",
+      list: listId,
+      placeholder: label,
+      "aria-label": label,
+      value: pick[field],
+      onChange: (event) => setPick({ ...pick, [field]: event.target.value }),
+    });
+
+    return React.createElement(
+      "div",
+      { className: "curator-tag-groups" },
+      React.createElement("p", { className: "curator-insight-hint" },
+        "Tags in a group count as one tag for your taste, viewing patterns and answers. Stash's tags stay as they are."),
+      error && React.createElement("div", { className: "alert alert-danger" }, error),
+      note && React.createElement(
+        "div",
+        { className: "curator-tag-groups-note", role: "status" },
+        React.createElement("span", null, note.text),
+        note.undo && React.createElement(Button, {
+          variant: "link", size: "sm", disabled: Boolean(busy),
+          onClick: () => run("undo", note.undo, null),
+        }, "Undo")
+      ),
+      heading("Look like the same tag", likely.length),
+      likely.length === 0
+        ? React.createElement("p", { className: "curator-insight-hint" }, "No more pairs look alike.")
+        : suggestionList(likely),
+      narrower.length > 0 && heading("Maybe a narrower kind", narrower.length),
+      narrower.length > 0 && React.createElement("p", { className: "curator-insight-hint" },
+        "One name adds a detail to the other. Treat them as one if the detail doesn't matter to you."),
+      narrower.length > 0 && suggestionList(narrower),
+      heading("Group tags yourself", 0),
+      React.createElement(
+        "form",
+        { className: "curator-tag-group-pick", onSubmit: submitPick },
+        tagInput("first", "A tag"),
+        React.createElement("span", { className: "curator-tag-group-and", "aria-hidden": "true" }, "="),
+        tagInput("second", "Same as"),
+        React.createElement(Button, {
+          type: "submit", variant: "primary", size: "sm", disabled: Boolean(busy) || !canPick,
+        }, React.createElement(FontAwesomeIcon, { icon: faClone }), " Treat as one"),
+        React.createElement("datalist", { id: listId },
+          tags.map((tag) => React.createElement("option", { key: tag.tag_id, value: tag.name }, tagGroupScenes(tag.scenes))))
+      ),
+      pickHint && React.createElement("p", { className: "curator-insight-hint curator-tag-group-pick-hint" }, pickHint),
+      groups.length > 0 && heading("Counted as one", groups.length),
+      groups.length > 8 && React.createElement("input", {
+        type: "search",
+        className: "form-control form-control-sm curator-tag-group-filter",
+        placeholder: "Find a group",
+        "aria-label": "Find a group",
+        value: filter,
+        onChange: (event) => setFilter(event.target.value),
+      }),
+      groups.length > 0 && shownGroups.length === 0 && React.createElement("p", { className: "curator-insight-hint" }, `No group has a tag matching ${filter.trim()}.`),
+      shownGroups.length > 0 && React.createElement(
+        "ul",
+        { className: "curator-tag-group-tiles" },
+        shownGroups.map((group) => React.createElement(
+          "li",
+          { key: group.tag_id, className: "curator-tag-group-tile" },
+          React.createElement(
+            "div",
+            { className: "curator-tag-group-tile-body" },
+            names(group.members, false),
+            React.createElement("div", { className: "curator-tag-group-why" },
+              `${tagGroupScenes(group.scenes)} · shown as ${group.members[0].name}`)
+          ),
+          React.createElement(Button, {
+            variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+            className: "curator-tag-group-split",
+            title: "Count separately", "aria-label": `Count ${group.members.map((member) => member.name).join(" and ")} separately`,
+            onClick: () => split(group),
+          }, React.createElement(FontAwesomeIcon, { icon: faRotateLeft }))
+        ))
+      )
+    );
+  }
+
   function CuratePanel({ section, onSelectSection, sentimentQuery }) {
     const active = CURATE_SECTIONS.find((item) => item.value === section) || CURATE_SECTIONS[0];
     const chatFeed = React.useMemo(() => pageChatCurateFeed(active.value), [active.value]);
     const bodies = {
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
       performers: () => React.createElement(PerformerMatchups),
+      same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
       progress: () => React.createElement(CurateProgress, { onFixTag: (tagId) => onSelectSection("sentiment", { sentTag: tagId }) }),

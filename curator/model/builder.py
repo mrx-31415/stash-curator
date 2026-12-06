@@ -21,6 +21,7 @@ from curator.features import FeatureBuilder, FeatureStore
 from curator.features.builder import _fingerprint_table
 from curator.features.profiles import NUMERIC_BLOCKS, NUMERIC_SCALES
 from curator.features.store import StoredFeature
+from curator.features.tag_groups import TagGroups, read_tag_groups
 from curator.model.boundaries import scene_eligibility
 from curator.model.curves import blend_appeal, direct_confidence, scene_recovery
 from curator.model.fingerprint import SCORING_FINGERPRINT
@@ -348,6 +349,9 @@ def _confirmed_tag_candidates(contributions: list[dict[str, object]]) -> list[di
     for item in contributions:
         metadata = item.get("metadata")
         if not isinstance(metadata, dict) or metadata.get("tag_id") is None:
+            continue
+        # A performer trait the user leans against is not a taste to stretch.
+        if metadata.get("describes_performer") is True:
             continue
         reason = metadata.get("role_reason")
         if not (isinstance(reason, str) and reason.startswith("stashdb_")):
@@ -1422,20 +1426,27 @@ class PreferenceModelBuilder:
             str(feature.metadata["tag_id"]): feature.feature_id
             for features in scene_features.values()
             for feature in features
-            if feature.family == "content" and feature.metadata.get("tag_id")
+            if feature.family in ("content", "trait") and feature.metadata.get("tag_id")
         }
+        groups = read_tag_groups(self.connection)
+        # Answers on a group's members count once, as their mean.
+        declared: dict[str, tuple[float, int]] = {}
         for row in self.connection.execute(
             "SELECT tag_id, value FROM direct_tag_preference ORDER BY tag_id"
         ):
-            direct_feature_id = tag_features.get(str(row["tag_id"]))
+            direct_feature_id = tag_features.get(groups.of(str(row["tag_id"])))
             if direct_feature_id is None:
                 continue
+            total, count = declared.get(direct_feature_id, (0.0, 0))
+            declared[direct_feature_id] = (total + float(row["value"]), count + 1)
+        for direct_feature_id in sorted(declared):
+            total, count = declared[direct_feature_id]
             learned = result.get(
                 direct_feature_id,
                 _Affinity(direct_feature_id, 0.0, 0.0, 0.0, 0, {}),
             )
             direct_support = 8.0
-            direct_value = float(row["value"])
+            direct_value = total / count
             result[direct_feature_id] = _Affinity(
                 direct_feature_id,
                 _clamp(
@@ -1452,7 +1463,7 @@ class PreferenceModelBuilder:
                     "learned_confidence": learned.confidence,
                 },
             )
-        self._inherit_tag_preferences(tag_features, result)
+        self._inherit_tag_preferences(groups, tag_features, result)
         return result
 
     def _watch_lift(
@@ -1476,6 +1487,7 @@ class PreferenceModelBuilder:
             family: weight
             for family, weight in (
                 ("content", self.config.model.watch_lift_support),
+                ("trait", self.config.model.watch_lift_support),
                 ("performer_identity", self.config.model.entity_watch_lift_support),
                 ("studio", self.config.model.entity_watch_lift_support),
             )
@@ -1528,10 +1540,11 @@ class PreferenceModelBuilder:
         weight = self.config.model.scene_reason_support
         if weight <= 0:
             return {}
+        groups = read_tag_groups(self.connection)
         subjects: dict[tuple[str, str], str] = {}
         for features in scene_features.values():
             for feature in features:
-                if feature.family == "content" and feature.metadata.get("tag_id"):
+                if feature.family in ("content", "trait") and feature.metadata.get("tag_id"):
                     subjects[("tag", str(feature.metadata["tag_id"]))] = feature.feature_id
                 elif feature.family == "performer_identity":
                     subjects[("performer", feature.name.removeprefix("performer:"))] = (
@@ -1547,7 +1560,10 @@ class PreferenceModelBuilder:
             """
         ):
             kind = "tag" if row["subject_type"] == "missing_tag" else str(row["subject_type"])
-            feature_id = subjects.get((kind, str(row["subject_id"])))
+            subject_id = str(row["subject_id"])
+            if kind == "tag":
+                subject_id = groups.of(subject_id)
+            feature_id = subjects.get((kind, subject_id))
             if feature_id is None:
                 continue
             support, numerator = terms.get(feature_id, (0.0, 0.0))
@@ -1555,29 +1571,37 @@ class PreferenceModelBuilder:
         return terms
 
     def _inherit_tag_preferences(
-        self, tag_features: dict[str, str], result: dict[str, _Affinity]
+        self, groups: TagGroups, tag_features: dict[str, str], result: dict[str, _Affinity]
     ) -> None:
         """Blend the nearest answered ancestors' mean answer into unanswered tags.
 
         Half a direct answer's support: a replay on real answers found a
         parent's answer predicts a child's far better than learned history.
-        Never answers do not propagate here.
+        Never answers do not propagate here. Group members answer, and
+        inherit, as their group's canonical tag; several answers in one group
+        count as their mean.
         """
-        answers: dict[str, float] = {}
+        sums: dict[str, tuple[float, int]] = {}
         answered: set[str] = set()
         for row in self.connection.execute(
             "SELECT tag_id, value, blocked FROM direct_tag_preference ORDER BY tag_id"
         ):
-            answered.add(str(row["tag_id"]))
+            tag_id = groups.of(str(row["tag_id"]))
+            answered.add(tag_id)
             if not row["blocked"]:
-                answers[str(row["tag_id"])] = float(row["value"])
-        if not answers:
+                total, count = sums.get(tag_id, (0.0, 0))
+                sums[tag_id] = (total + float(row["value"]), count + 1)
+        if not sums:
             return
+        answers = {tag_id: total / count for tag_id, (total, count) in sums.items()}
         parents: dict[str, list[str]] = defaultdict(list)
         for row in self.connection.execute(
             "SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id"
         ):
-            parents[str(row["tag_id"])].append(str(row["parent_tag_id"]))
+            child = groups.of(str(row["tag_id"]))
+            parent = groups.of(str(row["parent_tag_id"]))
+            if child != parent and parent not in parents[child]:
+                parents[child].append(parent)
         for tag_id in sorted(tag_features):
             if tag_id in answered or not parents.get(tag_id):
                 continue
@@ -1739,7 +1763,10 @@ class PreferenceModelBuilder:
             ):
                 contributions = []
                 for feature in features:
-                    if feature.family != family:
+                    # Answered performer traits score with the content tags.
+                    if feature.family != family and not (
+                        family == "content" and feature.family == "trait"
+                    ):
                         continue
                     affinity = affinities.get(feature.feature_id)
                     if affinity is None:

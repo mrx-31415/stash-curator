@@ -26,6 +26,7 @@ from curator.features.profiles import (
     similarity_penalty,
 )
 from curator.features.profiles import SimilarityResult as ProfileSimilarityResult
+from curator.features.tag_groups import tag_group_alias_keys
 from curator.graphql import GraphQLClient, GraphQLError
 from curator.model import ModelUpdateCoordinator, RecommendationModelStore
 from curator.model.builder import LINKED_PERFORMERS
@@ -2112,6 +2113,11 @@ class ExpandService:
             mappings[f"name:{str(row['tag_name']).casefold()}"].add(name)
             if local_id in external_ids:
                 mappings[f"id:{external_ids[local_id]}"].add(name)
+        # A grouped tag on an external scene counts as its group.
+        for canonical_key, member_key in tag_group_alias_keys(
+            self.connection, self.stashbox_endpoint
+        ):
+            mappings[member_key] |= mappings.get(canonical_key, set())
         parents: dict[str, set[str]] = defaultdict(set)
         for row in self.connection.execute("SELECT tag_id, parent_tag_id FROM tag_parent"):
             child = f"tag:{row['tag_id']}"
@@ -2515,7 +2521,7 @@ class ExpandService:
             JOIN source_tag t ON d.name='tag:' || t.tag_id
             LEFT JOIN source_tag_stash_id ids ON ids.tag_id=t.tag_id
               AND lower(rtrim(ids.endpoint, '/'))=lower(rtrim(?, '/'))
-            WHERE a.model_id=? AND d.feature_version=? AND d.family='content'
+            WHERE a.model_id=? AND d.feature_version=? AND d.family IN ('content', 'trait')
             """,
             (self.stashbox_endpoint, model_id, feature_version),
         ):
@@ -2523,6 +2529,12 @@ class ExpandService:
             tag_affinity[f"name:{str(row['name']).casefold()}"] = value
             if row["stash_id"]:
                 tag_affinity[f"id:{row['stash_id']}"] = value
+        # A grouped tag scores as its group.
+        for canonical_key, member_key in tag_group_alias_keys(
+            self.connection, self.stashbox_endpoint
+        ):
+            if canonical_key in tag_affinity:
+                tag_affinity.setdefault(member_key, tag_affinity[canonical_key])
         for row in self.connection.execute(
             """
             SELECT ids.stash_id, t.name, p.value
