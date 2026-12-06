@@ -9486,93 +9486,104 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   .curator-tag-group-filter { max-width: none; }
 }
 
-/* Phones, both matchup kinds: the cards stack, each a full-width clip in
-   its own 16:9 frame (landscape scenes, uncropped). The Pick button sits
-   over the clip's bottom corner, full-bleed, and carries who it is (the
+/* Full-bleed matchup cards, both kinds, every width: the clips fill the
+   card edge to edge in 16:9 frames (landscape scenes, uncropped). The Pick
+   button sits over the clips' bottom corner and carries who it is (the
    portrait, the name, the rank): left for the first card, right for the
-   second, like the arrow keys. A tap anywhere on the clip picks too. The
-   ladder flights land on the button's portrait. A tag's line status and
-   actions take one short row under its clip; a performer card has none. */
+   second, like the arrow keys. The clip area stretches to the taller
+   card, so with fewer clips the button sits under them, level with the
+   other card's. The ladder flights land on the button's portrait. One short row under the clips holds the line status, the
+   reason and the tag's actions. */
+.curator-matchups .curator-matchup-side {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "clips" "who";
+  grid-template-rows: 1fr auto;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.curator-matchups .curator-matchup-examples { gap: 2px; }
+.curator-matchups .curator-matchup-examples > * { aspect-ratio: 16 / 9; border-radius: 0; }
+.curator-matchups .curator-matchup-examples video { padding: 0; width: 100%; height: 100%; object-fit: cover; }
+.curator-matchups .curator-matchup-pick {
+  grid-area: clips;
+  align-self: end;
+  justify-self: start;
+  z-index: 2;
+  margin: 0.6rem;
+  max-width: calc(100% - 1.2rem);
+  min-height: 40px;
+  padding: 0.3rem 0.9rem 0.3rem 0.3rem;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 1.05rem;
+  line-height: 1.2;
+  color: #fff;
+  background: rgba(12, 16, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.curator-matchups .curator-matchup-pick:hover,
+.curator-matchups .curator-matchup-pick:focus,
+.curator-matchups .curator-matchup-pick:active { color: #fff; background: rgba(19, 106, 176, 0.85); border-color: rgba(255, 255, 255, 0.3); }
+/* The right card mirrors the left: its button on the right, like → is. */
+.curator-matchups .curator-matchup-slot.is-right .curator-matchup-pick {
+  justify-self: end;
+  flex-direction: row-reverse;
+  text-align: right;
+  padding: 0.3rem 0.3rem 0.3rem 0.9rem;
+}
+.curator-matchups .curator-matchup-pick-face {
+  display: block;
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top;
+}
+.curator-matchups.is-tags .curator-matchup-pick-face { object-position: center; }
+.curator-matchups .curator-matchup-pick-face.is-away { visibility: hidden; }
+.curator-matchups .curator-matchup-pick-rank { display: block; font-size: 0.8rem; font-weight: 500; opacity: 0.85; }
+.curator-matchups .curator-matchup-key { background: rgba(255, 255, 255, 0.15); }
+/* Name, rank and portrait are on the button; what's left under the clips
+   is the line status, the reason and a tag's actions, in one row. */
+.curator-matchups .curator-matchup-name,
+.curator-matchups .curator-matchup-rank,
+.curator-matchups .curator-matchup-face { display: none; }
+.curator-matchups .curator-matchup-who { padding: 0.5rem 0.75rem; }
+.curator-matchups .curator-matchup-id {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+}
+.curator-matchups .curator-matchup-id .curator-tag-question-reason { flex: 1 1 14rem; }
+.curator-matchups .curator-matchup-side-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; margin: 0 0 0 auto; }
+
+/* Phones: the cards stack, one full-width clip each, and a tap on the clip
+   picks. A performer card has nothing under its clip. */
 @container (max-width: 760px) {
   .curator-matchups .curator-matchup-sides { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin: 0.5rem 0; }
   .curator-matchups .curator-matchup-vs { display: none; }
-  .curator-matchups .curator-matchup-side {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "clips" "who";
-    grid-template-rows: auto auto;
-    gap: 0;
-    padding: 0;
-    overflow: hidden;
-  }
-  .curator-matchups .curator-matchup-pick {
-    grid-area: clips;
-    align-self: end;
-    justify-self: start;
-    z-index: 2;
-    margin: 0.5rem;
-    max-width: calc(100% - 1rem);
-    min-height: 40px;
-    padding: 0.3rem 0.7rem 0.3rem 0.3rem;
-    justify-content: flex-start;
-    text-align: left;
-    font-size: 0.9rem;
-    line-height: 1.2;
-    color: #fff;
-    background: rgba(12, 16, 22, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  }
-  .curator-matchups .curator-matchup-pick:hover,
-  .curator-matchups .curator-matchup-pick:focus,
-  .curator-matchups .curator-matchup-pick:active { color: #fff; background: rgba(19, 106, 176, 0.85); border-color: rgba(255, 255, 255, 0.3); }
-  /* The right card mirrors the left: its button on the right, like → is. */
-  .curator-matchups .curator-matchup-slot.is-right .curator-matchup-pick {
-    justify-self: end;
-    flex-direction: row-reverse;
-    text-align: right;
-    padding: 0.3rem 0.3rem 0.3rem 0.7rem;
-  }
-  .curator-matchups .curator-matchup-pick-face {
-    display: block;
-    width: 2.4rem;
-    height: 2.4rem;
-    flex: none;
-    border-radius: 50%;
-    object-fit: cover;
-    object-position: top;
-  }
-  .curator-matchups.is-tags .curator-matchup-pick-face { object-position: center; }
-  .curator-matchups .curator-matchup-pick-face.is-away { visibility: hidden; }
-  .curator-matchups .curator-matchup-pick-rank { display: block; font-size: 0.72rem; font-weight: 500; opacity: 0.85; }
-  .curator-matchups .curator-matchup-pick-verb { display: none; }
-  /* Name, rank and portrait are on the button; what's left under a tag's
-     clip is its line status and actions, in one row. */
-  .curator-matchups .curator-matchup-name,
-  .curator-matchups .curator-matchup-rank,
-  .curator-matchups .curator-matchup-face { display: none; }
+  .curator-matchups .curator-matchup-pick { margin: 0.5rem; max-width: calc(100% - 1rem); font-size: 0.9rem; }
+  .curator-matchups .curator-matchup-pick,
+  .curator-matchups .curator-matchup-slot.is-right .curator-matchup-pick { padding-left: 0.3rem; padding-right: 0.8rem; }
+  .curator-matchups .curator-matchup-slot.is-right .curator-matchup-pick { padding-left: 0.8rem; padding-right: 0.3rem; }
+  .curator-matchups .curator-matchup-pick-face { width: 2.4rem; height: 2.4rem; }
+  .curator-matchups .curator-matchup-pick-rank { font-size: 0.72rem; }
   .curator-matchups:not(.is-tags) .curator-matchup-who { display: none; }
   .curator-matchups .curator-matchup-who { padding: 0.4rem 0.5rem; }
-  .curator-matchups .curator-matchup-id {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.3rem 0.5rem;
-  }
-  .curator-matchups .curator-matchup-examples > * {
-    flex-basis: 100%;
-    aspect-ratio: 16 / 9;
-    border-radius: 0;
-  }
-  .curator-matchups .curator-matchup-examples video { padding: 0; }
+  .curator-matchups .curator-matchup-id .curator-tag-question-reason { display: none; }
+  .curator-matchups .curator-matchup-examples > * { flex-basis: 100%; }
   /* The legend is the desktop's; on a phone the boxes speak for themselves. */
   .curator-matchups .curator-matchup-legend { display: none; }
   .curator-matchups .curator-matchup-line-side { font-size: 0.75rem; }
-  .curator-matchups .curator-matchup-side-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
   .curator-matchups h3.curator-matchup-ask { font-size: 1rem; margin: 0.25rem 0 0; }
   .curator-matchups .curator-matchup-layout { gap: 0.5rem; }
   /* The clip-size control is hidden here, so a row with no chat bubble is empty. */

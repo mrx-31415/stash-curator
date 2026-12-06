@@ -3368,7 +3368,7 @@
         React.createElement(Button, { className: "curator-matchup-pick", variant: "primary", disabled, onClick: onPick, "aria-label": `Pick ${side.name}` },
           kind.portrait(side.performer_id) && React.createElement("img", { className: `curator-matchup-pick-face${showPortrait ? "" : " is-away"}`, src: kind.portrait(side.performer_id), alt: "", loading: "lazy", draggable: false }),
           React.createElement("span", { className: "curator-matchup-pick-text" },
-            React.createElement("span", null, React.createElement("span", { className: "curator-matchup-pick-verb" }, "Pick "), side.name),
+            React.createElement("span", null, side.name),
             rankText && React.createElement("small", { className: `curator-matchup-pick-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText)),
           React.createElement("kbd", { className: "curator-matchup-key" }, keyHint))
       )
