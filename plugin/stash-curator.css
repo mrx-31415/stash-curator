@@ -9369,6 +9369,218 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 }
 .curator-matchup-ignored-note > span { flex: 1 1 18rem; }
 
+/* Placement runs: what's being placed (or an offer to check), above the pair. */
+.curator-matchup-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.9rem;
+  border-left: 3px solid #48aff0;
+  border-radius: 6px;
+  background: var(--curator-surface-raised);
+}
+.curator-matchup-run > span { flex: 1 1 16rem; }
+.curator-matchup-run:not(.is-offer):not(.is-done) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "main stop" "detail stop";
+  gap: 0.1rem 0.75rem;
+}
+.curator-matchup-run:not(.is-offer):not(.is-done) > .btn { grid-area: stop; }
+.curator-run-main, .curator-run-detail { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.curator-run-main { grid-area: main; }
+.curator-run-detail { grid-area: detail; font-size: 0.85rem; color: var(--curator-text-muted); }
+.curator-matchup-run.is-offer { border-left-color: #ffb366; }
+.curator-matchup-run.is-done { border-left-color: #3dcc91; }
+.curator-matchup-run.is-done > span { font-weight: 600; }
+.curator-placement-now { font-variant-numeric: tabular-nums; font-weight: 600; }
+.curator-placement-now.is-up { color: #3dcc91; }
+.curator-placement-now.is-down { color: #ffb366; }
+/* A climb heats up with each win in a row: a slow, flickering fire glow
+   that builds with the streak, and a gentle pulse on top. */
+.curator-matchup-run { position: relative; isolation: isolate; }
+.curator-matchup-run[class*="is-heat-"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(130% 160% at 0% 50%, var(--fire) 0%, transparent 72%);
+  transform-origin: 0 50%;
+  animation: curator-fire 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.curator-matchup-run.is-heat-1 { border-left-color: #ffd166; --fire: rgba(255, 209, 102, 0.12); }
+.curator-matchup-run.is-heat-2 { border-left-color: #ffb366; --fire: rgba(255, 170, 90, 0.2); --heat: rgba(255, 179, 102, 0.18); animation: curator-heat 2s ease-in-out infinite; }
+.curator-matchup-run.is-heat-3 { border-left-color: #ff8a4c; --fire: rgba(255, 128, 64, 0.28); --heat: rgba(255, 138, 76, 0.22); animation: curator-heat 1.5s ease-in-out infinite; }
+.curator-matchup-run.is-heat-4 { border-left-color: #ff5d3a; --fire: rgba(255, 90, 50, 0.36); --heat: rgba(255, 93, 58, 0.26); animation: curator-heat 1.1s ease-in-out infinite; }
+@keyframes curator-heat { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 14px 1px var(--heat); } }
+@keyframes curator-fire {
+  0%, 100% { opacity: 0.75; transform: scaleX(1); }
+  18% { opacity: 0.95; transform: scaleX(1.03); }
+  33% { opacity: 0.8; transform: scaleX(0.99); }
+  52% { opacity: 1; transform: scaleX(1.05); }
+  71% { opacity: 0.85; transform: scaleX(1.01); }
+  86% { opacity: 0.95; transform: scaleX(1.03); }
+}
+/* The climber's card: fire swirls around it. Two soft, blurred layers turn
+   in opposite directions at different speeds, so the glow keeps changing
+   shape instead of tracing the card's outline. Both spin faster and burn
+   hotter as the streak grows, and the outer one breathes with the pulse. */
+@property --fire-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --fire-angle-2 { syntax: "<angle>"; inherits: false; initial-value: 120deg; }
+.curator-matchup-slot[class*="is-heat-"] { isolation: isolate; }
+.curator-matchup-slot[class*="is-heat-"]::before,
+.curator-matchup-slot[class*="is-heat-"]::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.curator-matchup-slot[class*="is-heat-"]::before {
+  inset: -14px;
+  border-radius: 40px;
+  background: conic-gradient(from var(--fire-angle),
+    var(--fire-hot) 0%, var(--fire) 10%, transparent 28%, var(--fire-low) 40%,
+    var(--fire-hot) 52%, var(--fire) 62%, transparent 80%, var(--fire-low) 90%, var(--fire-hot) 100%);
+  filter: blur(18px);
+  animation: curator-swirl var(--swirl) linear infinite, curator-breathe var(--pulse, 3.4s) ease-in-out infinite;
+}
+.curator-matchup-slot[class*="is-heat-"]::after {
+  inset: -6px;
+  border-radius: 22px;
+  background: conic-gradient(from var(--fire-angle-2),
+    var(--fire) 0%, transparent 20%, var(--fire-hot) 33%, transparent 55%,
+    var(--fire) 70%, transparent 85%, var(--fire) 100%);
+  filter: blur(9px);
+  opacity: 0.8;
+  animation: curator-swirl-back calc(var(--swirl) * 1.6) linear infinite, curator-fire 3.4s ease-in-out infinite;
+}
+@keyframes curator-swirl { to { --fire-angle: 360deg; } }
+@keyframes curator-swirl-back { to { --fire-angle-2: -240deg; } }
+@keyframes curator-breathe {
+  0%, 100% { opacity: 0.7; transform: scale(0.985); }
+  50% { opacity: 1; transform: scale(1.025); }
+}
+.curator-matchup-slot.is-heat-1 { --fire-low: rgba(255, 209, 102, 0.08); --swirl: 9s; --fire: rgba(255, 209, 102, 0.3); --fire-hot: rgba(255, 230, 150, 0.45); }
+.curator-matchup-slot.is-heat-2 { --fire-low: rgba(255, 170, 90, 0.12); --swirl: 6.5s; --pulse: 2s; --fire: rgba(255, 170, 90, 0.5); --fire-hot: rgba(255, 214, 120, 0.65); }
+.curator-matchup-slot.is-heat-3 { --fire-low: rgba(255, 128, 64, 0.16); --swirl: 4.5s; --pulse: 1.5s; --fire: rgba(255, 128, 64, 0.65); --fire-hot: rgba(255, 200, 90, 0.8); }
+.curator-matchup-slot.is-heat-4 { --fire-low: rgba(255, 90, 50, 0.22); --swirl: 3s; --pulse: 1.1s; --fire: rgba(255, 90, 50, 0.8); --fire-hot: rgba(255, 190, 70, 0.95); }
+
+/* In a run the climber's card stays put between pairs: it doesn't fall
+   away, and new clips fade in rather than rise. */
+.curator-matchup-sides.is-leaving .curator-matchup-slot.is-steady .curator-matchup-id,
+.curator-matchup-sides.is-leaving .curator-matchup-slot.is-steady .curator-matchup-examples > *,
+.curator-matchup-sides.is-leaving .curator-matchup-slot.is-steady .curator-matchup-pick { animation: none; }
+.curator-matchup-slot.is-steady .curator-matchup-examples > * { animation-name: curator-clip-fade; animation-duration: 500ms; }
+@keyframes curator-clip-fade { from { opacity: 0; } to { opacity: 1; } }
+.curator-placement-streak { display: inline-block; font-weight: 700; color: #ff8a4c; animation: curator-land 450ms cubic-bezier(0.2, 1.8, 0.4, 1) both; }
+.curator-placement-jump { color: var(--curator-text-muted); }
+
+/* The end of a placement run: a card with confetti where the pair was. */
+.curator-placement-done {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "face text" "face actions" "next next";
+  gap: 0.4rem 1.1rem;
+  align-items: center;
+  margin: 0.5rem 0 1rem;
+  padding: 1.4rem 1.6rem;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  /* A shimmering border: the card's colour inside, a moving gradient on the edge. */
+  background:
+    linear-gradient(var(--curator-surface-raised), var(--curator-surface-raised)) padding-box,
+    linear-gradient(110deg, #48aff0, #3dcc91, #ffd166, #48aff0) border-box;
+  background-size: 100% 100%, 300% 100%;
+  animation: curator-placement-pop 520ms cubic-bezier(0.2, 1.5, 0.4, 1) both, curator-border-shimmer 2.2s linear infinite;
+}
+@keyframes curator-border-shimmer { to { background-position: 0 0, -300% 0; } }
+.curator-placement-face-wrap { grid-area: face; position: relative; animation: curator-face-bounce 900ms cubic-bezier(0.2, 1.6, 0.4, 1) 120ms both; }
+.curator-placement-done .curator-placement-face { position: relative; display: block; width: 84px; height: 112px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 3px #3dcc91, 0 0 24px rgba(61, 204, 145, 0.6); }
+.curator-placement-done .curator-placement-face img { width: 100%; height: 100%; object-fit: cover; }
+.curator-placement-ring { position: absolute; inset: -6px; border-radius: 14px; border: 3px solid #ffd166; opacity: 0; animation: curator-ring 1100ms ease-out 200ms 2 both; pointer-events: none; }
+.curator-placement-ranks { display: flex; align-items: baseline; gap: 0.35rem; font-variant-numeric: tabular-nums; }
+.curator-placement-from { font-size: 1.3rem; color: var(--curator-text-muted); text-decoration: line-through; }
+.curator-rank-roll { font-size: 2.6rem; font-weight: 800; line-height: 1; color: #3dcc91; }
+.curator-rank-roll.is-landed { animation: curator-land 500ms cubic-bezier(0.2, 1.8, 0.4, 1) both; text-shadow: 0 0 18px rgba(61, 204, 145, 0.7); }
+.curator-placement-next { grid-area: next; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.6rem; padding-top: 0.8rem; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.curator-placement-next-label { font-weight: 600; margin-right: 0.25rem; }
+.curator-placement-next .curator-tag-ask { flex: 1 1 14rem; }
+.curator-placement-suggestion { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.7rem 0.25rem 0.25rem; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; background: rgba(255, 255, 255, 0.04); color: inherit; text-align: left; transition: transform 120ms, background-color 120ms; }
+.curator-placement-suggestion:hover, .curator-placement-suggestion:focus-visible { background: rgba(72, 175, 240, 0.18); transform: translateY(-1px); }
+.curator-placement-suggestion .curator-ladder-portrait { position: relative; width: 30px; height: 40px; flex: none; border-radius: 999px; overflow: hidden; }
+.curator-placement-suggestion .curator-ladder-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.curator-placement-suggestion > span { display: grid; line-height: 1.15; }
+.curator-placement-suggestion small { color: var(--curator-text-muted); }
+.curator-placement-text { grid-area: text; display: grid; gap: 0.2rem; }
+.curator-placement-text strong { font-size: 1.6rem; line-height: 1.1; animation: curator-land 600ms cubic-bezier(0.2, 1.8, 0.4, 1) 80ms both; }
+.curator-placement-done.is-big .curator-placement-text strong { font-size: 2rem; }
+.curator-placement-done.is-up .curator-placement-text strong { color: #3dcc91; }
+.curator-placement-text small { color: var(--curator-text-muted); }
+.curator-placement-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.curator-placement-timer { flex: 1 1 6rem; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.curator-placement-timer::after { content: ""; display: block; height: 100%; background: #48aff0; transform-origin: left; animation: curator-timer 6s linear both; }
+.curator-placement-timer::after { animation-duration: 4.2s; }
+.curator-placement-timer.is-held::after { animation-play-state: paused; }
+.curator-confetti { position: absolute; left: 50%; top: 40%; width: 0; height: 0; pointer-events: none; z-index: 3; }
+.curator-confetti > span.is-round { width: 9px; height: 9px; border-radius: 50%; }
+.curator-confetti > span.is-long { width: 4px; height: 16px; }
+.curator-confetti > span {
+  position: absolute;
+  width: 8px;
+  height: 12px;
+  border-radius: 2px;
+  background: hsl(var(--hue), 85%, 60%);
+  opacity: 0;
+  animation: curator-confetti ease-out both;
+}
+@keyframes curator-confetti {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  45% { opacity: 1; transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) / 2)); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + var(--fall))) rotate(var(--rot)); }
+}
+@keyframes curator-ring { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes curator-face-bounce { 0% { transform: scale(0.6) rotate(-6deg); } 60% { transform: scale(1.12) rotate(2deg); } 100% { transform: none; } }
+@keyframes curator-land { 0% { transform: scale(0.7); } 60% { transform: scale(1.18); } 100% { transform: none; } }
+@keyframes curator-placement-pop { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes curator-shimmer { to { background-position: -300% 0; } }
+@keyframes curator-timer { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* The placed performer's ladder row shimmers while the result shows. */
+.curator-ladder-rung.is-celebrate { background: linear-gradient(110deg, rgba(61, 204, 145, 0.08), rgba(255, 209, 102, 0.35), rgba(61, 204, 145, 0.08)); background-size: 300% 100%; animation: curator-shimmer 1.6s linear infinite; }
+.curator-ladder-rung.is-celebrate > .curator-ladder-portrait { box-shadow: 0 0 0 2px #ffd166, 0 0 16px rgba(255, 209, 102, 0.8); }
+@media (prefers-reduced-motion: reduce) {
+  .curator-placement-done, .curator-ladder-rung.is-celebrate, .curator-placement-timer::after, .curator-placement-ring, .curator-placement-face-wrap,
+  .curator-rank-roll.is-landed, .curator-placement-text strong, .curator-matchup-run[class*="is-heat-"], .curator-matchup-run[class*="is-heat-"]::before,
+  .curator-matchup-slot[class*="is-heat-"]::before, .curator-matchup-slot[class*="is-heat-"]::after, .curator-matchup-slot[class*="is-heat-"] .curator-matchup-side,
+  .curator-placement-streak { animation: none; }
+}
+/* A run's ladder: what it has ruled out fades, the open range stays lit. */
+.curator-ladder-rung.is-run-closed > .curator-ladder-portrait { filter: grayscale(0.9) brightness(0.55); }
+.curator-ladder-rung.is-run-closed .curator-ladder-name,
+.curator-ladder-rung.is-run-closed .curator-ladder-rank { opacity: 0.45; }
+
+/* Ladder: click a rung to place it; Stash's rating and favourite on the rail. */
+.curator-ladder-rung.is-placeable { cursor: pointer; }
+.curator-ladder-rung.is-placeable:hover { background-color: rgba(255, 255, 255, 0.05); }
+.curator-ladder-rung.is-placeable:focus-visible { outline: 2px solid #48aff0; outline-offset: -2px; }
+.curator-ladder-rung.is-placing > .curator-ladder-portrait { box-shadow: 0 0 0 2px #3dcc91, 0 0 12px rgba(61, 204, 145, 0.55); }
+.curator-ladder-rung[class*="is-stash-"] > .curator-ladder-portrait { outline: 2px dashed #ffb366; outline-offset: 1px; }
+.curator-ladder-stash { display: none; }
+.curator-ladder-rail.is-named .curator-ladder-stash {
+  display: block;
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--curator-text-muted);
+}
+.curator-ladder-rung[class*="is-stash-"] .curator-ladder-stash { color: #ffb366; font-weight: 600; }
+
 /* Tag matchups: ask about a tag (fuzzy dropdown above the pair). */
 .curator-tag-ask { position: relative; flex: 0 1 18rem; min-width: 12rem; }
 .curator-tag-ask input { width: 100%; }
@@ -9586,6 +9798,16 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   .curator-matchups .curator-matchup-legend { display: none; }
   .curator-matchups .curator-matchup-line-side { font-size: 0.75rem; }
   .curator-matchups h3.curator-matchup-ask { font-size: 1rem; margin: 0.25rem 0 0; }
+  /* Always two lines tall: a short pair of names doesn't pull the cards up. */
+  .curator-matchups h3.curator-matchup-ask {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.3;
+    min-height: 2.6em;
+    align-content: center;
+  }
   .curator-matchups .curator-matchup-layout { gap: 0.5rem; }
   /* The clip-size control is hidden here, so a row with no chat bubble is empty. */
   .curator-matchups .curator-matchup-row:has(.curator-matchup-row-chat.is-hidden) { display: none; }

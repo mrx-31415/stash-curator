@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.js"), "utf8");
 
-const context = { window: {}, Math, Number, Object, JSON, React: { createContext: (value) => ({ value }) } };
+const context = { window: {}, MATCHUP_PLACED_ANSWERS: 5, Math, Number, Object, JSON, React: { createContext: (value) => ({ value }) } };
 vm.createContext(context);
 vm.runInContext(
   source.slice(source.indexOf("  // Performer matchups: two performers"), source.indexOf("  function matchupSideLine(")),
@@ -99,4 +99,101 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   assert.equal(done([], ladder), null);
   // One more answer about d moves it forward.
   assert.ok(done(targets, [...ladder, { performer_id: "d", answers: 1 }]) > done(targets, ladder));
+}
+
+// Placement runs climb from where the performer is.
+{
+  const { placementRun, placementOpponents, placementAfter, stashDisagreements, stashMarkText } = context;
+  const first = (run) => placementOpponents(run)[0];
+  let run = placementRun({ id: "p7", name: "P7" }, ladder);
+  assert.equal(run.order.length, 19, "the placed performer is not their own opponent");
+  assert.equal(run.start, 7);
+  // Up: the one just above, then 2 and 4 places up while winning.
+  assert.equal(first(run), "p6");
+  run = placementAfter(run, "p6", "won");
+  assert.equal(first(run), "p5");
+  run = placementAfter(run, "p5", "won");
+  assert.equal(first(run), "p3");
+  // A loss brackets them between p3 and p5: the gap is halved.
+  run = placementAfter(run, "p3", "lost");
+  assert.equal(first(run), "p4");
+  run = placementAfter(run, "p4", "won");
+  same(placementOpponents(run), []);
+  assert.equal(run.lo, 4, "placed right above p4");
+  // Already in the right place: lose to the one above, beat the one below.
+  let stay = placementRun({ id: "p7", name: "P7" }, ladder);
+  stay = placementAfter(stay, "p6", "lost");
+  assert.equal(first(stay), "p8", "a first loss checks downward");
+  stay = placementAfter(stay, "p8", "won");
+  same(placementOpponents(stay), []);
+  assert.equal(stay.lo, 7);
+  // Someone new starts in the middle; the top performer checks downward.
+  assert.equal(first(placementRun({ id: "new", name: "New" }, ladder)), "p10");
+  assert.equal(first(placementRun({ id: "p0", name: "P0" }, ladder)), "p1");
+  // A skipped opponent isn't asked again; its neighbour is.
+  assert.notEqual(first({ ...placementRun({ id: "p7", name: "P7" }, ladder), skipped: ["p6"] }), "p6");
+  // A tie places them right there.
+  same(placementOpponents(placementAfter(placementRun({ id: "p7", name: "P7" }, ladder), "p6", "tie")), []);
+  // Every pattern of answers ends, within about twice log2 of the ladder.
+  for (const start of ["p0", "p7", "p19", "new"]) {
+    for (const answers of [["won"], ["lost"], ["won", "lost"], ["lost", "won"], ["won", "won", "lost"]]) {
+      let r = placementRun({ id: start, name: start }, ladder);
+      let i = 0;
+      while (placementOpponents(r).length) r = placementAfter(r, first(r), answers[i++ % answers.length]);
+      assert.ok(r.picks <= 12, `${start} ${answers}: ${r.picks} picks`);
+      assert.ok(r.lo === r.hi && r.lo >= 0 && r.lo <= r.order.length);
+    }
+  }
+  same(stashDisagreements([
+    { performer_id: "a", disagrees: "above", stash_gap: 0.5 },
+    { performer_id: "b" },
+    { performer_id: "c", disagrees: "below", stash_gap: -0.9 },
+  ]).map((rung) => rung.performer_id), ["c", "a"]);
+  assert.equal(stashMarkText({ favorite: true, rating100: 85 }), "♥ ★85");
+  assert.equal(stashMarkText({ favorite: false }), "");
+}
+
+// A finished run says where the ladder has them now and who is right below.
+{
+  const { placementRun, placementSummary } = context;
+  const run = placementRun({ id: "p19", name: "P19" }, ladder);
+  const moved = [...ladder.slice(0, 3), ladder[19], ...ladder.slice(3, 19)];
+  same(placementSummary(run, moved), { now: 3, text: "P19 climbed from #20 to #4, just above P3." });
+  same(placementSummary(placementRun({ id: "p0", name: "P0" }, ladder), [...ladder.slice(1, 5), ladder[0], ...ladder.slice(5)]),
+    { now: 4, text: "P0 moved down from #1 to #5, just above P5." });
+  same(placementSummary(run, ladder), { now: 19, text: "P19 stays at #20, at the bottom: your picks agree with their place." });
+  const fresh = placementRun({ id: "new", name: "New" }, ladder);
+  same(placementSummary(fresh, [ladder[0], { performer_id: "new", name: "New" }, ...ladder.slice(1)]), { now: 1, text: "New is now #2 on your ladder, just above P1." });
+}
+
+// After a climb: favourites, high ratings and big catalogues low on the ladder.
+{
+  const { climbSuggestions, placementRun, placementAfter } = context;
+  const rungs = Array.from({ length: 20 }, (_, i) => ({ performer_id: `s${i}`, name: `S${i}`, library_scenes: 5 }));
+  rungs[2].favorite = true; // high already: not suggested
+  rungs[15].favorite = true;
+  rungs[18].rating100 = 95;
+  rungs[12].library_scenes = 80;
+  rungs[19].rating100 = 40; // a low rating is no reason
+  const picks = climbSuggestions(rungs);
+  same(picks.map((item) => item.performer_id), ["s15", "s18", "s12"]);
+  assert.equal(picks[0].reason, "Favourite, at #16");
+  assert.equal(picks[1].reason, "Rated 95, at #19");
+  same(climbSuggestions(rungs, new Set(["s15"])).map((item) => item.performer_id), ["s18", "s12"]);
+  // Wins in a row build a streak; a loss resets it.
+  let run = placementRun({ id: "p7", name: "P7" }, ladder);
+  run = placementAfter(run, "p6", "won");
+  run = placementAfter(run, "p5", "won");
+  assert.equal(run.streak, 2);
+  assert.equal(placementAfter(run, "p3", "lost").streak, 0);
+}
+
+// Someone already placed by your answers isn't suggested again.
+{
+  const { climbSuggestions } = context;
+  const rungs = Array.from({ length: 10 }, (_, i) => ({ performer_id: `t${i}`, name: `T${i}`, library_scenes: 5, answers: 0 }));
+  rungs[8].favorite = true;
+  rungs[9].favorite = true;
+  rungs[9].answers = 6;
+  same(climbSuggestions(rungs).map((item) => item.performer_id), ["t8"]);
 }
