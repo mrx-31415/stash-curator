@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.64.0](https://github.com/mrx-31415/stash-curator/compare/v0.63.0...v0.64.0) (2026-12-07)
+
+
+### Features
+
+* show performers alone first in matchups and link tags into Tag matchups ([#519](https://github.com/mrx-31415/stash-curator/issues/519)) ([dcd0e1e](https://github.com/mrx-31415/stash-curator/commit/dcd0e1eed7c36558e72929398e12e13df3f3299b))
+
 ## [0.63.0](https://github.com/mrx-31415/stash-curator/compare/v0.62.0...v0.63.0) (2026-12-06)
 
 
