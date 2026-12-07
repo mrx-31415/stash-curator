@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -126,5 +127,24 @@ func TestMatchupPlacedPerformersGiveWay(t *testing.T) {
 	unplacedStar.placed = false
 	if matchupMovable(unplacedStar) <= matchupMovable(open) {
 		t.Fatalf("an unplaced star still comes first")
+	}
+}
+
+func TestMatchupExamplesShowThePerformerAlone(t *testing.T) {
+	scenes := []matchupExample{
+		{id: "group-pick", cast: 4, pick: true},
+		{id: "duo", cast: 2},
+		{id: "solo", cast: 1},
+		{id: "duo-pick", cast: 2, pick: true},
+		{id: "solo-pick", cast: 1, pick: true},
+	}
+	orderMatchupExamples(scenes)
+	var got []string
+	for _, s := range scenes {
+		got = append(got, s.id)
+	}
+	want := []string{"solo-pick", "solo", "duo-pick", "duo", "group-pick"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
