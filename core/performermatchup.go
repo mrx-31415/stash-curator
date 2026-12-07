@@ -1008,16 +1008,31 @@ func stringColumnArgs(db dbx, query string, args ...any) ([]string, error) {
 	return out, rows.Err()
 }
 
-// matchupSide describes one performer with example scenes: their For You
-// picks first, then their other available library scenes, solo scenes first
-// within each, never one that also has the opponent. It also returns how many
-// such scenes of their own there are.
+// matchupExample is one candidate example scene: its cast size and whether
+// it is one of the performer's For You picks.
+type matchupExample struct {
+	id   string
+	cast int64
+	pick bool
+}
+
+// orderMatchupExamples puts the scenes that show the performer most on their
+// own first: fewest performers first, so a solo scene beats a group scene even
+// when only the group scene is a For You pick; picks first within a cast size.
+func orderMatchupExamples(scenes []matchupExample) {
+	sort.SliceStable(scenes, func(i, j int) bool {
+		if scenes[i].cast != scenes[j].cast {
+			return scenes[i].cast < scenes[j].cast
+		}
+		return scenes[i].pick && !scenes[j].pick
+	})
+}
+
+// matchupSide describes one performer with example scenes from their
+// available library scenes, never one that also has the opponent (see
+// orderMatchupExamples). It also returns how many such scenes of their own
+// there are.
 func matchupSide(db dbx, c matchupCandidate, opponent string) (jVal, int64, error) {
-	type scene struct {
-		id   string
-		cast int64
-		pick bool
-	}
 	picks := map[string]bool{}
 	for _, sceneID := range c.members {
 		picks[sceneID] = true
@@ -1033,9 +1048,9 @@ ORDER BY sp.scene_id`, opponent, c.performerID)
 	if err != nil {
 		return jvNull(), 0, err
 	}
-	var scenes []scene
+	var scenes []matchupExample
 	for rows.Next() {
-		var s scene
+		var s matchupExample
 		var withOpponent bool
 		if err := rows.Scan(&s.id, &s.cast, &withOpponent); err != nil {
 			rows.Close()
@@ -1050,12 +1065,7 @@ ORDER BY sp.scene_id`, opponent, c.performerID)
 	if err := rows.Err(); err != nil {
 		return jvNull(), 0, err
 	}
-	sort.SliceStable(scenes, func(i, j int) bool {
-		if scenes[i].pick != scenes[j].pick {
-			return scenes[i].pick
-		}
-		return scenes[i].cast < scenes[j].cast
-	})
+	orderMatchupExamples(scenes)
 	out := jvArr()
 	for _, s := range scenes {
 		if len(out.arr) >= performerMatchupExamples {

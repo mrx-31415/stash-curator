@@ -15,7 +15,7 @@ const React = {
   },
 };
 const submitted = [];
-const context = { React, Button: "Button", submitTagPreference: (tagId, answer) => submitted.push([tagId, answer]) };
+const context = { React, Button: "Button", NavLink: "NavLink", URLSearchParams, submitTagPreference: (tagId, answer) => submitted.push([tagId, answer]) };
 vm.runInNewContext(source.slice(source.indexOf("  function clamp01("), source.indexOf("  function scoreBar(")), context);
 vm.runInNewContext(source.slice(source.indexOf("  function evidenceStrongest("), source.indexOf("  function reasonLabel(")), context);
 Object.assign(context, vm.runInNewContext(`${source.slice(source.indexOf("  function reasonLabel("), source.indexOf("  const BELIEF_PHRASES = {"))}\n;({ SENTIMENTS })`, context));
@@ -53,6 +53,13 @@ const fill = find(first, (node) => /curator-evidence-fill/.test(node.props.class
 assert.equal(fill.props.style.width, "50%");
 assert.equal(fill.props.style.left, "50%");
 assert.match(find(first, (node) => node.type === "strong").children[0], /Outdoor/);
+// A tag row links into Tag matchups with that tag in the first pair.
+const matchupLink = find(first, (node) => node.type === context.TagMatchupLink);
+const link = matchupLink.type(matchupLink.props);
+assert.equal(link.type, "NavLink");
+const linked = new URL(link.props.to, "http://stash");
+assert.equal(linked.pathname, "/plugins/stash-curator");
+assert.deepEqual(Object.fromEntries(linked.searchParams), { view: "curate", section: "tag-matchups", focus: "12", label: "Outdoor" });
 assert.equal(first.props.style["--curator-row-i"], 0);
 
 slots.length = 0;

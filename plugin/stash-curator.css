@@ -7675,6 +7675,7 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-evidence-teach { align-items: center; display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .curator-evidence-teach .btn { line-height: 1; min-width: 2rem; transition: transform 0.18s cubic-bezier(0.3, 1.8, 0.5, 1); }
 .curator-evidence-teach .btn:active { transform: scale(0.85); }
+.curator-evidence-teach .curator-evidence-matchup { min-width: 0; padding-inline: 0.25rem; }
 .curator-evidence-taught {
   animation: curator-why-rise 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) both;
   color: var(--curator-text);

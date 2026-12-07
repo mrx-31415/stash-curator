@@ -1582,9 +1582,18 @@
       tagId && React.createElement("div", { className: "curator-evidence-teach" },
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `Less of ${name || "this tag"}`, title: "Like this tag a little less", onClick: () => teach(-1) }, "−"),
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `More of ${name || "this tag"}`, title: "Like this tag a little more", onClick: () => teach(1) }, "+"),
+        React.createElement(TagMatchupLink, { tagId, name }),
         answer !== null && React.createElement("small", { key: pulse, role: "status", className: "curator-evidence-taught" }, `${nearestSentimentLabel(answer)}. Picks update soon.`)
       )
     );
+  }
+
+  // Opens Tag matchups with this tag in the first pair: comparing it with
+  // another tag teaches more than a step on its slider.
+  function TagMatchupLink({ tagId, name }) {
+    const query = new URLSearchParams({ view: "curate", section: "tag-matchups", focus: tagId, label: name || "" });
+    const label = `Match up ${name || "this tag"} against another tag`;
+    return React.createElement(NavLink, { className: "curator-evidence-matchup btn btn-sm btn-link", to: `/plugins/stash-curator?${query}`, title: label, "aria-label": label }, "Match up");
   }
 
   function reasonLabel(code) {
@@ -4211,6 +4220,27 @@
     const [exhausted, setExhausted] = React.useState(false);
     const [error, setError] = React.useState("");
     const [answersKey, setAnswersKey] = React.useState(0);
+    const routeLocation = useLocation();
+    const routerHistory = useHistory();
+    // ?focus=<id>&label=<name> (from a Match up link): the first fetch asks
+    // for that one, as the Match up box does, and says so when it has no pair.
+    const focusAsked = React.useRef(null);
+    if (focusAsked.current === null) {
+      const route = new URLSearchParams(routeLocation.search);
+      const id = route.get("focus") || "";
+      focusAsked.current = id ? { id, name: route.get("label") || kind.fallbackName(id) } : false;
+      if (id) matchupFocus = id;
+    }
+    const [focusNote, setFocusNote] = React.useState("");
+    React.useEffect(() => setFocusNote(""), [index]);
+    React.useEffect(() => {
+      const route = new URLSearchParams(routeLocation.search);
+      if (!route.has("focus")) return;
+      route.delete("focus");
+      route.delete("label");
+      routerHistory.replace({ pathname: routeLocation.pathname, search: route.toString() });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const [clipSize, setClipSize] = React.useState(storedTagClipSize);
     const [ladderPrefs, setLadderPrefs] = React.useState(() => {
       // Tag stills are scene frames, so tag rungs show their names by default.
@@ -4301,6 +4331,12 @@
         const result = await kind.get([...exclude]);
         const added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
         lastAdded.current = added;
+        const asked = focusAsked.current;
+        if (asked) {
+          focusAsked.current = false;
+          const first = added[0];
+          if (!first || ![first.left.performer_id, first.right.performer_id].map(String).includes(asked.id)) setFocusNote(kind.noPair(asked.name));
+        }
         setItems([...kept, ...added]);
         setExhausted(added.length === 0);
         if (result.ladder) setLadder(result.ladder);
@@ -4841,6 +4877,7 @@
                 history.length ? `Undo (${history.length})` : "Undo", " ", React.createElement("kbd", { className: "curator-matchup-key" }, "U"))
             )
           ),
+          focusNote && React.createElement("div", { className: "curator-matchup-ignored-note", role: "status" }, React.createElement("span", null, focusNote)),
           ignoredNote && React.createElement(
             "div",
             { className: "curator-matchup-ignored-note", role: "status" },
