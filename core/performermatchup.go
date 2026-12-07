@@ -349,6 +349,17 @@ func matchupMovable(c matchupCandidate) float64 {
 	return worth
 }
 
+// performerMatchupPlaceOpponents caps the opponents one placement step tries.
+const performerMatchupPlaceOpponents = 12
+
+// performerMatchupStashGroup: below this many rated or favourite performers on
+// the ladder, a disagreement with Stash means little.
+const performerMatchupStashGroup = 6
+
+// performerMatchupStashGap: a performer this far apart (a share of that group)
+// between their ladder place and Stash's is flagged for a check.
+const performerMatchupStashGap = 0.4
+
 // performerMatchupFocusCostarBonus: for an asked-for performer, a co-star
 // opponent counts this much more than an equally close stranger (the shared
 // scene makes the question concrete).
@@ -386,6 +397,23 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 	// performer first, even one outside For You or already shown.
 	focusID := strings.TrimSpace(pythonStrOrEmpty(args.get("focus_performer_id")))
 	delete(excluded, focusID)
+	// place_performer_id with opponent_ids: one step of a placement run. The
+	// page keeps the run (which part of the ladder is left) and sends the
+	// opponents it wants, best first; the first one both sides have scenes
+	// of their own against is asked, co-star or not.
+	placeID := strings.TrimSpace(pythonStrOrEmpty(args.get("place_performer_id")))
+	var placeOpponents []string
+	if ids := args.get("opponent_ids"); isList(ids) {
+		for _, id := range ids.arr {
+			if id := strings.TrimSpace(id.asString()); id != "" && id != placeID {
+				placeOpponents = append(placeOpponents, id)
+			}
+		}
+	}
+	placeRotation := int(argsInt(args, "example_rotation", 0))
+	if placeID != "" && len(placeOpponents) > performerMatchupPlaceOpponents {
+		placeOpponents = placeOpponents[:performerMatchupPlaceOpponents]
+	}
 	db, err := openAPISidecar(pluginDir, payload, settings)
 	if err != nil {
 		return jvNull(), err
@@ -406,10 +434,15 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 	if err != nil {
 		return jvNull(), err
 	}
-	built, err := recommend(db, modelID, "for_you", performerMatchupReachSize,
-		config.get("config").get("diversity_enabled").truthy(), 0, nil)
-	if err != nil {
-		return jvNull(), err
+	// A placement step needs no For You ranking (its opponents are given):
+	// skipping it keeps each step quick.
+	built := builtSlate{}
+	if placeID == "" {
+		built, err = recommend(db, modelID, "for_you", performerMatchupReachSize,
+			config.get("config").get("diversity_enabled").truthy(), 0, nil)
+		if err != nil {
+			return jvNull(), err
+		}
 	}
 	pool := make([]string, 0, len(built.items))
 	sceneWeight := map[string]float64{}
@@ -448,23 +481,10 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 	if err := rows.Err(); err != nil {
 		return jvNull(), err
 	}
-	library := map[string]int64{}
-	libRows, err := db.Query(`SELECT sp.performer_id, count(*) FROM scene_performer sp
-WHERE EXISTS(SELECT 1 FROM source_file f WHERE f.scene_id = sp.scene_id AND f.available = 1)
-GROUP BY sp.performer_id`)
+	library, err := performerLibraryCounts(db)
 	if err != nil {
 		return jvNull(), err
 	}
-	for libRows.Next() {
-		var id string
-		var n int64
-		if err := libRows.Scan(&id, &n); err != nil {
-			libRows.Close()
-			return jvNull(), err
-		}
-		library[id] = n
-	}
-	libRows.Close()
 	names := map[string]string{}
 	favorites := map[string]bool{}
 	nameRows, err := db.Query(`SELECT performer_id, coalesce(name, ''), favorite FROM source_performer`)
@@ -544,11 +564,15 @@ GROUP BY sp.performer_id`)
 	// add describes a pair and keeps it when both sides have scenes of their
 	// own to judge from.
 	add := func(a, b matchupCandidate, kind, contextScene string, shared int, worth float64) error {
-		left, leftOwn, err := matchupSide(db, a, b.performerID)
+		rotation := 0
+		if a.performerID == placeID {
+			rotation = placeRotation
+		}
+		left, leftOwn, err := matchupSide(db, a, b.performerID, rotation)
 		if err != nil || leftOwn == 0 {
 			return err
 		}
-		right, rightOwn, err := matchupSide(db, b, a.performerID)
+		right, rightOwn, err := matchupSide(db, b, a.performerID, 0)
 		if err != nil || rightOwn == 0 {
 			return err
 		}
@@ -671,6 +695,36 @@ GROUP BY sp.performer_id`)
 		}
 		return nil
 	}
+	if placeID != "" {
+		for _, other := range placeOpponents {
+			kind, context, shared := "cross", "", 0
+			if c := costars[pairKey(placeID, other)]; c != nil {
+				kind, context, shared = "costar", c.context, c.shared
+			}
+			if err := add(candidate(placeID), candidate(other), kind, context, shared, 0); err != nil {
+				return jvNull(), err
+			}
+			if len(pairs.arr) > 0 {
+				pairs.arr[0].set("placement", jvBool(true))
+				break
+			}
+		}
+		marks, err := performerStashMarks(db)
+		if err != nil {
+			return jvNull(), err
+		}
+		var shown []string
+		for _, pair := range pairs.arr {
+			shown = append(shown, pair.get("left").get("performer_id").asString(), pair.get("right").get("performer_id").asString())
+		}
+		// No confidence meter here: it refits every answer, and a run's
+		// steps don't change it (the page keeps the last one).
+		return jvObj(
+			jvKey("schema_version", jvInt(apiSchemaVersion)),
+			jvKey("items", pairs),
+			jvKey("ladder", matchupLadder(answers, affinities, names, marks, library, shown)),
+		), nil
+	}
 	type rankedPair struct {
 		a, b    matchupCandidate
 		kind    string
@@ -764,7 +818,11 @@ GROUP BY sp.performer_id`)
 	for _, pair := range pairs.arr {
 		shown = append(shown, pair.get("left").get("performer_id").asString(), pair.get("right").get("performer_id").asString())
 	}
-	ladder := matchupLadder(answers, affinities, names, shown)
+	marks, err := performerStashMarks(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	ladder := matchupLadder(answers, affinities, names, marks, library, shown)
 	targets := matchupRankingTargets(reach, affinities, names)
 	confidence, err := matchupConfidence(db, modelID, answers)
 	if err != nil {
@@ -905,9 +963,10 @@ WHERE performer_id IN (SELECT value FROM json_each(?))`, jsonIDs(sortedStringKey
 }
 
 // matchupLadder is every answered performer plus the ones in extra, best
-// liked first by their current blended value: the ladder the page shows
-// next to the question and re-sorts after each answer.
-func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]string, extra []string) jVal {
+// liked first: the blended value's order, moved to agree with the answers
+// (orderByAnswers). The page shows it next to the question and re-sorts it
+// after each answer.
+func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]string, marks map[string]stashMark, library map[string]int64, extra []string) jVal {
 	counts := matchupAnswerCounts(answers)
 	ids := map[string]bool{}
 	for id := range counts {
@@ -934,57 +993,301 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 		}
 		return rungs[i].id < rungs[j].id
 	})
+	// The model's order, then moved to agree with your answers: a pick you
+	// make shows on the ladder, and a placement run lands where it found.
+	value := map[string]float64{}
+	order := make([]string, len(rungs))
+	for i, r := range rungs {
+		order[i] = r.id
+		value[r.id] = r.value
+	}
+	order = orderByAnswers(order, answers)
+	for i, id := range order {
+		rungs[i] = rung{id, value[id]}
+	}
+	gaps := ladderStashGaps(order, marks)
 	out := jvArr()
 	for _, r := range rungs {
-		out.arr = append(out.arr, jvObj(
+		rung := jvObj(
 			jvKey("performer_id", jvStr(r.id)),
 			jvKey("name", jvStr(names[r.id])),
 			jvKey("value", jvFloat(r.value)),
 			jvKey("answers", jvInt(int64(counts[r.id]))),
-		))
+			jvKey("library_scenes", jvInt(library[r.id])),
+		)
+		if mark, ok := marks[r.id]; ok {
+			if mark.hasRating {
+				rung.set("rating100", jvInt(mark.rating100))
+			}
+			rung.set("favorite", jvBool(mark.favorite))
+		}
+		if gap, ok := gaps[r.id]; ok {
+			rung.set("stash_gap", jvFloat(math.Round(gap*100)/100))
+			// Placed by your answers (as many as count a performer placed on
+			// the progress strip): they outrank what Stash says, so it is no
+			// longer a disagreement to check.
+			if counts[r.id] >= performerMatchupPlacedAnswers {
+				gap = 0
+			}
+			switch {
+			case gap >= performerMatchupStashGap:
+				rung.set("disagrees", jvStr("above"))
+			case gap <= -performerMatchupStashGap:
+				rung.set("disagrees", jvStr("below"))
+			}
+		}
+		out.arr = append(out.arr, rung)
 	}
 	return out
+}
+
+// ladderPasses: rounds of moving each answered performer to their best
+// place; a few settle a ladder whose answers mostly agree.
+const ladderPasses = 3
+
+// orderByAnswers turns an order (best first) into the ladder: each performer
+// with answers moves to the place that goes against the fewest of their
+// answers (above everyone they beat, below everyone who beat them), and of
+// equally good places, the one nearest where they were. Of two answers about
+// the same pair only the newest counts. Whoever was answered
+// about most recently moves first (answers are oldest first), so after a
+// placement run it is the placed performer who moves, not their opponents.
+// Everyone without answers, or whose answers already agree, keeps the order
+// they came in.
+func orderByAnswers(order []string, answers []matchupAnswer) []string {
+	type result struct {
+		opponent string
+		score    float64 // 1: they beat the opponent, 0: lost, 0.5: tie
+	}
+	// Asked about the same pair again, the newest answer is the one that
+	// counts here: you may have changed your mind.
+	newest := map[string]int{}
+	for i, a := range answers {
+		newest[pairKey(a.left, a.right)] = i
+	}
+	byPerformer := map[string][]result{}
+	latest := map[string]int{}
+	for i, a := range answers {
+		if newest[pairKey(a.left, a.right)] != i {
+			continue
+		}
+		byPerformer[a.left] = append(byPerformer[a.left], result{a.right, a.leftScore})
+		byPerformer[a.right] = append(byPerformer[a.right], result{a.left, 1 - a.leftScore})
+		latest[a.left], latest[a.right] = i, i
+	}
+	var turns []string
+	for _, id := range order {
+		if len(byPerformer[id]) > 0 {
+			turns = append(turns, id)
+		}
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return latest[turns[i]] > latest[turns[j]] })
+	out := append([]string(nil), order...)
+	for pass := 0; pass < ladderPasses; pass++ {
+		moved := false
+		for _, id := range turns {
+			results := byPerformer[id]
+			from := -1
+			rest := make([]string, 0, len(out)-1)
+			for i, other := range out {
+				if other == id {
+					from = i
+					continue
+				}
+				rest = append(rest, other)
+			}
+			if from < 0 {
+				continue
+			}
+			at := map[string]int{}
+			for i, other := range rest {
+				at[other] = i
+			}
+			// cost[p]: answers broken by putting them at place p (above rest[p]).
+			cost := make([]float64, len(rest)+1)
+			for _, r := range results {
+				q, ok := at[r.opponent]
+				if !ok || r.score == 0.5 {
+					continue
+				}
+				if r.score == 1 { // must be above: any place after q breaks it
+					for p := q + 1; p <= len(rest); p++ {
+						cost[p]++
+					}
+				} else { // must be below: any place at or before q breaks it
+					for p := 0; p <= q; p++ {
+						cost[p]++
+					}
+				}
+			}
+			best := from
+			for p := range cost {
+				if cost[p] < cost[best] || (cost[p] == cost[best] && absInt(p-from) < absInt(best-from)) {
+					best = p
+				}
+			}
+			if best != from {
+				moved = true
+			}
+			out = append(rest[:best:best], append([]string{id}, rest[best:]...)...)
+		}
+		if !moved {
+			break
+		}
+	}
+	return out
+}
+
+func absInt(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// performerLibraryCounts counts each performer's available library scenes.
+func performerLibraryCounts(db dbx) (map[string]int64, error) {
+	rows, err := db.Query(`SELECT sp.performer_id, count(*) FROM scene_performer sp
+WHERE EXISTS(SELECT 1 FROM source_file f WHERE f.scene_id = sp.scene_id AND f.available = 1)
+GROUP BY sp.performer_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	library := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		library[id] = n
+	}
+	return library, rows.Err()
+}
+
+// stashMark is what Stash itself says about a performer: a rating (by hand
+// or from a ranking plugin) and the favourite flag.
+type stashMark struct {
+	rating100 int64
+	hasRating bool
+	favorite  bool
+}
+
+// performerStashMarks reads every rated or favourite performer.
+func performerStashMarks(db dbx) (map[string]stashMark, error) {
+	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer
+WHERE favorite != 0 OR rating100 IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marks := map[string]stashMark{}
+	for rows.Next() {
+		var id string
+		var favorite int64
+		var rating sql.NullInt64
+		if err := rows.Scan(&id, &favorite, &rating); err != nil {
+			return nil, err
+		}
+		marks[id] = stashMark{rating100: rating.Int64, hasRating: rating.Valid, favorite: favorite != 0}
+	}
+	return marks, rows.Err()
+}
+
+// ladderStashGaps compares the ladder (best first) with what Stash says, over
+// the performers on it that Stash rates or favourites: how many places of
+// that group separate a performer's ladder place from the places Stash gives
+// them, as a share of the group. Positive: the ladder has them higher than
+// Stash does. Stash ties span a range of places and any place inside it
+// agrees, so a group Stash cannot tell apart disagrees with nothing.
+func ladderStashGaps(order []string, marks map[string]stashMark) map[string]float64 {
+	type entry struct {
+		id         string
+		stash      float64
+		ladderRank int
+	}
+	var group []entry
+	for _, id := range order {
+		if mark, ok := marks[id]; ok {
+			group = append(group, entry{id, performerPrior(mark.favorite, float64(mark.rating100), mark.hasRating).value, len(group)})
+		}
+	}
+	n := len(group)
+	if n < performerMatchupStashGroup {
+		return nil
+	}
+	byStash := append([]entry(nil), group...)
+	sort.SliceStable(byStash, func(i, j int) bool { return byStash[i].stash > byStash[j].stash })
+	type span struct{ first, last int }
+	stashPlaces := map[string]span{}
+	for i := 0; i < n; {
+		j := i
+		for j < n && byStash[j].stash == byStash[i].stash {
+			j++
+		}
+		for k := i; k < j; k++ {
+			stashPlaces[byStash[k].id] = span{i, j - 1}
+		}
+		i = j
+	}
+	gaps := map[string]float64{}
+	for _, e := range group {
+		places, gap := stashPlaces[e.id], 0
+		if e.ladderRank < places.first {
+			gap = places.first - e.ladderRank
+		} else if e.ladderRank > places.last {
+			gap = places.last - e.ladderRank
+		}
+		gaps[e.id] = float64(gap) / float64(n-1)
+	}
+	return gaps
 }
 
 // currentMatchupLadder reads what matchupLadder needs under the published
 // model; submit and undo return it so the page re-sorts at once, before the
 // next model build (answers reach the prior immediately; learned values
-// follow with the build).
-func currentMatchupLadder(db dbx, extra []string) (jVal, jVal, error) {
+// follow with the build). It leaves out the confidence meter, which refits
+// every answer and would hold up each pick; the page's next fetch brings it.
+func currentMatchupLadder(db dbx, extra []string) (jVal, error) {
 	modelID, err := currentModelID(db)
 	if err != nil || modelID == "" {
-		return jvArr(), jvNull(), err
+		return jvArr(), err
 	}
 	answers, err := readMatchupAnswers(db)
 	if err != nil {
-		return jvNull(), jvNull(), err
+		return jvNull(), err
 	}
 	affinities, err := performerAffinities(db, modelID)
 	if err != nil {
-		return jvNull(), jvNull(), err
+		return jvNull(), err
 	}
 	names := map[string]string{}
 	rows, err := db.Query(`SELECT performer_id, coalesce(name, '') FROM source_performer`)
 	if err != nil {
-		return jvNull(), jvNull(), err
+		return jvNull(), err
 	}
 	for rows.Next() {
 		var id, name string
 		if err := rows.Scan(&id, &name); err != nil {
 			rows.Close()
-			return jvNull(), jvNull(), err
+			return jvNull(), err
 		}
 		names[id] = name
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return jvNull(), jvNull(), err
+		return jvNull(), err
 	}
-	confidence, err := matchupConfidence(db, modelID, answers)
+	marks, err := performerStashMarks(db)
 	if err != nil {
-		return jvNull(), jvNull(), err
+		return jvNull(), err
 	}
-	return matchupLadder(answers, affinities, names, extra), confidence, nil
+	library, err := performerLibraryCounts(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	return matchupLadder(answers, affinities, names, marks, library, extra), nil
 }
 
 func stringColumn(db dbx, query string) ([]string, error) {
@@ -1032,7 +1335,7 @@ func orderMatchupExamples(scenes []matchupExample) {
 // available library scenes, never one that also has the opponent (see
 // orderMatchupExamples). It also returns how many such scenes of their own
 // there are.
-func matchupSide(db dbx, c matchupCandidate, opponent string) (jVal, int64, error) {
+func matchupSide(db dbx, c matchupCandidate, opponent string, rotation int) (jVal, int64, error) {
 	picks := map[string]bool{}
 	for _, sceneID := range c.members {
 		picks[sceneID] = true
@@ -1066,6 +1369,12 @@ ORDER BY sp.scene_id`, opponent, c.performerID)
 		return jvNull(), 0, err
 	}
 	orderMatchupExamples(scenes)
+	// rotation: a placement run shows its performer again and again, so each
+	// step starts a set further along their scenes (wrapping around).
+	if n := len(scenes); rotation > 0 && n > performerMatchupExamples {
+		start := (rotation * performerMatchupExamples) % n
+		scenes = append(scenes[start:], scenes[:start]...)
+	}
 	out := jvArr()
 	for _, s := range scenes {
 		if len(out.arr) >= performerMatchupExamples {
@@ -1119,12 +1428,12 @@ VALUES (?, ?, ?, ?)`, left, right, outcome, at); err != nil {
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, confidence, err := currentMatchupLadder(db, []string{left, right})
+			ladder, err := currentMatchupLadder(db, []string{left, right})
 			if err != nil {
 				return jvNull(), err
 			}
 			return jvObj(jvKey("schema_version", jvInt(apiSchemaVersion)), jvKey("recorded", jvBool(true)),
-				jvKey("ladder", ladder), jvKey("confidence", confidence)), nil
+				jvKey("ladder", ladder)), nil
 		})
 }
 
@@ -1165,13 +1474,12 @@ FROM performer_matchup ORDER BY matchup_id DESC LIMIT 1`).Scan(&matchupID, &left
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, confidence, err := currentMatchupLadder(db, []string{left, right})
+			ladder, err := currentMatchupLadder(db, []string{left, right})
 			if err != nil {
 				return jvNull(), err
 			}
 			return jvObj(
 				jvKey("schema_version", jvInt(apiSchemaVersion)),
-				jvKey("confidence", confidence),
 				jvKey("removed", jvObj(
 					jvKey("matchup_id", jvInt(matchupID)),
 					jvKey("left_performer_id", jvStr(left)),

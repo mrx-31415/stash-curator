@@ -390,3 +390,58 @@ def test_focus_performer_comes_first_even_when_excluded(
     assert all(
         focus not in {p["left"]["performer_id"], p["right"]["performer_id"]} for p in items[1:]
     )
+
+
+def test_placement_step_asks_the_first_workable_opponent_and_ladder_shows_stash(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    connection = connect_database(sidecar)
+    try:
+        connection.execute("UPDATE source_performer SET rating100 = 80 WHERE performer_id = 'p3'")
+        connection.commit()
+    finally:
+        connection.close()
+    result = _run(
+        binary,
+        payload(
+            "get_performer_matchups",
+            sidecar,
+            stub_stash,
+            limit=1,
+            place_performer_id="p2",
+            # Itself and an unknown performer cannot be asked; p3 can.
+            opponent_ids=["p2", "nobody", "p3", "p1"],
+        ),
+    )
+    items = result["output"]["items"]
+    assert len(items) == 1, result
+    pair = items[0]
+    assert pair["placement"] is True
+    assert (pair["left"]["performer_id"], pair["right"]["performer_id"]) == ("p2", "p3")
+    rungs = {rung["performer_id"]: rung for rung in result["output"]["ladder"]}
+    assert rungs["p3"]["rating100"] == 80
+    assert rungs["p3"]["favorite"] is False
+    assert "rating100" not in rungs["p2"] and "favorite" not in rungs["p2"]
+
+
+def test_placement_steps_rotate_the_placed_performers_clips(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    def examples(rotation: int) -> list[str]:
+        result = _run(
+            binary,
+            payload(
+                "get_performer_matchups",
+                sidecar,
+                stub_stash,
+                limit=1,
+                place_performer_id="p2",
+                opponent_ids=["p3"],
+                example_rotation=rotation,
+            ),
+        )
+        return result["output"]["items"][0]["left"]["examples"]
+
+    first, second = examples(0), examples(1)
+    assert len(first) == len(second) == 4
+    assert first != second, "the next step shows other scenes"

@@ -3068,7 +3068,10 @@
       href: (id) => `/performers/${id}`,
       fallbackName: (id) => `Performer ${id}`,
       sideLine: (side) => matchupSideLine(side),
-      askLabel: "Match up a performer",
+      askLabel: "Place a performer",
+      // One step of a placement run: this performer against the first of
+      // `opponents` both have scenes of their own against.
+      place: (id, opponents, rotation = 0) => operation({ operation: "get_performer_matchups", limit: 1, place_performer_id: id, opponent_ids: opponents, example_rotation: rotation }),
       // Every performer in the library, by name.
       askOptions: () => stashQuery("query { findPerformers(filter: { per_page: -1 }) { performers { id name scene_count } } }", {})
         .then((data) => data.findPerformers.performers.map((performer) => ({ id: String(performer.id), name: performer.name || "", scenes: Number(performer.scene_count) || 0 }))),
@@ -3226,6 +3229,117 @@
     return out;
   }
 
+  // Placement runs: one performer against the ladder as it stood when the
+  // run started (`order`, best first, without them). Their place is an index
+  // p into `order` (above order[p]) known to lie in [lo, hi]. A run climbs
+  // from where they are: the one just above, then 2, 4, 8 places up while
+  // they keep winning; a first loss checks downward the same way. Once a
+  // win and a loss bracket them it halves the gap. So every pick is against
+  // a neighbour, each win shows on the ladder at once, and a performer
+  // already in the right place is done in two picks. Someone not on the
+  // ladder yet starts in the middle.
+  function placementRun(performer, ladder, queue = []) {
+    const order = ladder.map((rung) => rung.performer_id).filter((id) => id !== performer.id);
+    const start = ladder.findIndex((rung) => rung.performer_id === performer.id);
+    const names = {};
+    for (const rung of ladder) names[rung.performer_id] = rung.name;
+    const mode = start < 0 ? "halve" : start === 0 ? "down" : "up";
+    return { id: performer.id, name: performer.name, order, names, lo: 0, hi: order.length, picks: 0, streak: 0, skipped: [], start, mode, step: 0, queue };
+  }
+  // The index to ask about next, or -1 when the place is found.
+  function placementTarget(run) {
+    if (run.lo >= run.hi) return -1;
+    const clamp = (at) => Math.max(run.lo, Math.min(run.hi - 1, at));
+    if (run.mode === "up") return clamp(run.start - 2 ** run.step);
+    if (run.mode === "down") return clamp(Math.max(run.start, 0) + 2 ** run.step - 1);
+    return Math.floor((run.lo + run.hi) / 2);
+  }
+  // Who to ask next, best first: the target, then its neighbours inside what
+  // is still open, never one skipped in this run. Empty when the place is found.
+  function placementOpponents(run, cap = 12) {
+    const out = [];
+    const target = placementTarget(run);
+    if (target < 0) return out;
+    for (let step = 0; out.length < cap && (target - step >= run.lo || target + step < run.hi); step += 1) {
+      for (const at of step ? [target - step, target + step] : [target]) {
+        if (at >= run.lo && at < run.hi && !run.skipped.includes(run.order[at])) out.push(run.order[at]);
+      }
+    }
+    return out.slice(0, cap);
+  }
+  // The run after one answer: `won` for the placed performer, `lost`, or `tie`.
+  function placementAfter(run, opponentId, result) {
+    const at = run.order.indexOf(opponentId);
+    if (at < 0) return run;
+    const next = { ...run, picks: run.picks + 1, streak: result === "won" ? (run.streak || 0) + 1 : 0 };
+    if (result === "tie") {
+      next.lo = at;
+      next.hi = at;
+      return next;
+    }
+    if (result === "won") {
+      next.hi = Math.min(run.hi, at);
+      if (run.mode === "up") next.step = run.step + 1;
+      else next.mode = "halve";
+    } else {
+      next.lo = Math.max(run.lo, at + 1);
+      if (run.mode === "down") next.step = run.step + 1;
+      else if (run.mode === "up") Object.assign(next, run.step === 0 ? { mode: "down", step: 0 } : { mode: "halve" });
+    }
+    return next;
+  }
+  // Where a finished run left them, from their place on the ladder now
+  // (which follows your answers) and who is right below.
+  function placementSummary(run, ladderNow) {
+    const now = ladderNow.findIndex((rung) => rung.performer_id === run.id);
+    if (now < 0) return { now, text: `${run.name} isn't on your ladder yet.` };
+    const below = ladderNow[now + 1]?.name;
+    const where = below ? `, just above ${below}` : ", at the bottom";
+    if (run.start === now) return { now, text: `${run.name} stays at #${now + 1}${where}: your picks agree with their place.` };
+    if (run.start < 0) return { now, text: `${run.name} is now #${now + 1} on your ladder${where}.` };
+    return { now, text: now < run.start
+      ? `${run.name} climbed from #${run.start + 1} to #${now + 1}${where}.`
+      : `${run.name} moved down from #${run.start + 1} to #${now + 1}${where}.` };
+  }
+  // Who to place next: performers low on the ladder that something says
+  // belong higher (a Stash favourite or high rating, or a lot of scenes in
+  // your library), the lower the more so. Best first, one reason each.
+  function climbSuggestions(ladder, exclude = new Set(), limit = 4) {
+    const n = ladder.length;
+    if (n < 4) return [];
+    const counts = ladder.map((rung) => Number(rung.library_scenes) || 0).sort((a, b) => b - a);
+    const many = Math.max(10, counts[Math.floor(n / 10)] || 0);
+    const out = [];
+    ladder.forEach((rung, i) => {
+      const depth = i / (n - 1);
+      // Low on the ladder, and not placed by your answers yet.
+      if (depth < 0.4 || exclude.has(rung.performer_id) || (Number(rung.answers) || 0) >= MATCHUP_PLACED_ANSWERS) return;
+      const place = `#${i + 1}`;
+      const scenes = Number(rung.library_scenes) || 0;
+      const reasons = [];
+      if (rung.favorite) reasons.push({ score: 3 * depth, text: `Favourite, at ${place}` });
+      if (rung.rating100 != null && rung.rating100 >= 80) reasons.push({ score: (rung.rating100 / 40) * depth, text: `Rated ${rung.rating100}, at ${place}` });
+      if (scenes >= many) reasons.push({ score: 2 * depth, text: `${scenes} scenes, at ${place}` });
+      if (!reasons.length) return;
+      const best = reasons.sort((a, b) => b.score - a.score)[0];
+      out.push({ performer_id: rung.performer_id, name: rung.name, score: best.score, reason: best.text });
+    });
+    return out.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  // Ladder performers whose place disagrees most with their Stash rating or
+  // favourite flag, biggest gap first.
+  function stashDisagreements(ladder) {
+    return ladder.filter((rung) => rung.disagrees)
+      .sort((a, b) => Math.abs(Number(b.stash_gap) || 0) - Math.abs(Number(a.stash_gap) || 0));
+  }
+  function stashMarkText(rung) {
+    const parts = [];
+    if (rung.favorite) parts.push("♥");
+    if (rung.rating100 != null) parts.push(`★${rung.rating100}`);
+    return parts.join(" ");
+  }
+
   function matchupSideLine(side, rank) {
     const picks = Number(side.pool_scenes) || 0;
     const sure = Number(side.confidence) || 0;
@@ -3302,6 +3416,12 @@
         loop: true,
         playsInline: true,
         preload: "none",
+        // Start somewhere in the middle: a preview's opening is often the
+        // scene's intro card. A marker clip starts at its moment already.
+        onLoadedMetadata: marker ? undefined : (event) => {
+          const node = event.currentTarget;
+          if (Number.isFinite(node.duration) && node.duration > 4) node.currentTime = node.duration * (0.15 + Math.random() * 0.3);
+        },
       }),
       marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
     );
@@ -3330,12 +3450,12 @@
     );
   }
 
-  function MatchupSide({ side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore }) {
+  function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore }) {
     const kind = React.useContext(MatchupKindContext);
     const examples = side.examples || [];
     return React.createElement(
       "div",
-      { className: `curator-matchup-slot is-${keyHint === "←" ? "left" : "right"}` },
+      { className: `curator-matchup-slot is-${keyHint === "←" ? "left" : "right"}${heat ? ` is-heat-${heat}` : ""}${steady ? " is-steady" : ""}` },
       chip && React.createElement("div", { className: `curator-matchup-chip is-${chip.tone}`, role: "status" }, chip.text),
       React.createElement(
         "div",
@@ -3384,7 +3504,7 @@
     );
   }
 
-  function MatchupLadder({ ladder, pairIds, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
     const kind = React.useContext(MatchupKindContext);
     const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
     const strip = ladderLayout(ladder, pairIds, "strip", mode);
@@ -3395,7 +3515,22 @@
       if (outcome && outcome.loser === id) cls += " is-lost";
       const rung = ladder.find((item) => item.performer_id === id);
       if (rung?.below_line) cls += tagLineUnsure(rung) ? " is-below is-unsure" : " is-below";
+      if (rung?.disagrees) cls += ` is-stash-${rung.disagrees}`;
+      if (celebrateId === id) cls += " is-celebrate";
+      if (placingId === id) cls += " is-placing";
+      else if (runOpen && !runOpen.has(id)) cls += " is-run-closed";
+      if (onPlace) cls += " is-placeable";
       return cls;
+    };
+    // What a rung says on hover: who, what Stash says, and how to place them.
+    const rungTitle = (rung) => {
+      const lines = [rung.name];
+      const mark = stashMarkText(rung);
+      if (mark) lines.push(`In Stash: ${[rung.favorite ? "favourite" : "", rung.rating100 != null ? `rated ${rung.rating100}` : ""].filter(Boolean).join(", ")}`);
+      if (rung.disagrees === "above") lines.push("Higher on your ladder than Stash has them");
+      if (rung.disagrees === "below") lines.push("Lower on your ladder than Stash has them");
+      if (onPlace) lines.push("Click to place them with a few picks");
+      return lines.join("\n");
     };
     const rungs = (layout, axis) => ladder.map((rung, i) => React.createElement(
       "div",
@@ -3403,11 +3538,17 @@
         key: rung.performer_id,
         className: `curator-ladder-rung${rowClass(rung.performer_id)}`,
         style: { [axis === "rail" ? "top" : "left"]: `${layout.pos[rung.performer_id]}px`, opacity: layout.shown[rung.performer_id] ? 1 : 0 },
-        title: rung.name,
+        title: rungTitle(rung),
+        ...(onPlace ? {
+          role: "button", tabIndex: layout.shown[rung.performer_id] ? 0 : -1,
+          onClick: () => onPlace(rung),
+          onKeyDown: (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPlace(rung); } },
+        } : {}),
       },
       React.createElement("span", { className: "curator-ladder-rank" }, i + 1),
       React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
       axis === "rail" && React.createElement("span", { className: "curator-ladder-name" }, rung.name),
+      axis === "rail" && stashMarkText(rung) && React.createElement("span", { className: "curator-ladder-stash" }, stashMarkText(rung)),
       axis === "rail" && rung.answers > 0 && React.createElement("span", { className: "curator-ladder-answers", "aria-label": `${rung.answers} answers` }, "•".repeat(Math.min(rung.answers, 4)))
     ));
     // The "not for me" line, right under its tag; inside a gap when that
@@ -3467,6 +3608,100 @@
             gaps(strip, "strip"), rungs(strip, "strip"), lineMark(strip, "strip"))
         )
       )
+    );
+  }
+
+  // A run's live place: where they started and where the ladder has them now.
+  function PlacementProgress({ run, ladder }) {
+    const now = ladder.findIndex((rung) => rung.performer_id === run.id);
+    if (now < 0) return React.createElement("span", null, "finding their place");
+    if (run.start < 0 || run.start === now) return React.createElement("span", { className: "curator-placement-now" }, `#${now + 1}`);
+    const up = now < run.start;
+    return React.createElement("span", { className: `curator-placement-now is-${up ? "up" : "down"}` }, `#${run.start + 1} → #${now + 1} ${up ? "↑" : "↓"}`);
+  }
+
+  // A rank that counts from where they were to where they are.
+  function RankRoll({ from, to }) {
+    const [shown, setShown] = React.useState(from);
+    React.useEffect(() => {
+      if (matchupReducedMotion() || from === to) { setShown(to); return undefined; }
+      let frame = 0;
+      const began = performance.now();
+      const duration = Math.min(1400, 450 + Math.abs(from - to) * 25);
+      const tick = (now) => {
+        const t = Math.min(1, (now - began) / duration);
+        const eased = 1 - (1 - t) ** 3;
+        setShown(Math.round(from + (to - from) * eased));
+        if (t < 1) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(frame);
+    }, [from, to]);
+    return React.createElement("span", { className: `curator-rank-roll${shown === to ? " is-landed" : ""}` }, `#${shown}`);
+  }
+
+  function confettiBurst(count, origin, spread) {
+    return Array.from({ length: count }, (_, i) => ({
+      key: `${origin}-${i}`,
+      className: i % 5 === 0 ? "is-round" : i % 7 === 0 ? "is-long" : "",
+      style: {
+        left: origin === "left" ? "8%" : origin === "right" ? "92%" : "50%",
+        "--dx": `${origin === "left" ? Math.random() * spread : origin === "right" ? -Math.random() * spread : (Math.random() - 0.5) * spread}px`,
+        "--dy": `${-140 - Math.random() * 260}px`,
+        "--fall": `${180 + Math.random() * 240}px`,
+        "--rot": `${(Math.random() - 0.5) * 1440}deg`,
+        "--hue": Math.floor(Math.random() * 360),
+        animationDelay: `${(origin === "center" ? 0 : 320) + Math.random() * 220}ms`,
+        animationDuration: `${1200 + Math.random() * 900}ms`,
+      },
+    }));
+  }
+
+  // The end of a run: the rank rolling to its new place, confetti, and
+  // what to place next (suggestions, or any performer by name).
+  function PlacementCelebration({ celebration, held, onHold, suggestions, onPlace, onContinue, onStop }) {
+    const climbed = celebration.start >= 0 && celebration.now >= 0 ? celebration.start - celebration.now : 0;
+    const pieces = React.useMemo(() => matchupReducedMotion() ? [] : [
+      ...confettiBurst(climbed > 0 ? 80 : 40, "center", 560),
+      ...(climbed > 0 ? [...confettiBurst(40, "left", 520), ...confettiBurst(40, "right", 520)] : []),
+    ], [celebration.id]);
+    const headline = climbed > 0 ? `Up ${climbed} ${climbed === 1 ? "place" : "places"}!` : climbed < 0 ? "Placed" : celebration.start < 0 ? "On your ladder" : "Right where they were";
+    return React.createElement(
+      "section",
+      {
+        className: `curator-placement-done${climbed > 0 ? " is-up" : ""}${climbed >= 10 ? " is-big" : ""}`, role: "status", "aria-live": "polite",
+        onMouseEnter: () => onHold(true), onMouseLeave: () => onHold(false),
+        onFocus: () => onHold(true),
+      },
+      React.createElement("div", { className: "curator-confetti", "aria-hidden": "true" }, pieces.map((piece) => React.createElement("span", { key: piece.key, className: piece.className, style: piece.style }))),
+      React.createElement("div", { className: "curator-placement-face-wrap" },
+        React.createElement("span", { className: "curator-placement-ring", "aria-hidden": "true" }),
+        React.createElement(MatchupPortrait, { performerId: celebration.id, className: "curator-placement-face" })),
+      React.createElement("div", { className: "curator-placement-text" },
+        React.createElement("strong", null, headline),
+        celebration.start >= 0 && celebration.now >= 0 && celebration.start !== celebration.now && React.createElement("div", { className: "curator-placement-ranks" },
+          React.createElement("span", { className: "curator-placement-from" }, `#${celebration.start + 1}`),
+          React.createElement("span", { "aria-hidden": "true" }, " → "),
+          React.createElement(RankRoll, { from: celebration.start + 1, to: celebration.now + 1 })),
+        React.createElement("span", null, celebration.text),
+        React.createElement("small", null, [`${celebration.picks} ${celebration.picks === 1 ? "pick" : "picks"}`, celebration.checked].filter(Boolean).join(" · "))),
+      React.createElement("div", { className: "curator-placement-actions" },
+        celebration.next
+          ? [
+            React.createElement(Button, { key: "next", size: "sm", variant: "primary", onClick: onContinue }, `Next: ${celebration.next.performer.name} →`),
+            React.createElement(Button, { key: "stop", size: "sm", variant: "link", onClick: onStop }, "Stop here"),
+            React.createElement("span", { key: "timer", className: `curator-placement-timer${held ? " is-held" : ""}`, "aria-hidden": "true" }),
+          ]
+          : React.createElement(Button, { size: "sm", variant: "secondary", onClick: onContinue }, "Back to matchups")),
+      React.createElement("div", { className: "curator-placement-next" },
+        suggestions.length > 0 && React.createElement("span", { className: "curator-placement-next-label" }, "Place next"),
+        suggestions.map((item) => React.createElement(
+          "button",
+          { key: item.performer_id, type: "button", className: "curator-placement-suggestion", onClick: () => onPlace({ id: item.performer_id, name: item.name }), title: `Place ${item.name}: ${item.reason}` },
+          React.createElement(MatchupPortrait, { performerId: item.performer_id }),
+          React.createElement("span", null, React.createElement("strong", null, item.name), React.createElement("small", null, item.reason))
+        )),
+        React.createElement(MatchupAskBox, { onAsk: (performer) => onPlace({ id: performer.id, name: performer.name }), skipped: [] }))
     );
   }
 
@@ -4233,6 +4468,34 @@
     }
     const [focusNote, setFocusNote] = React.useState("");
     React.useEffect(() => setFocusNote(""), [index]);
+    // A placement run in progress (see placementRun), mirrored in a ref for
+    // the fetch; the runs before each answer, for Undo; the last result.
+    const [run, setRunState] = React.useState(null);
+    const runRef = React.useRef(null);
+    const setRun = (next) => { runRef.current = next; setRunState(next); };
+    const runHistory = React.useRef([]);
+    const [runNote, setRunNote] = React.useState("");
+    const ladderRef = React.useRef([]);
+    // Placement steps by performer and opponents: the two possible next
+    // steps are fetched while you look at the pair, so a pick never waits.
+    const placeCache = React.useRef(new Map());
+    const placeStep = (id, opponents, rotation) => {
+      const key = `${id}|${rotation}|${opponents.join(",")}`;
+      if (!placeCache.current.has(key)) {
+        const request = kind.place(id, opponents, rotation);
+        request.catch(() => placeCache.current.delete(key));
+        placeCache.current.set(key, request);
+      }
+      return placeCache.current.get(key);
+    };
+    // Placed this visit: not offered again by "Check them".
+    const checked = React.useRef(new Set());
+    // A finished run's celebration: held until the pair has gone home, then
+    // shown in place of the cards before the next climb starts.
+    const [celebration, setCelebration] = React.useState(null);
+    const celebrationRef = React.useRef(null);
+    celebrationRef.current = celebration;
+    const pendingCelebration = React.useRef(null);
     React.useEffect(() => {
       const route = new URLSearchParams(routeLocation.search);
       if (!route.has("focus")) return;
@@ -4289,6 +4552,7 @@
     });
     itemsRef.current = items;
     indexRef.current = index;
+    ladderRef.current = ladder;
     useCuratorActivity(kind.activity, items === null && !error, "Finding useful matchups…");
     React.useEffect(() => () => timers.current.forEach(clearTimeout), []);
     const later = (ms, fn) => { timers.current.push(setTimeout(fn, ms)); };
@@ -4304,6 +4568,9 @@
     }, [targets, chatHidden]);
     const pairIds = pair ? [pair.left.performer_id, pair.right.performer_id] : [];
     const pairKey = pairIds.join("-");
+    // In a run the climber stays put between pairs; only the opponent comes
+    // and goes.
+    const steadyId = run && pair?.placement && pairIds.includes(run.id) ? run.id : null;
     const shownLadder = React.useMemo(() => ladderWithPair(ladder, pair), [ladder, pair]);
 
     function chooseClipSize(value) {
@@ -4318,13 +4585,60 @@
       });
     }
 
-    const topUp = React.useCallback(async (fresh = false) => {
+    // A run is done: say where they landed, then start the next queued one.
+    const finishRun = (done, unavailable = false, ladderNow = ladderRef.current) => {
+      checked.current.add(done.id);
+      const [following, ...rest] = done.queue;
+      const next = following ? { performer: following, rest, queueTotal: done.queueTotal, queueIndex: done.queueIndex + 1 } : null;
+      if (unavailable) {
+        // Nothing to celebrate: say why and go straight on.
+        setRunNote(`No matchup for ${done.name} right now: they need scenes without the performers on your ladder.`);
+        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex }) : null);
+        return;
+      }
+      const summary = placementSummary(done, ladderNow);
+      pendingCelebration.current = {
+        id: done.id, name: done.name, start: done.start, now: summary.now, text: summary.text, picks: done.picks,
+        checked: done.queueTotal ? `${done.queueIndex} of ${done.queueTotal} checked` : "", next,
+      };
+      setRun(null);
+    };
+    // The run's next pair in place of anything queued after the current one;
+    // false when no run is left to ask about.
+    const topUpRun = async (fresh, ladderNow) => {
+      const current = itemsRef.current || [];
+      const at = indexRef.current + (fresh === "next" ? 1 : 0);
+      if (fresh !== "replace" && current[at]?.placement) return true;
+      const kept = current.slice(0, at);
+      while (runRef.current) {
+        const active = runRef.current;
+        const opponents = placementOpponents(active);
+        let result = null;
+        try {
+          result = opponents.length ? await placeStep(active.id, opponents, active.picks) : null;
+        } catch (failure) {
+          if (runRef.current === active) throw failure;
+        }
+        if (runRef.current !== active) continue; // stopped or undone meanwhile
+        const step = result?.items?.[0];
+        if (step) {
+          setItems([...kept, step]);
+          setExhausted(false);
+          return true;
+        }
+        finishRun(active, active.picks === 0, ladderNow || ladderRef.current);
+      }
+      return false;
+    };
+    const topUp = React.useCallback(async (fresh = false, ladderNow = null) => {
       if (fetching.current) return null;
       fetching.current = true;
       setError("");
       try {
+        if (runRef.current && await topUpRun(fresh, ladderNow)) return null;
         // "replace" swaps out the pair on screen too (asking about a tag).
         const kept = (itemsRef.current || []).slice(0, fresh === "replace" ? indexRef.current : fresh ? indexRef.current + 1 : undefined);
+        if (fresh === "next" && (itemsRef.current || []).length > indexRef.current + 1) return null;
         const exclude = new Set(handled.current);
         for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
         if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
@@ -4355,8 +4669,9 @@
       }
     }, []);
     React.useEffect(() => {
-      if (items === null || (!exhausted && !error && items.length - index <= MATCHUP_TOP_UP_AT)) topUp();
-    }, [items, index, exhausted, error, topUp]);
+      if (run && items?.[index]?.placement) return;
+      if (items === null || run || (!exhausted && !error && items.length - index <= MATCHUP_TOP_UP_AT)) topUp();
+    }, [items, index, exhausted, error, topUp, run]);
     // A failed fetch or answer (say, while a model build swaps the published
     // model) is retried shortly rather than ending the session; the next
     // top-up runs once the error clears.
@@ -4365,6 +4680,19 @@
       const timer = setTimeout(() => setError(""), 5000);
       return () => clearTimeout(timer);
     }, [error]);
+
+    React.useEffect(() => {
+      const shown = items?.[index];
+      const active = runRef.current;
+      if (!shown?.placement || !active) return;
+      const opponent = shown.left.performer_id === active.id ? shown.right.performer_id : shown.left.performer_id;
+      for (const result of ["won", "lost"]) {
+        const after = placementAfter(active, opponent, result);
+        const opponents = placementOpponents(after);
+        if (opponents.length) placeStep(active.id, opponents, after.picks).catch(() => {});
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items, index]);
 
     // Where a performer's ladder portrait sits, relative to the page, in
     // whichever ladder is showing (the rail, or the strip on a phone).
@@ -4481,13 +4809,17 @@
       if (!pair) return;
       setCardShown(false);
       scrollLadderTo(shownLadder, pairIds);
-      const from = pairIds.map((id) => ladderSpot(id, shownLadder, pairIds));
-      const to = [cardSpot("left"), cardSpot("right")];
-      fly(pairIds, from, to, () => setCardShown(true));
+      const sides = ["left", "right"].filter((side) => pair[side].performer_id !== steadyId);
+      const ids = sides.map((side) => pair[side].performer_id);
+      fly(ids, ids.map((id) => ladderSpot(id, shownLadder, pairIds)), sides.map((side) => cardSpot(side)), () => setCardShown(true));
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pairKey]);
 
     function advance(item) {
+      if (pendingCelebration.current) {
+        setCelebration(pendingCelebration.current);
+        pendingCelebration.current = null;
+      }
       handled.current.add(item.left.performer_id);
       handled.current.add(item.right.performer_id);
       setOutcome(null);
@@ -4498,15 +4830,20 @@
     }
     // Send the pair back to the ladder (as it now stands), then move on.
     function sendHome(item, rungs, then) {
-      const ids = [item.left.performer_id, item.right.performer_id];
-      scrollLadderTo(rungs, ids);
+      const all = [item.left.performer_id, item.right.performer_id];
+      // A climber whose run goes on stays on the card.
+      const stay = runRef.current && item.placement ? runRef.current.id : null;
+      const sides = ["left", "right"].filter((side) => item[side].performer_id !== stay);
+      const ids = sides.map((side) => item[side].performer_id);
+      scrollLadderTo(rungs, all);
       setCardShown(false);
-      fly(ids, [cardSpot("left"), cardSpot("right")], ids.map((id) => ladderSpot(id, rungs, ids)), () => {
+      fly(ids, sides.map((side) => cardSpot(side)), ids.map((id) => ladderSpot(id, rungs, all)), () => {
         then();
       });
     }
 
     async function pick(choice) {
+      if (celebrationRef.current) { continueAfterCelebration(); return; }
       if (!pair || phase !== "ask" || !cardShown) return;
       setIgnoredNote(null);
       setLineNote(null);
@@ -4528,6 +4865,25 @@
       }
       clearSlateCache();
       forgetMatchupAnswers();
+      const active = runRef.current;
+      let runChip = null;
+      if (item.placement && active && [item.left.performer_id, item.right.performer_id].includes(active.id)) {
+        const placedLeft = item.left.performer_id === active.id;
+        const opponent = placedLeft ? item.right : item.left;
+        const verdict = choice === "tie" ? "tie" : (choice === "left") === placedLeft ? "won" : "lost";
+        runHistory.current.push(active);
+        setRun(placementAfter(active, opponent.performer_id, verdict));
+        runChip = {
+          side: placedLeft ? "left" : "right",
+          tone: verdict === "won" ? "up" : "even",
+          text: verdict === "won" ? `↑ above ${opponent.name}` : verdict === "lost" ? `↓ below ${opponent.name}` : `= level with ${opponent.name}`,
+        };
+        // The next step (prefetched) goes in behind this pair now, so the
+        // cards move straight on.
+        topUp("next", result.ladder || null);
+      } else {
+        setRunNote("");
+      }
       const after = ladderWithPair(result.ladder || before, null);
       const rankOf = (rungs, id) => rungs.findIndex((rung) => rung.performer_id === id);
       const answersOf = (rungs, id) => Number((rungs.find((rung) => rung.performer_id === id) || {}).answers) || 0;
@@ -4572,6 +4928,7 @@
           ? { side: choice, tone: "up", text: `✓ as expected${placedNote}` }
           : { side: choice, tone: "surprise", text: `${climb}${placedNote}` });
       }
+      if (runChip) setChip(runChip);
       const session = chatSession.current;
       if (session && chatHidden === false) {
         const verdict = matchupVerdict(session, { choice, item, before, after });
@@ -4648,6 +5005,57 @@
       rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
       return "";
     }
+    // Place a performer: a run of picks against the ladder, replacing the
+    // pair on screen once it has settled. `queue` places more after it.
+    async function startPlacement(performer, queue = [], counts = null) {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      const next = placementRun(performer, ladderRef.current, queue);
+      if (!next.order.length) return `Nobody is on your ladder yet to place ${performer.name} against. Answer a few matchups first.`;
+      if (counts) Object.assign(next, counts);
+      else if (queue.length) Object.assign(next, { queueTotal: queue.length + 1, queueIndex: 1 });
+      runHistory.current = [];
+      setRunNote("");
+      setRun(next);
+      await topUp("replace");
+      // Without a pair the run already said why, in its note.
+      if (!(itemsRef.current || [])[indexRef.current]?.placement) return "";
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return "";
+    }
+    // After the celebration: the next climb in a queue, or back to matchups.
+    function continueAfterCelebration(stop = false) {
+      const shown = celebrationRef.current;
+      if (!shown) return;
+      setCelebration(null);
+      if (shown.next && !stop) startPlacement(shown.next.performer, shown.next.rest, { queueTotal: shown.next.queueTotal, queueIndex: shown.next.queueIndex });
+    }
+    // A queue goes on by itself after a moment, unless you are choosing; a
+    // single run waits for you.
+    const [celebrationHeld, setCelebrationHeld] = React.useState(false);
+    React.useEffect(() => {
+      if (!celebration?.next || celebrationHeld) return undefined;
+      const timer = setTimeout(() => continueAfterCelebration(), 4200);
+      return () => clearTimeout(timer);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [celebration, celebrationHeld]);
+    function placeFromCelebration(performer) {
+      setCelebration(null);
+      return startPlacement(performer);
+    }
+    async function stopPlacement() {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      setRun(null);
+      runHistory.current = [];
+      await topUp("replace");
+    }
+    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id)) : [];
+    function checkDisagreements() {
+      const [first, ...rest] = disagreements.map((rung) => ({ id: rung.performer_id, name: rung.name }));
+      if (first) startPlacement(first, rest);
+    }
+
     function restoreTag(result) {
       if (result.skipped) setSkipped(result.skipped);
       if (result.ladder) setLadder(result.ladder);
@@ -4716,10 +5124,17 @@
     }
 
     function skip() {
+      if (celebrationRef.current) { continueAfterCelebration(); return; }
       if (!pair || phase !== "ask" || !cardShown) return;
       setStreakEnded(streak);
       setStreak(0);
       const item = pair;
+      const active = runRef.current;
+      if (item.placement && active) {
+        const opponent = item.left.performer_id === active.id ? item.right.performer_id : item.left.performer_id;
+        setRun({ ...active, skipped: active.skipped.concat([opponent]) });
+        topUp("next");
+      }
       if (chatHidden === false && Math.random() < 0.3) say({ mood: "🤷", line: matchupChatText("skip") });
       setPhase("leaving");
       sendHome(item, shownLadder, () => advance(item));
@@ -4754,6 +5169,14 @@
       setAnswersKey((key) => key + 1);
       if (result.ladder) setLadder(result.ladder);
       if (result.confidence) setConfidence(result.confidence);
+      if (previous.placement && runHistory.current.length) {
+        setCelebration(null);
+        pendingCelebration.current = null;
+        setRun(runHistory.current.pop());
+        setRunNote("");
+        setItems((current) => [...current.slice(0, indexRef.current), previous]);
+        return;
+      }
       setItems((current) => [...current.slice(0, indexRef.current), previous, ...current.slice(indexRef.current)]);
     }
 
@@ -4832,25 +5255,63 @@
                 onClick: () => chooseClipSize(size.value),
               }, size.label))
             )),
-          pair && React.createElement(
+          run && React.createElement(
+            "div",
+            { className: `curator-matchup-run is-heat-${Math.min(run.streak || 0, 4)}`, role: "status" },
+            // Two fixed rows, so the bar never changes height mid-run (on a
+            // phone a wrapping line pushed the cards down after each pick).
+            React.createElement("span", { className: "curator-run-main" },
+              run.queueTotal ? `Checking ${run.queueIndex} of ${run.queueTotal} · ` : "",
+              "Placing ", React.createElement("strong", null, run.name)),
+            React.createElement("span", { className: "curator-run-detail" },
+              React.createElement(PlacementProgress, { run, ladder: shownLadder }),
+              ` · pick ${run.picks + 1}`,
+              run.streak >= 2 && " · ",
+              run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
+              run.mode === "up" && run.picks > 0 && React.createElement("span", { className: "curator-placement-jump" }, ` · next: ${2 ** run.step} up`)),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: stopPlacement }, "Stop")
+          ),
+          runNote && React.createElement(
+            "div",
+            { className: "curator-matchup-run is-done", role: "status" },
+            React.createElement("span", null, "✓ ", runNote),
+            React.createElement(Button, { size: "sm", variant: "link", onClick: () => setRunNote("") }, "OK")
+          ),
+          !run && !celebration && disagreements.length > 0 && React.createElement(
+            "div",
+            { className: "curator-matchup-run is-offer" },
+            React.createElement("span", null, disagreements.length === 1
+              ? `${disagreements[0].name} sits far from their Stash rating or favourite on your ladder.`
+              : `${disagreements.length} performers sit far from their Stash rating or favourite on your ladder.`),
+            React.createElement(Button, { size: "sm", variant: "outline-primary", onClick: checkDisagreements, title: "A few picks each to find where they belong" }, disagreements.length === 1 ? "Check them" : "Check them all")
+          ),
+          celebration && React.createElement(PlacementCelebration, {
+            celebration, held: celebrationHeld, onHold: setCelebrationHeld,
+            suggestions: climbSuggestions(ladder, new Set([...checked.current, celebration.id])),
+            onPlace: placeFromCelebration,
+            onContinue: () => continueAfterCelebration(), onStop: () => continueAfterCelebration(true),
+          }),
+          pair && !celebration && React.createElement(
             "section",
-            { key: pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
+            { key: steadyId ? `run-${steadyId}` : pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
             React.createElement("h3", { className: "curator-matchup-ask" }, kind.heading(pair)),
             React.createElement(
               "div",
-              { className: `curator-matchup-sides${phase === "leaving" ? " is-leaving" : ""}${cardShown ? " is-landed" : ""}` },
+              { className: `curator-matchup-sides${phase === "leaving" ? " is-leaving" : ""}${cardShown ? " is-landed" : ""}${steadyId ? " has-steady" : ""}` },
               ["left", "right"].flatMap((side, i) => {
                 const rank = rankLabel(side);
                 const line = cardLine(side);
                 const node = React.createElement(MatchupSide, {
                   key: side,
+                  heat: steadyId && pair[side].performer_id === steadyId ? Math.min(run.streak || 0, 4) : 0,
+                  steady: !!steadyId && pair[side].performer_id === steadyId,
                   side: pair[side],
                   other: pair[side === "left" ? "right" : "left"],
                   costar: !!pair.context_scene_id,
                   state: sideState(side),
                   chip: chip && chip.side === side ? chip : null,
                   portraitRef: portraitRefs[side],
-                  showPortrait: cardShown,
+                  showPortrait: cardShown || (!!steadyId && pair[side].performer_id === steadyId),
                   rankText: rank.text,
                   rankTone: rank.tone,
                   lineText: line.text,
@@ -4871,7 +5332,7 @@
                 React.createElement("kbd", { className: "curator-matchup-key" }, "↓")),
               React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: skip, title: "Next pair. Nothing is saved." }, "Skip ",
                 React.createElement("kbd", { className: "curator-matchup-key" }, "S")),
-              React.createElement(MatchupAskBox, { onAsk: askAbout, skipped: kind === MATCHUP_KINDS.tags ? skipped : [] }),
+              React.createElement(MatchupAskBox, { onAsk: kind.place ? (performer) => startPlacement({ id: performer.id, name: performer.name }) : askAbout, skipped: kind === MATCHUP_KINDS.tags ? skipped : [] }),
               React.createElement("span", { className: "curator-matchup-spacer" }),
               React.createElement(Button, { size: "sm", variant: "link", disabled: !history.length || busy, onClick: undo },
                 history.length ? `Undo (${history.length})` : "Undo", " ", React.createElement("kbd", { className: "curator-matchup-key" }, "U"))
@@ -4898,7 +5359,12 @@
         ),
         shownLadder.length > 0 && React.createElement(MatchupLadder, {
           ladder: shownLadder,
-          pairIds,
+          // While a result shows, the ladder centres on who was placed.
+          pairIds: celebration ? [celebration.id] : pairIds,
+          placingId: run?.id || null,
+          celebrateId: celebration?.id || null,
+          runOpen: run ? new Set(run.order.slice(run.lo, run.hi)) : null,
+          onPlace: kind.place ? (rung) => startPlacement({ id: rung.performer_id, name: rung.name }) : null,
           outcome,
           mode: ladderPrefs.mode,
           reach: railReach,

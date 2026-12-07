@@ -388,9 +388,24 @@ watch, and pairs whose places are close. Pairs of co-stars are mixed in; for the
 the loser of the answer keeps less of the credit for the scenes they share. Answered
 pairs are not asked again.
 
-To ask about someone in particular, type their name in **Match up a performer** and
-choose them: the current pair is replaced by one with that performer, against a
-co-star or someone whose place on your ladder is close.
+To place someone in particular, type their name in **Place a performer** or click
+their row on the ladder. Curator then asks a short run of matchups against
+performers on your ladder (co-stars included), each one halfway into the part of
+the ladder still open, so about seven picks place someone on a ladder of a hundred.
+A bar above the pair shows who is being placed and how many picks are left;
+**Stop** ends the run, **Skip** asks a neighbour instead, and **Undo** steps the run
+back too. At the end a note says where they now are on the ladder and who is right
+below them.
+
+The ladder follows your answers: it starts from what Curator has learned, then
+moves each performer you have answered about to the place that agrees with the most
+of their answers, so a pick shows on it right away. Recommendations take answers in
+more gently, as a bounded adjustment next to what you watch (see below).
+
+With **Names** on, the ladder also shows each performer's Stash rating (★) and
+favourite (♥), whoever set them: you, or a ranking plugin. When enough of the
+ladder is rated, performers whose place is far from what Stash says are outlined,
+and **Check them** above the pair places each of them in turn, biggest gap first.
 
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
