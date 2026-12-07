@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.63.0](https://github.com/mrx-31415/stash-curator/compare/v0.62.0...v0.63.0) (2026-12-06)
+
+
+### Features
+
+* score performer traits, add Same tags groups and Tag matchups ([#517](https://github.com/mrx-31415/stash-curator/issues/517)) ([c1dbb47](https://github.com/mrx-31415/stash-curator/commit/c1dbb47ffb4eb53a95b2968997b378e9e5e5bb00))
+
+
+### Documentation
+
+* make the site and README about Curator now that Auto Seek has its own home ([#515](https://github.com/mrx-31415/stash-curator/issues/515)) ([d7b3b58](https://github.com/mrx-31415/stash-curator/commit/d7b3b587b8007159353d85c84b2453d20094a03c))
+
 ## [0.62.0](https://github.com/mrx-31415/stash-curator/compare/v0.61.0...v0.62.0) (2026-12-05)
 
 
