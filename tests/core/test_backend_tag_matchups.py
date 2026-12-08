@@ -268,3 +268,35 @@ def test_same_tags_groups_and_model_updates(binary: Path, stub_stash: str, sidec
     skipped = _run(binary, sidecar, stub_stash, "set_tag_matchup_skip", tag_id="bedroom", skip=True)
     assert [t["tag_id"] for t in skipped["skipped"]] == ["missionary"]
     assert _requested(sidecar) == before + 3
+
+
+def test_related_pairs_and_rounds_within_a_group(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    import sqlite3
+
+    def pair_ids(**args: object) -> list[set[str]]:
+        items = _run(binary, sidecar, stub_stash, "get_tag_matchups", limit=5, **args)["items"]
+        return [{p["left"]["tag_id"], p["right"]["tag_id"]} for p in items]
+
+    both = [{"cowgirl", "missionary"}]
+    # Two acts: related by their StashDB category.
+    assert pair_ids(pairing="related") == both
+    assert pair_ids(group_category="ACTION/Acts") == both
+    assert pair_ids(group_category="SCENE/Locations") == []
+    # A parent tag over both makes a round of its children; over one, no pair.
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.executemany(
+            "INSERT INTO source_tag(tag_id, name, source_hash) VALUES (?, ?, ?)",
+            (("positions", "Positions", "p"), ("ontop", "On top", "o")),
+        )
+        connection.executemany(
+            "INSERT INTO tag_parent(tag_id, parent_tag_id) VALUES (?, ?)",
+            (("cowgirl", "positions"), ("missionary", "positions"), ("cowgirl", "ontop")),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    assert pair_ids(group_tag_id="positions") == both
+    assert pair_ids(group_tag_id="ontop") == []

@@ -4122,12 +4122,18 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   background: var(--curator-border);
 }
 
-.curator-tag-question-example video {
+.curator-tag-question-example video,
+.curator-tag-question-example .curator-tag-question-still {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
+/* The clip fades in over its screenshot once it plays (see MatchupClip). */
+.curator-tag-question-example video { opacity: 0; transition: opacity 260ms ease-out; }
+.curator-tag-question-example video.is-playing { opacity: 1; }
 
 /* Outside card-section, so it stays readable while the SFW Switch blurs the clip. */
 .curator-tag-question-marker {
@@ -4737,6 +4743,16 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   from { opacity: 0; transform: translateY(14px) scale(0.94); }
   to { opacity: 1; transform: none; }
 }
+/* Clips rise and fade in without changing size: a playing video that
+   scales reads as a jump, and is costly to redraw. */
+.curator-matchup-examples > * {
+  animation-name: curator-clip-rise;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes curator-clip-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
 
 @keyframes curator-matchup-vs-in {
   0% { opacity: 0; transform: scale(0.4) rotate(-12deg); }
@@ -4798,7 +4814,11 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   pointer-events: none;
   background: var(--curator-border);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-  transition: left 650ms cubic-bezier(0.3, 0.7, 0.2, 1), top 650ms cubic-bezier(0.3, 0.7, 0.2, 1), width 650ms cubic-bezier(0.3, 0.7, 0.2, 1), height 650ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  transition: transform 650ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 .curator-evidence-matchups {
@@ -9437,6 +9457,70 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* A mode's key: shown small on the chip, for keyboard and controller use. */
+.curator-matchup-mode-key {
+  padding: 0 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  background: none;
+  color: var(--curator-text-muted);
+  font-size: 0.68rem;
+  line-height: 1.3;
+  box-shadow: none;
+}
+.curator-setup-inline { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+/* The tournament tree: rounds as columns, each match two performer badges,
+   lines into the next round (gold once its winner is through), the winner
+   at the end. Scrolls sideways when wider than the page. */
+.curator-bracket { grid-column: 1 / -1; min-width: 0; overflow-x: auto; padding: 0.2rem 0 0.4rem; }
+.curator-bracket-heads { position: relative; height: 1.3rem; }
+.curator-bracket-heads small {
+  position: absolute;
+  top: 0;
+  color: var(--curator-text-muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.curator-bracket-stage { position: relative; }
+.curator-bracket-lines { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.curator-bracket-lines path { fill: none; stroke: rgba(255, 255, 255, 0.16); stroke-width: 1.5; }
+.curator-bracket-lines path.is-lit { stroke: rgba(255, 196, 92, 0.75); stroke-width: 2; }
+.curator-bracket-match {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.curator-bracket-match.is-pending { background: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.curator-bracket-match.is-current { box-shadow: inset 0 0 0 2px #48aff0, 0 0 14px rgba(72, 175, 240, 0.45); }
+.curator-bracket-match.is-champion { background: linear-gradient(100deg, rgba(255, 209, 102, 0.22), rgba(255, 138, 76, 0.12)); box-shadow: inset 0 0 0 1px rgba(255, 209, 102, 0.7), 0 0 18px rgba(255, 179, 102, 0.35); }
+.curator-bracket-badge {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0 0.45rem 0 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.8rem;
+  transition: opacity 300ms, background 300ms;
+}
+.curator-bracket.is-compact .curator-bracket-badge { font-size: 0.74rem; }
+.curator-bracket-badge .curator-ladder-portrait { flex: none; height: 100%; aspect-ratio: 1; border-radius: 50%; }
+.curator-bracket-badge .curator-ladder-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.curator-bracket-badge > span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.curator-bracket-badge > small { flex: none; color: var(--curator-text-muted); font-size: 0.68rem; font-variant-numeric: tabular-nums; }
+.curator-bracket-badge.is-winner { background: rgba(255, 196, 92, 0.2); box-shadow: inset 0 0 0 1px rgba(255, 196, 92, 0.6); font-weight: 600; }
+.curator-bracket-badge.is-out { opacity: 0.45; }
+.curator-bracket-badge.is-empty { justify-content: center; background: none; box-shadow: inset 0 0 0 1px dashed rgba(255, 255, 255, 0.1); color: var(--curator-text-muted); font-size: 0.7rem; }
+.curator-bracket-tag { position: absolute; top: -0.45rem; right: -0.35rem; padding: 0 0.25rem; border-radius: 999px; background: var(--curator-surface-raised); color: var(--curator-text-muted); font-size: 0.7rem; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15); }
+/* While a tournament runs, the tree sits under the pair. */
+.curator-bracket-live { margin-top: 0.9rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--curator-surface); }
 .curator-matchup-mode.is-who strong { font-size: inherit; font-weight: 600; }
 .curator-matchup-mode.is-who.is-narrowed { border-color: rgba(61, 204, 145, 0.6); }
 /* A mode's setup, where the cards go: who it would ask about, and Start. */
@@ -9951,3 +10035,39 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   /* The clip-size control is hidden here, so a row with no chat bubble is empty. */
   .curator-matchups .curator-matchup-row:has(.curator-matchup-row-chat.is-hidden) { display: none; }
 }
+
+/* Curate -> Your ladder: the whole ladder as a list, with tools on top. */
+.curator-ladder-page { display: grid; gap: 0.75rem; }
+.curator-ladder-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.curator-ladder-page-head small { color: var(--curator-text-muted); }
+.curator-ladder-page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.curator-ladder-page-tools > input { width: 16rem; max-width: 100%; }
+.curator-ladder-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.curator-ladder-list > li {
+  display: grid;
+  grid-template-columns: 3.2rem 2.6rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 8px;
+  background: var(--curator-surface);
+}
+.curator-ladder-list > li:nth-child(even) { background: var(--curator-surface-raised); }
+.curator-ladder-list > li.is-stash-above, .curator-ladder-list > li.is-stash-below { box-shadow: inset 3px 0 0 #ffb366; }
+.curator-ladder-list-rank { color: var(--curator-text-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.curator-ladder-list .curator-ladder-portrait { width: 2.6rem; height: 2.6rem; border-radius: 50%; }
+.curator-ladder-list .curator-ladder-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.curator-ladder-list-name { display: grid; min-width: 0; }
+.curator-ladder-list-name a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: var(--curator-text); }
+.curator-ladder-list-name small { color: var(--curator-text-muted); }
+.curator-ladder-list-marks { display: flex; gap: 0.5rem; font-size: 0.85rem; color: var(--curator-text-muted); white-space: nowrap; }
+.curator-ladder-list-marks .is-curator { color: #48aff0; }
+.curator-rating-plan { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-width: 32rem; font-size: 0.88rem; }
+.curator-rating-plan li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0.5rem; border-radius: 4px; background: rgba(255, 255, 255, 0.03); }
+.curator-rating-plan li small { color: var(--curator-text-muted); font-variant-numeric: tabular-nums; }
+.curator-rating-plan li.is-more { color: var(--curator-text-muted); }
+@container (max-width: 760px) {
+  .curator-ladder-list > li { grid-template-columns: 2.4rem 2.2rem minmax(0, 1fr) auto; }
+  .curator-ladder-list-marks { display: none; }
+}
+.curator-placement-done > .curator-bracket { margin-top: 1rem; }

@@ -779,7 +779,7 @@ func modelSourceFingerprint(db dbx) (string, error) {
 		statement string
 	}{
 		{"source_play", `SELECT scene_id, max(played_at_ms) FROM counted_source_play GROUP BY scene_id ORDER BY scene_id`},
-		{"source_performer", `SELECT performer_id, favorite, rating100 FROM source_performer ORDER BY performer_id`},
+		{"source_performer", `SELECT p.performer_id, p.favorite, ` + ownPerformerRatingSQL + ` FROM ` + ownPerformerRatingFrom + ` ORDER BY p.performer_id`},
 		{"source_studio", `SELECT studio_id, favorite FROM source_studio ORDER BY studio_id`},
 		{"source_file", `SELECT scene_id, max(available) FROM source_file GROUP BY scene_id ORDER BY scene_id`},
 		{"source_scene", `SELECT scene_id, created_at_ms, organized FROM source_scene ORDER BY scene_id`},

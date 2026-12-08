@@ -337,7 +337,7 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Performer matchups, Tag matchups, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
+Curate brings together Performer matchups, Tag matchups, Your ladder, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
@@ -388,6 +388,14 @@ cards, showing who it would ask about, with a **Start** button:
   dangerous comes last. A challenger who wins takes the crown and the card, and
   faces whoever is left that they haven't met. The end card says who held it and
   who took it.
+- **Tournament**: 8, 16 or 32 performers (the top of your ladder, dark horses, or
+  a random draw) knock each other out until one is left. Round one pairs
+  neighbours on your ladder, so every match is a close call, and each winner meets
+  the winner next to them. A pair you have answered before is decided by that
+  answer without asking again (marked ↺). The tree shows under the pair while you
+  play, the current match outlined, and on the end card with the winner, which
+  offers **Another tournament**; Hold the crown's end card offers **Another
+  crown** the same way.
 - **New faces**: a run of placements for performers you haven't answered about
   yet, most scenes in your library first.
 - **Place a performer** suggests who to place (favourites or high ratings low on
@@ -397,6 +405,11 @@ cards, showing who it would ask about, with a **Start** button:
   rest, or performers rated in Stash, narrowed further by a performer tag, a scene
   tag (performers in scenes with it) or a studio. All of them must match.
   Performers outside it are dimmed on the ladder.
+
+Everything works from the keyboard (or a controller that sends keys): **1**–**6**
+pick a mode (the number is on each chip), **W** opens Who, **/** jumps to the
+search box, **Enter** starts a setup or goes on after a result, and **Esc** closes a
+setup or a result, or stops a run.
 
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
@@ -412,6 +425,38 @@ fitted across all your answers so that beating a strong performer counts for mor
 than beating a weak one. Every five answers Curator updates recommendations, as
 with Tag questions. **Review your answers** lists your answers with **Remove**, and
 Why these? names matchups among a performer's evidence.
+
+### Your ladder
+
+**Curate → Your ladder** lists every performer on your matchup ladder, in order, with
+how many answers and scenes each has and their Stash rating and favourite. Search,
+filter (answered about, favourites, rated by you, rated by Curator) and sort it;
+**Place** starts a placement run for that performer.
+
+**Write to Stash ratings…** turns the ladder into Stash ratings, so you can sort and
+filter performers in Stash itself: your #1 gets 100 (5 stars) and the last 20 (1
+star), evenly by place. Choose the performers you've answered about or the whole
+ladder, and whether to keep ratings set elsewhere (only unrated performers get one)
+or replace them. A preview lists what changes before anything is written.
+
+Curator remembers every rating it replaces. **Restore earlier ratings…** puts them
+back (or makes a performer unrated again), except where the rating was changed in
+Stash since Curator wrote it. While Stash holds a rating Curator wrote, the model
+keeps reading the rating from before, so writing the ladder never feeds back into
+your recommendations; the ladder shows Curator's ratings in blue next to yours.
+
+### Tag matchups
+
+**Curate → Tag matchups** asks which of two tags draws you more, with clips that have
+one tag but not the other, and keeps a ladder of tags with a "not for me" line. The
+chips next to the progress pick how pairs are chosen (keys **1**–**3**):
+
+- **Any pair**: Curator's choice, the tags whose order would change your
+  recommendations most.
+- **Related pairs**: only tags of the same kind, by StashDB category (two acts, two
+  body types) or a shared parent tag.
+- **Within a group**: a round inside one category (Hair, Acts, Locations) or among
+  the children of one tag; pick a group or search for a parent tag.
 
 ### Tag questions
 

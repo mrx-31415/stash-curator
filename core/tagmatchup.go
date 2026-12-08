@@ -587,11 +587,59 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 		}
 		return candidates[i].tagID < candidates[j].tagID
 	})
+	// pairing "related": only tags of the same kind (same StashDB category,
+	// or children of a common parent). group_category / group_tag_id: a
+	// round within one category, or among the children of one parent tag.
+	relatedOnly := pythonStrOrEmpty(args.get("pairing")) == "related"
+	groupCategory := strings.TrimSpace(pythonStrOrEmpty(args.get("group_category")))
+	groupTag := strings.TrimSpace(pythonStrOrEmpty(args.get("group_tag_id")))
+	inGroup := func(t *tagMatchupTag) bool {
+		if groupCategory != "" && t.category != groupCategory {
+			return false
+		}
+		if groupTag != "" {
+			for _, id := range t.ids() {
+				if ancestors[id][groupTag] {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	}
+	akin := func(a, b *tagMatchupTag) bool {
+		if a.category != "" && a.category == b.category {
+			return true
+		}
+		for _, x := range a.ids() {
+			for parent := range ancestors[x] {
+				for _, y := range b.ids() {
+					if ancestors[y][parent] {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
 	var pool2 []*tagMatchupTag
+	var everyone []*tagMatchupTag // the usual candidates, for the group list
+	kept := 0
 	for i, t := range candidates {
 		if i < tagMatchupCandidates || t.answers > 0 {
+			everyone = append(everyone, t)
+		}
+		if !inGroup(t) {
+			continue
+		}
+		if kept < tagMatchupCandidates || t.answers > 0 {
 			pool2 = append(pool2, t)
 		}
+		kept++
+	}
+	groupList, err := tagMatchupGroupList(db, everyone, ancestors)
+	if err != nil {
+		return jvNull(), err
 	}
 	offsets, spread := tagMatchupFit(answers, tagMatchupAnchors(tags))
 	place := func(t *tagMatchupTag) float64 { return t.value + offsets[t.tagID] }
@@ -674,6 +722,9 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 			if used[c.tagID] || excluded[c.tagID] || related(f, c) || answeredPairs[pairKey(f.tagID, c.tagID)] {
 				continue
 			}
+			if relatedOnly && !akin(f, c) {
+				continue
+			}
 			closeness := 1 / (1 + mathAbs(place(f)-place(c))/performerMatchupCloseness)
 			score := closeness * math.Sqrt(c.prevalence)
 			if c.answers > 0 {
@@ -750,7 +801,93 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 		jvKey("confidence", tagMatchupConfidence(answers, tags)),
 		jvKey("ranking_targets", targets),
 		jvKey("skipped", skippedList),
+		jvKey("groups", groupList),
 	), nil
+}
+
+// tagMatchupGroupMin: a category or parent needs this many candidate tags to
+// make a round of its own.
+const tagMatchupGroupMin = 3
+
+// tagMatchupGroupList: the rounds a page can offer, biggest first: StashDB
+// categories and parent tags with enough candidate tags among them.
+func tagMatchupGroupList(db dbx, tags []*tagMatchupTag, ancestors map[string]map[string]bool) (jVal, error) {
+	type group struct {
+		kind, id, name string
+		count          int
+	}
+	byKey := map[string]*group{}
+	add := func(kind, id, name string) {
+		key := kind + "\x00" + id
+		if byKey[key] == nil {
+			byKey[key] = &group{kind: kind, id: id, name: name}
+		}
+		byKey[key].count++
+	}
+	for _, t := range tags {
+		if t.category != "" {
+			parts := strings.SplitN(t.category, "/", 2)
+			add("category", t.category, parts[len(parts)-1])
+		}
+		seen := map[string]bool{}
+		for _, id := range t.ids() {
+			for parent := range ancestors[id] {
+				if !seen[parent] {
+					seen[parent] = true
+					add("parent", parent, "")
+				}
+			}
+		}
+	}
+	var parentIDs []string
+	for _, g := range byKey {
+		if g.kind == "parent" && g.count >= tagMatchupGroupMin {
+			parentIDs = append(parentIDs, g.id)
+		}
+	}
+	names := map[string]string{}
+	if len(parentIDs) > 0 {
+		rows, err := db.Query(`SELECT tag_id, coalesce(name, '') FROM source_tag WHERE tag_id IN (SELECT value FROM json_each(?))`, jsonIDs(parentIDs))
+		if err != nil {
+			return jvNull(), err
+		}
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				rows.Close()
+				return jvNull(), err
+			}
+			names[id] = name
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return jvNull(), err
+		}
+	}
+	var list []*group
+	for _, g := range byKey {
+		if g.count < tagMatchupGroupMin {
+			continue
+		}
+		if g.kind == "parent" {
+			g.name = names[g.id]
+			if g.name == "" {
+				continue
+			}
+		}
+		list = append(list, g)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].count != list[j].count {
+			return list[i].count > list[j].count
+		}
+		return list[i].kind+list[i].name < list[j].kind+list[j].name
+	})
+	out := jvArr()
+	for _, g := range list {
+		out.arr = append(out.arr, jvObj(jvKey("kind", jvStr(g.kind)), jvKey("id", jvStr(g.id)), jvKey("name", jvStr(g.name)), jvKey("count", jvInt(int64(g.count)))))
+	}
+	return out, nil
 }
 
 // tagMatchupOwnEnough: the tag has enough scenes without its opponent to

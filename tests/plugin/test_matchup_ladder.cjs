@@ -258,3 +258,55 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   assert.equal(run.id, "c");
   same([...run.challengers].sort(), ["a", "b", "d"]);
 }
+
+// Bracket: neighbours meet, earlier answers decide without asking, winners
+// meet their neighbours, ties and unshowable pairs send the higher one on.
+{
+  const { bracketEntrants, bracketRun, bracketAfter, runOpponents, runWithout, bracketSummary, crownPairKey } = context;
+  const rungs = Array.from({ length: 10 }, (_, i) => ({ performer_id: `b${i}`, name: `B${i}`, answers: 0, library_scenes: 10 - i }));
+  same(bracketEntrants(rungs, null, 8, "top"), ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"]);
+  same(bracketEntrants(rungs, null, 4, "random", 42), bracketEntrants(rungs, null, 4, "random", 42));
+  // b0 beat b1 before: decided without asking.
+  let run = bracketRun(["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"], rungs, { [crownPairKey("b0", "b1")]: "b0" });
+  assert.equal(run.earlier, 1);
+  same(runOpponents(run), ["b3"]); // b2 v b3 is the first open match
+  run = bracketAfter(run, "b3", "lost"); // b3 wins
+  run = bracketAfter(run, "b5", "won"); // b4
+  run = runWithout(run); // b6 v b7 can't be shown: b6 goes through
+  // Semi-finals: winners of matches 1 and 2, of 3 and 4.
+  same(run.rounds[1].map((m) => [m.a, m.b]), [["b0", "b3"], ["b4", "b6"]]);
+  run = bracketAfter(run, "b3", "tie"); // a tie: b0 (higher) goes on
+  run = bracketAfter(run, "b6", "lost"); // b6
+  run = bracketAfter(run, "b6", "lost"); // final: b6 beats b0
+  assert.equal(run.champion, "b6");
+  same(runOpponents(run), []);
+  assert.equal(run.picks, 5);
+  assert.equal(bracketSummary(run).text, "B6 won your 8-performer tournament, beating B0 in the final.");
+  // Everything decided earlier: done before any pick.
+  const decided = bracketRun(["b0", "b1"], rungs, { [crownPairKey("b0", "b1")]: "b1" });
+  assert.equal(decided.champion, "b1");
+}
+
+// Writing the ladder to Stash ratings, and putting the old ones back.
+{
+  const { ladderRatingPlan, ratingRestorePlan } = context;
+  const rungs = [
+    { performer_id: "r0", name: "R0" }, { performer_id: "r1", name: "R1" },
+    { performer_id: "r2", name: "R2", curator_rating100: 60 }, { performer_id: "r3", name: "R3" },
+    { performer_id: "r4", name: "R4" },
+  ];
+  // r1 rated elsewhere, r2 holds Curator's 60, r4 already at its new 20.
+  const live = { r0: null, r1: 75, r2: 60, r3: null, r4: 20 };
+  // Keeping your own: r1 is left alone; r2's 60 and r4's 20 are already right.
+  same(ladderRatingPlan(rungs, live, true).map((item) => [item.performer_id, item.current, item.next]),
+    [["r0", null, 100], ["r3", null, 40]]);
+  same(ladderRatingPlan(rungs, live, false).map((item) => [item.performer_id, item.next]), [["r0", 100], ["r1", 80], ["r3", 40]]);
+  same(ladderRatingPlan([rungs[0]], {}, true).map((item) => item.next), [100]);
+  const writes = [
+    { performer_id: "r0", original_rating100: null, written_rating100: 100 },
+    { performer_id: "r1", original_rating100: 75, written_rating100: 80 },
+  ];
+  const plan = ratingRestorePlan(writes, { r0: 100, r1: 90 });
+  same(plan.restore.map((write) => write.performer_id), ["r0"]);
+  same(plan.changed.map((write) => write.performer_id), ["r1"]);
+}
