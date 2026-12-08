@@ -236,17 +236,11 @@
     (item) => item.value === "similar" || item.value === "expand" || item.value === "hunt" || item.value === "whisparr"
   );
   const FIND_SECTION_VALUES = new Set(FIND_SECTIONS.map((item) => item.value));
-  // Curate's own sections. Tag questions and Tag sentiment teach tags directly
-  // (issue #241: under Curate, not Manage). Pair picks were retired; an old
-  // section=stream link falls back to the first section. Section URL values
+  // Curate's own sections, matchups first. Tag questions and Tag sentiment
+  // teach tags directly (issue #241: under Curate, not Manage). Pair picks
+  // were retired; an old section=stream link opens Tag questions. Section URL values
   // stay stable (sentiment / progress) so links keep working.
   const CURATE_SECTIONS = [
-    {
-      value: "questions",
-      label: "Tag questions",
-      icon: faCircleQuestion,
-      description: "A few quick questions about the tags that would change your recommendations most.",
-    },
     {
       value: "performers",
       label: "Performer matchups",
@@ -258,6 +252,12 @@
       label: "Tag matchups",
       icon: faBalanceScale,
       description: "Rank the tags that shape your picks, two at a time, and mark where “not for me” starts.",
+    },
+    {
+      value: "questions",
+      label: "Tag questions",
+      icon: faCircleQuestion,
+      description: "A few quick questions about the tags that would change your recommendations most.",
     },
     {
       value: "same_tags",
@@ -2879,8 +2879,11 @@
 
   // Match up…: type a tag or performer, pick from the list, and the current
   // pair is replaced by one with it.
-  function MatchupAskBox({ onAsk, skipped }) {
-    const kind = React.useContext(MatchupKindContext);
+  // `source` (optional): what to search instead of the page's own kind,
+  // as { load, label, plural } (see STASH_PICKERS).
+  function MatchupAskBox({ onAsk, skipped, source = null }) {
+    const pageKind = React.useContext(MatchupKindContext);
+    const kind = source ? { askOptions: source.load, askLabel: source.label, plural: source.plural } : pageKind;
     const [tags, setTags] = React.useState(null);
     const [query, setQuery] = React.useState("");
     const [open, setOpen] = React.useState(false);
@@ -2893,7 +2896,7 @@
         .then((options) => { if (current) setTags(options); })
         .catch(() => { if (current) setTags([]); });
       return () => { current = false; };
-    }, [kind]);
+    }, [kind.askOptions]);
     const off = new Set((skipped || []).map((tag) => String(tag.performer_id)));
     const matches = React.useMemo(() => {
       if (!tags || !query.trim()) return [];
@@ -2911,7 +2914,7 @@
       setAsking(true);
       setNote(`Finding a matchup for ${tag.name}…`);
       try {
-        setNote(await onAsk(tag));
+        setNote((await onAsk(tag)) || "");
       } finally {
         setAsking(false);
       }
@@ -3055,10 +3058,10 @@
       none: "No matchups right now. Curator has a clear enough view of every performer in your current recommendations.",
       chat: true,
       appliesToModel: true,
-      get: (exclude) => {
+      get: (exclude, only = null) => {
         const focus = matchupFocus;
         matchupFocus = "";
-        return operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: exclude, ...(focus ? { focus_performer_id: focus } : {}) });
+        return operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: exclude, ...(focus ? { focus_performer_id: focus } : {}), ...(only ? { only_performer_ids: only } : {}) });
       },
       submit: (left, right, outcome) => operation({ operation: "submit_performer_matchup", left_performer_id: left, right_performer_id: right, outcome }),
       undo: (matchupId) => operation(matchupId == null ? { operation: "undo_performer_matchup" } : { operation: "undo_performer_matchup", matchup_id: matchupId }),
@@ -3338,6 +3341,161 @@
     if (rung.favorite) parts.push("♥");
     if (rung.rating100 != null) parts.push(`★${rung.rating100}`);
     return parts.join(" ");
+  }
+
+  // The "Who" filter for performer matchups: which performers a mode may
+  // ask about, as a set of ladder ids (null for everyone).
+  const MATCHUP_POOLS = [
+    { value: "all", label: "Everyone" },
+    { value: "favourites", label: "Favourites" },
+    { value: "others", label: "Not favourites" },
+    { value: "rated", label: "Rated in Stash" },
+  ];
+  const MATCHUP_POOL_KEY = "stash-curator:matchup-pool:v2";
+  // The filter: a base (above) and, optionally, a performer tag, a scene
+  // tag and a studio, all of which must match.
+  const MATCHUP_POOL_ALL = { base: "all", performerTag: null, sceneTag: null, studio: null };
+  function storedMatchupPool() {
+    try { return { ...MATCHUP_POOL_ALL, ...JSON.parse(localStorage.getItem(MATCHUP_POOL_KEY) || "{}") }; } catch (_) { return MATCHUP_POOL_ALL; }
+  }
+  function matchupPoolNarrowed(filter) { return !!(filter.performerTag || filter.sceneTag || filter.studio); }
+  // Short words for the filter: "Favourites · tagged Blonde · in Brazzers".
+  function matchupPoolLabel(filter) {
+    const parts = [];
+    if (filter.base !== "all" || !matchupPoolNarrowed(filter)) parts.push(MATCHUP_POOLS.find((option) => option.value === filter.base)?.label || "Everyone");
+    if (filter.performerTag) parts.push(`tagged ${filter.performerTag.name}`);
+    if (filter.sceneTag) parts.push(`in ${filter.sceneTag.name} scenes`);
+    if (filter.studio) parts.push(`in ${filter.studio.name}`);
+    return parts.join(" · ");
+  }
+  // The ladder ids the filter lets in (null for everyone). `extra`: the
+  // Stash side (tags and studio) as a set of ids, when the filter has one.
+  function matchupPool(ladder, base, extra = null) {
+    const keep = { favourites: (rung) => !!rung.favorite, others: (rung) => !rung.favorite, rated: (rung) => rung.rating100 != null }[base];
+    if (!keep && !extra) return null;
+    return new Set(ladder.filter((rung) => (!keep || keep(rung)) && (!extra || extra.has(rung.performer_id))).map((rung) => rung.performer_id));
+  }
+  // The performers a filter's tags and studio match in Stash (all must).
+  async function matchupPoolExtra(filter) {
+    const sets = [];
+    const performers = (criterion) => stashQuery(`query ($f: PerformerFilterType) { findPerformers(performer_filter: $f, filter: { per_page: -1 }) { performers { id } } }`, { f: criterion })
+      .then((data) => new Set(data.findPerformers.performers.map((performer) => String(performer.id))));
+    if (filter.performerTag) sets.push(performers({ tags: { value: [filter.performerTag.id], modifier: "INCLUDES", depth: 0 } }));
+    if (filter.studio) sets.push(performers({ studios: { value: [filter.studio.id], modifier: "INCLUDES", depth: 0 } }));
+    if (filter.sceneTag) {
+      sets.push(stashQuery(`query ($f: SceneFilterType) { findScenes(scene_filter: $f, filter: { per_page: -1 }) { scenes { performers { id } } } }`, { f: { tags: { value: [filter.sceneTag.id], modifier: "INCLUDES", depth: 0 } } })
+        .then((data) => new Set(data.findScenes.scenes.flatMap((scene) => scene.performers.map((performer) => String(performer.id))))));
+    }
+    if (!sets.length) return null;
+    const [first, ...rest] = await Promise.all(sets);
+    return new Set([...first].filter((id) => rest.every((set) => set.has(id))));
+  }
+  // Searchable Stash lists for the filter, loaded once per page visit.
+  const STASH_PICKERS = (() => {
+    const once = (query, pick) => {
+      let cached = null;
+      return () => (cached ||= stashQuery(query, {}).then((data) => pick(data).map((item) => ({ id: String(item.id), name: item.name || "", scenes: Number(item.scene_count) || 0 })))
+        .catch((failure) => { cached = null; throw failure; }));
+    };
+    return {
+      tag: { load: once("query { findTags(filter: { per_page: -1 }) { tags { id name scene_count } } }", (data) => data.findTags.tags), label: "Find a tag", plural: "tags" },
+      studio: { load: once("query { findStudios(filter: { per_page: -1 }) { studios { id name scene_count } } }", (data) => data.findStudios.studios), label: "Find a studio", plural: "studios" },
+    };
+  })();
+
+  // Hold the crown: the top performer (of those the filter lets in) keeps
+  // their card while challengers take them on. The ones right below have
+  // already lost to them (that's why they're below), so challengers are
+  // dark horses from anywhere on the ladder who haven't met the champion:
+  // favourites, high Stash ratings, lots of scenes, or barely answered
+  // about (rematches only when too few are new). The least likely comes
+  // first and the most dangerous last. A
+  // challenger who wins takes the crown and the card, and faces whoever is
+  // left that they haven't met.
+  const CROWN_CHALLENGERS = 10;
+  function crownThreat(rung, at, size) {
+    const scenes = Number(rung.library_scenes) || 0;
+    return (1 - at / Math.max(1, size - 1))
+      + (rung.favorite ? 1 : 0)
+      + (rung.rating100 != null ? Math.max(0, rung.rating100 - 50) / 50 : 0)
+      + Math.log10(1 + scenes) / 2
+      + ((Number(rung.answers) || 0) < MATCHUP_PLACED_ANSWERS ? 0.6 : 0);
+  }
+  // `met`: pair keys ("a|b", lower id first) you have answered about.
+  function crownPairKey(a, b) { return a < b ? `${a}|${b}` : `${b}|${a}`; }
+  // `championId`: crown someone else than the filter's top performer.
+  function crownRun(ladder, pool = null, met = new Set(), count = CROWN_CHALLENGERS, championId = null) {
+    const inPool = ladder.filter((rung) => !pool || pool.has(rung.performer_id));
+    const champion = (championId && ladder.find((rung) => rung.performer_id === championId)) || inPool[0];
+    const rungs = champion ? [champion, ...inPool.filter((rung) => rung !== champion)] : inPool;
+    if (rungs.length < 2) return null;
+    const names = {};
+    const starts = {};
+    ladder.forEach((rung, i) => { names[rung.performer_id] = rung.name; starts[rung.performer_id] = i; });
+    // Unmet first; when too few are left, the most dangerous rematches.
+    const challengers = rungs.slice(1)
+      .map((rung) => ({
+        id: rung.performer_id,
+        fresh: !met.has(crownPairKey(champion.performer_id, rung.performer_id)),
+        threat: crownThreat(rung, starts[rung.performer_id], ladder.length),
+      }))
+      .sort((a, b) => (b.fresh - a.fresh) || (b.threat - a.threat))
+      .slice(0, count)
+      .sort((a, b) => a.threat - b.threat)
+      .map((item) => item.id);
+    return {
+      type: "crown", id: champion.performer_id, name: champion.name, names, starts, start: starts[champion.performer_id],
+      challengers, total: challengers.length, met: [...met], champions: [{ id: champion.performer_id, name: champion.name, defences: 0 }],
+      picks: 0, streak: 0, skipped: [], queue: [],
+    };
+  }
+  // The crown after one answer: `won` for the champion, `lost`, or `tie`
+  // (the champion holds).
+  function crownAfter(run, opponentId, result) {
+    const next = { ...run, challengers: run.challengers.filter((id) => id !== opponentId), picks: run.picks + 1 };
+    const champions = run.champions.slice();
+    if (result === "lost") {
+      const name = run.names[opponentId] || "";
+      champions.push({ id: opponentId, name, defences: 0 });
+      // The new champion skips anyone they have already met.
+      const met = new Set(run.met || []);
+      const challengers = next.challengers.filter((id) => !met.has(crownPairKey(opponentId, id)));
+      return { ...next, challengers, total: run.total - (next.challengers.length - challengers.length), champions, id: opponentId, name, start: run.starts[opponentId] ?? -1, streak: 1 };
+    }
+    const reign = champions[champions.length - 1];
+    champions[champions.length - 1] = { ...reign, defences: reign.defences + 1 };
+    return { ...next, champions, streak: result === "won" ? (run.streak || 0) + 1 : run.streak || 0 };
+  }
+  function crownSummary(run) {
+    const first = run.champions[0];
+    const last = run.champions[run.champions.length - 1];
+    const plural = (n) => `${n} ${n === 1 ? "challenger" : "challengers"}`;
+    if (run.champions.length === 1) {
+      return { headline: "👑 Still on top", text: `${last.name} held the crown against ${run.picks === run.total && run.total > 1 ? `all ${run.total} challengers` : plural(run.picks)}.` };
+    }
+    if (run.champions.length === 2) {
+      return { headline: "👑 New champion", text: `${last.name} took the crown from ${first.name}${last.defences ? ` and held it against ${last.defences} more ${last.defences === 1 ? "challenger" : "challengers"}` : ""}.` };
+    }
+    return { headline: "👑 New champion", text: `The crown changed hands ${run.champions.length - 1} times: ${run.champions.map((reign) => reign.name).join(" → ")}.` };
+  }
+  // Either kind of run: who to ask next, best first, and the run after an answer.
+  function runOpponents(run) {
+    return run.type === "crown" ? run.challengers.filter((id) => !run.skipped.includes(id)) : placementOpponents(run);
+  }
+  function runAfter(run, opponentId, result) {
+    return run.type === "crown" ? crownAfter(run, opponentId, result) : placementAfter(run, opponentId, result);
+  }
+  // The ladder rows a run can still ask about.
+  function runOpenIds(run) {
+    return run.type === "crown" ? new Set([run.id, ...run.challengers]) : new Set(run.order.slice(run.lo, run.hi));
+  }
+  // New faces: performers on the ladder you haven't answered about yet,
+  // most scenes in your library first.
+  function newFaces(ladder, pool = null, limit = 10) {
+    return ladder
+      .filter((rung) => !(Number(rung.answers) > 0) && (!pool || pool.has(rung.performer_id)))
+      .sort((a, b) => (Number(b.library_scenes) || 0) - (Number(a.library_scenes) || 0))
+      .slice(0, limit);
   }
 
   function matchupSideLine(side, rank) {
@@ -3662,10 +3820,10 @@
   function PlacementCelebration({ celebration, held, onHold, suggestions, onPlace, onContinue, onStop }) {
     const climbed = celebration.start >= 0 && celebration.now >= 0 ? celebration.start - celebration.now : 0;
     const pieces = React.useMemo(() => matchupReducedMotion() ? [] : [
-      ...confettiBurst(climbed > 0 ? 80 : 40, "center", 560),
-      ...(climbed > 0 ? [...confettiBurst(40, "left", 520), ...confettiBurst(40, "right", 520)] : []),
+      ...confettiBurst(climbed > 0 || celebration.headline ? 80 : 40, "center", 560),
+      ...(climbed > 0 || celebration.headline ? [...confettiBurst(40, "left", 520), ...confettiBurst(40, "right", 520)] : []),
     ], [celebration.id]);
-    const headline = climbed > 0 ? `Up ${climbed} ${climbed === 1 ? "place" : "places"}!` : climbed < 0 ? "Placed" : celebration.start < 0 ? "On your ladder" : "Right where they were";
+    const headline = celebration.headline || (climbed > 0 ? `Up ${climbed} ${climbed === 1 ? "place" : "places"}!` : climbed < 0 ? "Placed" : celebration.start < 0 ? "On your ladder" : "Right where they were");
     return React.createElement(
       "section",
       {
@@ -3873,7 +4031,7 @@
     );
   }
 
-  function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced }) {
+  function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced, modes }) {
     const kind = React.useContext(MatchupKindContext);
     const nodes = React.useRef({});
     const percent = done == null ? null : Math.floor(done);
@@ -3900,6 +4058,7 @@
         React.createElement("span", null, "done"),
         React.createElement("small", null, `· your top ${targets.length} ${kind.plural}`),
         React.createElement("span", { className: "curator-matchup-spacer" }),
+        modes || null,
         React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
           streak > 0 && React.createElement("span", {
             key: `s${streak}`,
@@ -4490,6 +4649,20 @@
     };
     // Placed this visit: not offered again by "Check them".
     const checked = React.useRef(new Set());
+    // The "Who" filter: every mode, and Curator's own pairs, ask only about
+    // these performers. Remembered per browser.
+    const [pool, setPoolState] = React.useState(() => (kind.place ? storedMatchupPool() : MATCHUP_POOL_ALL));
+    // The Stash side of the filter (tags, studio), once looked up; null
+    // while there is none, "loading" meanwhile.
+    const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolNarrowed(pool) ? "loading" : null));
+    const poolSet = React.useMemo(() => (poolExtra === "loading" ? null : matchupPool(ladder, pool.base, poolExtra)), [ladder, pool, poolExtra]);
+    const poolRef = React.useRef(null);
+    poolRef.current = poolSet;
+    // A mode being set up (place, crown, faces, stash, who): shown where
+    // the cards are until it starts or is closed.
+    const [setup, setSetupState] = React.useState(null);
+    const setupRef = React.useRef(null);
+    const setSetup = (value) => { setupRef.current = value; setSetupState(value); };
     // A finished run's celebration: held until the pair has gone home, then
     // shown in place of the cards before the next climb starts.
     const [celebration, setCelebration] = React.useState(null);
@@ -4589,16 +4762,19 @@
     const finishRun = (done, unavailable = false, ladderNow = ladderRef.current) => {
       checked.current.add(done.id);
       const [following, ...rest] = done.queue;
-      const next = following ? { performer: following, rest, queueTotal: done.queueTotal, queueIndex: done.queueIndex + 1 } : null;
+      const next = following ? { performer: following, rest, queueTotal: done.queueTotal, queueIndex: done.queueIndex + 1, queueLabel: done.queueLabel } : null;
       if (unavailable) {
         // Nothing to celebrate: say why and go straight on.
-        setRunNote(`No matchup for ${done.name} right now: they need scenes without the performers on your ladder.`);
-        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex }) : null);
+        setRunNote(done.type === "crown"
+          ? `No challenger could be matched with ${done.name} right now: they need scenes of their own.`
+          : `No matchup for ${done.name} right now: they need scenes without the performers on your ladder.`);
+        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex, queueLabel: next.queueLabel }) : null);
         return;
       }
       const summary = placementSummary(done, ladderNow);
+      const crown = done.type === "crown" ? crownSummary(done) : null;
       pendingCelebration.current = {
-        id: done.id, name: done.name, start: done.start, now: summary.now, text: summary.text, picks: done.picks,
+        id: done.id, name: done.name, start: done.start, now: summary.now, text: crown ? crown.text : summary.text, headline: crown?.headline, picks: done.picks,
         checked: done.queueTotal ? `${done.queueIndex} of ${done.queueTotal} checked` : "", next,
       };
       setRun(null);
@@ -4612,7 +4788,7 @@
       const kept = current.slice(0, at);
       while (runRef.current) {
         const active = runRef.current;
-        const opponents = placementOpponents(active);
+        const opponents = runOpponents(active);
         let result = null;
         try {
           result = opponents.length ? await placeStep(active.id, opponents, active.picks) : null;
@@ -4620,8 +4796,13 @@
           if (runRef.current === active) throw failure;
         }
         if (runRef.current !== active) continue; // stopped or undone meanwhile
-        const step = result?.items?.[0];
+        let step = result?.items?.[0];
         if (step) {
+          // Keep the steady card on its side (a new champion stays where
+          // they won).
+          const shown = current[indexRef.current];
+          const was = shown?.left.performer_id === active.id ? "left" : shown?.right.performer_id === active.id ? "right" : null;
+          if (was && step[was].performer_id !== active.id) step = { ...step, left: step.right, right: step.left };
           setItems([...kept, step]);
           setExhausted(false);
           return true;
@@ -4642,7 +4823,8 @@
         const exclude = new Set(handled.current);
         for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
         if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
-        const result = await kind.get([...exclude]);
+        const only = poolRef.current;
+        const result = await kind.get([...exclude], only ? [...only] : null);
         const added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
         lastAdded.current = added;
         const asked = focusAsked.current;
@@ -4687,9 +4869,9 @@
       if (!shown?.placement || !active) return;
       const opponent = shown.left.performer_id === active.id ? shown.right.performer_id : shown.left.performer_id;
       for (const result of ["won", "lost"]) {
-        const after = placementAfter(active, opponent, result);
-        const opponents = placementOpponents(after);
-        if (opponents.length) placeStep(active.id, opponents, after.picks).catch(() => {});
+        const after = runAfter(active, opponent, result);
+        const opponents = runOpponents(after);
+        if (opponents.length) placeStep(after.id, opponents, after.picks).catch(() => {});
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [items, index]);
@@ -4844,7 +5026,7 @@
 
     async function pick(choice) {
       if (celebrationRef.current) { continueAfterCelebration(); return; }
-      if (!pair || phase !== "ask" || !cardShown) return;
+      if (setupRef.current || !pair || phase !== "ask" || !cardShown || startingRun()) return;
       setIgnoredNote(null);
       setLineNote(null);
       const item = pair;
@@ -4872,12 +5054,17 @@
         const opponent = placedLeft ? item.right : item.left;
         const verdict = choice === "tie" ? "tie" : (choice === "left") === placedLeft ? "won" : "lost";
         runHistory.current.push(active);
-        setRun(placementAfter(active, opponent.performer_id, verdict));
-        runChip = {
-          side: placedLeft ? "left" : "right",
-          tone: verdict === "won" ? "up" : "even",
-          text: verdict === "won" ? `↑ above ${opponent.name}` : verdict === "lost" ? `↓ below ${opponent.name}` : `= level with ${opponent.name}`,
-        };
+        setRun(runAfter(active, opponent.performer_id, verdict));
+        const championSide = placedLeft ? "left" : "right";
+        runChip = active.type === "crown"
+          ? verdict === "lost"
+            ? { side: championSide === "left" ? "right" : "left", tone: "up", text: "👑 takes the crown!" }
+            : { side: championSide, tone: verdict === "won" ? "up" : "even", text: verdict === "won" ? "👑 keeps the crown" : "👑 holds on a tie" }
+          : {
+            side: championSide,
+            tone: verdict === "won" ? "up" : "even",
+            text: verdict === "won" ? `↑ above ${opponent.name}` : verdict === "lost" ? `↓ below ${opponent.name}` : `= level with ${opponent.name}`,
+          };
         // The next step (prefetched) goes in behind this pair now, so the
         // cards move straight on.
         topUp("next", result.ladder || null);
@@ -5008,12 +5195,50 @@
     // Place a performer: a run of picks against the ladder, replacing the
     // pair on screen once it has settled. `queue` places more after it.
     async function startPlacement(performer, queue = [], counts = null) {
-      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
-      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      await settled();
       const next = placementRun(performer, ladderRef.current, queue);
       if (!next.order.length) return `Nobody is on your ladder yet to place ${performer.name} against. Answer a few matchups first.`;
       if (counts) Object.assign(next, counts);
       else if (queue.length) Object.assign(next, { queueTotal: queue.length + 1, queueIndex: 1 });
+      return beginRun(next);
+    }
+    // A run has started but its first pair isn't up yet: the pair on screen
+    // is from before, so it takes no answers.
+    function startingRun() { return !!runRef.current && !itemsRef.current?.[indexRef.current]?.placement; }
+    // Wait for the pair on screen to settle (no fetch, no answer underway).
+    async function settled() {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+    }
+    // Who has met whom, so crown challengers are new to the champion.
+    const [crownMet, setCrownMet] = React.useState(null);
+    async function loadCrownMet() {
+      try {
+        const answers = await kind.list(1000);
+        const met = new Set((answers.items || []).map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
+        setCrownMet(met);
+        return met;
+      } catch (_) {
+        return new Set(); // without the list, anyone may come up
+      }
+    }
+    const [crownChampion, setCrownChampion] = React.useState(null);
+    async function startCrown(championId = null) {
+      await settled();
+      const met = await loadCrownMet();
+      const next = crownRun(ladderRef.current, poolRef.current, met, CROWN_CHALLENGERS, championId);
+      if (!next) { setRunNote("Hold the crown needs at least two performers on your ladder for this filter."); return ""; }
+      return beginRun(next);
+    }
+    const faces = kind.place ? newFaces(ladder, poolSet) : [];
+    function startNewFaces() {
+      const [first, ...rest] = faces.map((rung) => ({ id: rung.performer_id, name: rung.name }));
+      if (first) startPlacement(first, rest, { queueTotal: rest.length + 1, queueIndex: 1, queueLabel: "New face" });
+    }
+    async function beginRun(next) {
+      setSetup(null);
+      setCelebration(null);
+      pendingCelebration.current = null;
       runHistory.current = [];
       setRunNote("");
       setRun(next);
@@ -5028,7 +5253,7 @@
       const shown = celebrationRef.current;
       if (!shown) return;
       setCelebration(null);
-      if (shown.next && !stop) startPlacement(shown.next.performer, shown.next.rest, { queueTotal: shown.next.queueTotal, queueIndex: shown.next.queueIndex });
+      if (shown.next && !stop) startPlacement(shown.next.performer, shown.next.rest, { queueTotal: shown.next.queueTotal, queueIndex: shown.next.queueIndex, queueLabel: shown.next.queueLabel });
     }
     // A queue goes on by itself after a moment, unless you are choosing; a
     // single run waits for you.
@@ -5050,10 +5275,42 @@
       runHistory.current = [];
       await topUp("replace");
     }
-    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id)) : [];
+    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id) && (!poolSet || poolSet.has(rung.performer_id))) : [];
+    // A new filter: look up its tags and studio in Stash, then Curator's own
+    // pairs start over within it.
+    function choosePool(change) {
+      setPoolState((current) => {
+        const next = { ...current, ...change };
+        try { localStorage.setItem(MATCHUP_POOL_KEY, JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+        return next;
+      });
+    }
+    const poolKey = JSON.stringify(pool);
+    const poolStarted = React.useRef(false);
+    React.useEffect(() => {
+      if (!kind.place) return undefined;
+      let current = true;
+      const refetch = async (extra) => {
+        poolRef.current = matchupPool(ladderRef.current, pool.base, extra);
+        // The first filter is the page's own start: nothing to redo.
+        if (!poolStarted.current) { poolStarted.current = true; if (itemsRef.current === null) return; }
+        if (runRef.current) return;
+        await settled();
+        if (current && !runRef.current) topUp("replace");
+      };
+      if (!matchupPoolNarrowed(pool)) { setPoolExtra(null); refetch(null); return () => { current = false; }; }
+      setPoolExtra("loading");
+      matchupPoolExtra(pool).then((extra) => {
+        if (!current) return;
+        setPoolExtra(extra);
+        refetch(extra);
+      }, (failure) => { if (current) { setPoolExtra(null); setError(failure.message); } });
+      return () => { current = false; };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [poolKey]);
     function checkDisagreements() {
       const [first, ...rest] = disagreements.map((rung) => ({ id: rung.performer_id, name: rung.name }));
-      if (first) startPlacement(first, rest);
+      if (first) startPlacement(first, rest, { queueTotal: rest.length + 1, queueIndex: 1, queueLabel: "Checking" });
     }
 
     function restoreTag(result) {
@@ -5125,7 +5382,7 @@
 
     function skip() {
       if (celebrationRef.current) { continueAfterCelebration(); return; }
-      if (!pair || phase !== "ask" || !cardShown) return;
+      if (setupRef.current || !pair || phase !== "ask" || !cardShown || startingRun()) return;
       setStreakEnded(streak);
       setStreak(0);
       const item = pair;
@@ -5215,13 +5472,154 @@
     }, [pair, exhausted, items, answered, chatHidden]);
 
     if (items === null) return null;
-    const busy = phase !== "ask" || !cardShown;
+    const busy = phase !== "ask" || !cardShown || startingRun();
     const sideState = (side) => {
       if (!outcome) return "";
       if (outcome.ignored) return outcome.ignored === pair[side].performer_id ? "ignored" : "";
       if (outcome.tie) return "even";
       return outcome.winner === pair[side].performer_id ? "won" : "lost";
     };
+    // The modes, in the progress header: Curator's own pairs, placing one
+    // performer, the crown, new faces and the Stash check, plus the "Who"
+    // filter. The one running is lit; choosing another switches to it.
+    const activeMode = setup && setup !== "who" ? setup : !run ? "picks" : run.type === "crown" ? "crown" : run.queueLabel === "New face" ? "faces" : run.queueLabel === "Checking" ? "stash" : "place";
+    // A mode opens its setup in place of the cards (and of a finished run's
+    // card); Curator's picks goes straight back to Curator's own pairs.
+    function openMode(mode) {
+      if (celebrationRef.current) { setCelebration(null); pendingCelebration.current = null; }
+      if (mode === "picks") {
+        setSetup(null);
+        if (runRef.current) stopPlacement();
+        return;
+      }
+      if (setupRef.current === mode) { setSetup(null); return; }
+      if (mode === "crown") { setCrownChampion(null); loadCrownMet(); }
+      setSetup(mode);
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    const modeChip = (mode, label, title, count = null) => React.createElement("button", {
+      key: mode, type: "button", className: `curator-matchup-mode is-${mode}${activeMode === mode ? " is-active" : ""}`,
+      "aria-pressed": activeMode === mode, onClick: () => openMode(mode), title,
+    }, label, count != null && React.createElement("span", { className: "curator-matchup-mode-count" }, count));
+    const poolText = matchupPoolLabel(pool);
+    const modeBar = kind.place ? React.createElement(
+      "div",
+      { className: "curator-matchup-modes", role: "group", "aria-label": "Matchup modes" },
+      modeChip("picks", "🎲 Curator's picks", "Pairs Curator picks: the answers that would change your recommendations most."),
+      modeChip("place", "🎯 Place a performer", "Pick someone and a few picks find their place on your ladder."),
+      modeChip("crown", "👑 Hold the crown", "Your top performer takes on 10 dark horses they haven't met yet, the most dangerous last. Beat them and you take the crown."),
+      faces.length > 0 && modeChip("faces", "✨ New faces", "A few picks each to place performers you haven't answered about yet.", faces.length),
+      disagreements.length > 0 && modeChip("stash", "★ Check against Stash", "Performers far from their Stash rating or favourite on your ladder: a few picks each to find where they belong.", disagreements.length),
+      React.createElement("button", {
+        key: "who", type: "button", className: `curator-matchup-mode is-who${setup === "who" ? " is-active" : ""}${poolSet ? " is-narrowed" : ""}`,
+        "aria-pressed": setup === "who", onClick: () => openMode("who"), title: "Who comes up, in every mode",
+      }, "Who: ", React.createElement("strong", null, poolExtra === "loading" ? "…" : poolText), " ▾")
+    ) : null;
+    // The setup panel for a mode: who it would ask about, and how to start.
+    const inPool = (rung) => !poolSet || poolSet.has(rung.performer_id);
+    const performerButton = (rung, detail, onClick, extra = "") => React.createElement(
+      "button",
+      { key: rung.performer_id, type: "button", className: `curator-setup-performer${extra}`, onClick, title: `${rung.name}${detail ? `: ${detail}` : ""}` },
+      React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+      React.createElement("span", null, React.createElement("strong", null, rung.name), detail && React.createElement("small", null, detail))
+    );
+    const rankOfId = (id) => ladder.findIndex((rung) => rung.performer_id === id);
+    function setupPanel() {
+      const close = React.createElement(Button, { size: "sm", variant: "link", onClick: () => setSetup(null) }, "Close");
+      const panel = (title, lead, body, actions) => React.createElement(
+        "section",
+        { className: `curator-mode-setup is-${setup}`, "aria-label": title },
+        React.createElement("header", null, React.createElement("h3", null, title), close),
+        lead && React.createElement("p", { className: "curator-mode-setup-lead" }, lead),
+        body,
+        actions && React.createElement("div", { className: "curator-mode-setup-actions" }, actions)
+      );
+      const performerSearch = (onAsk) => React.createElement(MatchupAskBox, { onAsk: (performer) => onAsk({ id: performer.id, name: performer.name }), skipped: [] });
+      if (setup === "place") {
+        const picked = new Set();
+        const suggestions = climbSuggestions(ladder.filter(inPool), new Set(checked.current), 6)
+          .map((item) => { picked.add(item.performer_id); return { rung: ladder.find((rung) => rung.performer_id === item.performer_id), detail: item.reason }; });
+        for (const rung of faces) if (suggestions.length < 8 && !picked.has(rung.performer_id)) { picked.add(rung.performer_id); suggestions.push({ rung, detail: `New, ${Number(rung.library_scenes) || 0} scenes` }); }
+        // Then the least settled: fewest answers, lowest first.
+        const settledLast = ladder.map((rung, at) => ({ rung, at })).filter(({ rung }) => inPool(rung) && !picked.has(rung.performer_id) && !checked.current.has(rung.performer_id))
+          .sort((a, b) => ((Number(a.rung.answers) || 0) - (Number(b.rung.answers) || 0)) || (b.at - a.at));
+        for (const { rung, at } of settledLast) {
+          if (suggestions.length >= 8) break;
+          const answers = Number(rung.answers) || 0;
+          suggestions.push({ rung, detail: `#${at + 1} · ${answers === 1 ? "1 answer" : `${answers} answers`}` });
+        }
+        return panel("🎯 Place a performer", `Pick someone, or search for anyone in your library${poolSet ? ` (suggestions: ${poolText.toLowerCase()})` : ""}. A few picks against your ladder find their place.`,
+          React.createElement(React.Fragment, null,
+            suggestions.length > 0 && React.createElement("div", { className: "curator-setup-grid" },
+              suggestions.map(({ rung, detail }) => performerButton(rung, detail, () => startPlacement({ id: rung.performer_id, name: rung.name })))),
+            React.createElement("div", { className: "curator-setup-search" }, performerSearch((performer) => startPlacement(performer)))));
+      }
+      if (setup === "crown") {
+        const preview = crownMet ? crownRun(ladder, poolSet, crownMet, CROWN_CHALLENGERS, crownChampion) : null;
+        const champion = preview ? ladder.find((rung) => rung.performer_id === preview.id) : null;
+        const contenders = ladder.filter(inPool).slice(0, 6).filter((rung) => rung.performer_id !== champion?.performer_id);
+        return panel("👑 Hold the crown", "Your champion takes on dark horses they haven't met yet (favourites, high ratings, lots of scenes, barely ranked), the most dangerous last. Lose once and the challenger takes the crown.",
+          React.createElement(React.Fragment, null,
+            !crownMet && React.createElement("p", { className: "curator-mode-setup-lead" }, "Finding challengers…"),
+            crownMet && !preview && React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough performers on your ladder for ${poolText.toLowerCase()}.`),
+            champion && React.createElement("div", { className: "curator-setup-crown" },
+              performerButton(champion, `👑 #${rankOfId(champion.performer_id) + 1} on your ladder`, () => {}, " is-champion"),
+              React.createElement("div", { className: "curator-setup-challengers" },
+                React.createElement("small", null, `${preview.challengers.length} challengers, the most dangerous last`),
+                React.createElement("div", { className: "curator-setup-faces" },
+                  preview.challengers.map((id) => React.createElement("span", { key: id, title: `${preview.names[id]} · #${rankOfId(id) + 1}` }, React.createElement(MatchupPortrait, { performerId: id })))))),
+            crownMet && React.createElement("div", { className: "curator-setup-other" },
+              React.createElement("small", null, "Or crown someone else:"),
+              React.createElement("div", { className: "curator-setup-chips" },
+                contenders.map((rung) => React.createElement("button", { key: rung.performer_id, type: "button", className: "curator-setup-chip", onClick: () => setCrownChampion(rung.performer_id) }, `#${rankOfId(rung.performer_id) + 1} ${rung.name}`))),
+              performerSearch((performer) => {
+                if (rankOfId(performer.id) < 0) return `${performer.name} isn't on your ladder yet: place them first.`;
+                setCrownChampion(performer.id);
+                return "";
+              }))),
+          preview && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startCrown(preview.id) }, `Start: ${preview.name} defends`));
+      }
+      if (setup === "faces" || setup === "stash") {
+        const list = setup === "faces" ? faces : disagreements.slice(0, 12);
+        const start = setup === "faces" ? startNewFaces : checkDisagreements;
+        return panel(setup === "faces" ? "✨ New faces" : "★ Check against Stash",
+          setup === "faces"
+            ? "Performers you haven't answered about yet, most scenes in your library first. A few picks each find their place, one after another."
+            : "Performers whose place on your ladder is far from their Stash rating or favourite. A few picks each find where they belong.",
+          list.length
+            ? React.createElement("div", { className: "curator-setup-grid" },
+              list.map((rung) => performerButton(rung,
+                setup === "faces" ? `${Number(rung.library_scenes) || 0} scenes` : `#${rankOfId(rung.performer_id) + 1} · ${stashMarkText(rung)}`,
+                () => startPlacement({ id: rung.performer_id, name: rung.name }))))
+            : React.createElement("p", { className: "curator-mode-setup-lead" }, `Nobody right now for ${poolText.toLowerCase()}.`),
+          list.length > 0 && React.createElement(Button, { size: "sm", variant: "primary", onClick: start }, `Start: ${list.length === 1 ? list[0].name : `all ${list.length}`}`));
+      }
+      if (setup === "who") {
+        const picked = (field, label, source) => React.createElement("div", { className: "curator-setup-field" },
+          React.createElement("span", null, label),
+          pool[field]
+            ? React.createElement("span", { className: "curator-setup-pill" }, pool[field].name,
+              React.createElement("button", { type: "button", "aria-label": `Clear ${label}`, onClick: () => choosePool({ [field]: null }) }, "×"))
+            : React.createElement(MatchupAskBox, { source, skipped: [], onAsk: (item) => { choosePool({ [field]: { id: item.id, name: item.name } }); return ""; } }));
+        const count = poolSet ? poolSet.size : ladder.length;
+        return panel("Who comes up", "In every mode, and in Curator's own pairs. All of these must match.",
+          React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": "Performers" },
+              MATCHUP_POOLS.map((option) => React.createElement("button", {
+                key: option.value, type: "button", role: "radio", "aria-checked": pool.base === option.value,
+                className: `curator-setup-chip${pool.base === option.value ? " is-active" : ""}`, onClick: () => choosePool({ base: option.value }),
+              }, option.label))),
+            picked("performerTag", "Performer tag", STASH_PICKERS.tag),
+            picked("sceneTag", "In scenes tagged", STASH_PICKERS.tag),
+            picked("studio", "In scenes from", STASH_PICKERS.studio),
+            React.createElement("p", { className: "curator-mode-setup-lead", role: "status" },
+              poolExtra === "loading" ? "Looking them up in Stash…" : `${count} of the ${ladder.length} performers on your ladder match.`)),
+          React.createElement(React.Fragment, null,
+            (pool.base !== "all" || matchupPoolNarrowed(pool)) && React.createElement(Button, { size: "sm", variant: "link", onClick: () => choosePool(MATCHUP_POOL_ALL) }, "Everyone"),
+            React.createElement(Button, { size: "sm", variant: "primary", onClick: () => setSetup(null) }, "Done")));
+      }
+      return null;
+    }
     const rankLabel = (side) => {
       const id = pair[side].performer_id;
       const now = shownLadder.findIndex((rung) => rung.performer_id === id);
@@ -5233,12 +5631,13 @@
       "div",
       { className: `curator-tag-questions curator-matchups${kind === MATCHUP_KINDS.tags ? " is-tags" : ""}`, ref: rootRef },
       error && React.createElement("div", { className: "alert alert-warning curator-matchup-error", role: "status" }, `${error} Trying again shortly.`),
-      !error && items.length === 0 && React.createElement("div", { className: "alert alert-info" },
-        kind.none),
+      !error && items.length === 0 && !run && !celebration && !setup && React.createElement("div", { className: "alert alert-info" },
+        poolSet ? `No matchups for ${poolText.toLowerCase()} right now. Try another mode, or widen Who.` : kind.none),
       targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
         done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
-        ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced,
+        ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced, modes: modeBar,
       })),
+      !targets && modeBar && React.createElement("div", { className: "curator-matchup-status is-modes-only" }, modeBar),
       React.createElement(
         "div",
         { className: "curator-matchup-layout" },
@@ -5260,15 +5659,24 @@
             { className: `curator-matchup-run is-heat-${Math.min(run.streak || 0, 4)}`, role: "status" },
             // Two fixed rows, so the bar never changes height mid-run (on a
             // phone a wrapping line pushed the cards down after each pick).
-            React.createElement("span", { className: "curator-run-main" },
-              run.queueTotal ? `Checking ${run.queueIndex} of ${run.queueTotal} · ` : "",
-              "Placing ", React.createElement("strong", null, run.name)),
-            React.createElement("span", { className: "curator-run-detail" },
-              React.createElement(PlacementProgress, { run, ladder: shownLadder }),
-              ` · pick ${run.picks + 1}`,
-              run.streak >= 2 && " · ",
-              run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
-              run.mode === "up" && run.picks > 0 && React.createElement("span", { className: "curator-placement-jump" }, ` · next: ${2 ** run.step} up`)),
+            run.type === "crown"
+              ? React.createElement("span", { className: "curator-run-main" },
+                "Hold the crown · 👑 ", React.createElement("strong", null, run.name))
+              : React.createElement("span", { className: "curator-run-main" },
+                run.queueTotal ? `${run.queueLabel || "Checking"} ${run.queueIndex} of ${run.queueTotal} · ` : "",
+                "Placing ", React.createElement("strong", null, run.name)),
+            run.type === "crown"
+              ? React.createElement("span", { className: "curator-run-detail" },
+                `challenger ${Math.min(run.total, run.total - run.challengers.length + 1)} of ${run.total}`,
+                run.streak >= 2 && " · ",
+                run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
+                run.champions.length > 1 && React.createElement("span", { className: "curator-placement-jump" }, ` · crown changed ${run.champions.length - 1}×`))
+              : React.createElement("span", { className: "curator-run-detail" },
+                React.createElement(PlacementProgress, { run, ladder: shownLadder }),
+                ` · pick ${run.picks + 1}`,
+                run.streak >= 2 && " · ",
+                run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
+                run.mode === "up" && run.picks > 0 && React.createElement("span", { className: "curator-placement-jump" }, ` · next: ${2 ** run.step} up`)),
             React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: stopPlacement }, "Stop")
           ),
           runNote && React.createElement(
@@ -5277,23 +5685,16 @@
             React.createElement("span", null, "✓ ", runNote),
             React.createElement(Button, { size: "sm", variant: "link", onClick: () => setRunNote("") }, "OK")
           ),
-          !run && !celebration && disagreements.length > 0 && React.createElement(
-            "div",
-            { className: "curator-matchup-run is-offer" },
-            React.createElement("span", null, disagreements.length === 1
-              ? `${disagreements[0].name} sits far from their Stash rating or favourite on your ladder.`
-              : `${disagreements.length} performers sit far from their Stash rating or favourite on your ladder.`),
-            React.createElement(Button, { size: "sm", variant: "outline-primary", onClick: checkDisagreements, title: "A few picks each to find where they belong" }, disagreements.length === 1 ? "Check them" : "Check them all")
-          ),
-          celebration && React.createElement(PlacementCelebration, {
+          setup && setupPanel(),
+          !setup && celebration && React.createElement(PlacementCelebration, {
             celebration, held: celebrationHeld, onHold: setCelebrationHeld,
             suggestions: climbSuggestions(ladder, new Set([...checked.current, celebration.id])),
             onPlace: placeFromCelebration,
             onContinue: () => continueAfterCelebration(), onStop: () => continueAfterCelebration(true),
           }),
-          pair && !celebration && React.createElement(
+          pair && !celebration && !setup && React.createElement(
             "section",
-            { key: steadyId ? `run-${steadyId}` : pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
+            { key: steadyId ? `run-${run.type === "crown" ? "crown" : steadyId}` : pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
             React.createElement("h3", { className: "curator-matchup-ask" }, kind.heading(pair)),
             React.createElement(
               "div",
@@ -5359,11 +5760,12 @@
         ),
         shownLadder.length > 0 && React.createElement(MatchupLadder, {
           ladder: shownLadder,
-          // While a result shows, the ladder centres on who was placed.
-          pairIds: celebration ? [celebration.id] : pairIds,
+          // While a result shows, the ladder centres on who was placed; with
+          // no pair on screen it shows the top.
+          pairIds: celebration ? [celebration.id] : pairIds.length && !setup ? pairIds : [shownLadder[0].performer_id],
           placingId: run?.id || null,
           celebrateId: celebration?.id || null,
-          runOpen: run ? new Set(run.order.slice(run.lo, run.hi)) : null,
+          runOpen: run ? runOpenIds(run) : poolSet,
           onPlace: kind.place ? (rung) => startPlacement({ id: rung.performer_id, name: rung.name }) : null,
           outcome,
           mode: ladderPrefs.mode,
@@ -14088,7 +14490,7 @@
     const curateSection = lane === "curate"
       ? (CURATE_SECTIONS.some((item) => item.value === route.get("section"))
         ? route.get("section")
-        : CURATE_SECTIONS[0].value)
+        : route.get("section") === "stream" ? "questions" : CURATE_SECTIONS[0].value)
       : null;
     const [slate, setSlate] = React.useState(null);
     const [lastSyncAtMs, setLastSyncAtMs] = React.useState(null);

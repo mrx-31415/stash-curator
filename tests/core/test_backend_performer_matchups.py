@@ -115,6 +115,27 @@ def test_pairs_two_uncertain_performers_with_their_own_examples(
     assert excluded not in {p[s]["performer_id"] for p in again for s in ("left", "right")}
 
 
+def test_only_performer_ids_limits_pairs_to_the_filter(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    pairs = _run(binary, payload("get_performer_matchups", sidecar, stub_stash, limit=5))["output"][
+        "items"
+    ]
+    assert pairs
+    only = [pairs[0]["left"]["performer_id"], pairs[0]["right"]["performer_id"]]
+    kept = _run(
+        binary,
+        payload("get_performer_matchups", sidecar, stub_stash, limit=5, only_performer_ids=only),
+    )["output"]["items"]
+    assert kept
+    assert {p[s]["performer_id"] for p in kept for s in ("left", "right")} <= set(only)
+    none = _run(
+        binary,
+        payload("get_performer_matchups", sidecar, stub_stash, limit=5, only_performer_ids=[]),
+    )["output"]["items"]
+    assert none == []
+
+
 def test_costars_in_a_played_scene_are_asked_with_it_and_not_twice(
     binary: Path, stub_stash: str, sidecar: Path
 ) -> None:

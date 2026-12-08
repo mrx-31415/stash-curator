@@ -525,11 +525,12 @@ def test_curate_lane_renders_sections_without_pair_picks() -> None:
     assert 'value: "curate"' in source
     assert "const CURATE_SECTIONS = [" in source
     curate_sections_block = source.split("const CURATE_SECTIONS = [", 1)[1].split("];", 1)[0]
-    # Tag questions is the first section, so an old section=stream link (the
-    # retired Pair picks) falls back to it; Tag sentiment and Impact follow.
+    # The matchups come first, then Tag questions; Tag sentiment and Impact
+    # follow. An old section=stream link (the retired Pair picks) still opens
+    # Tag questions.
     order = [
         curate_sections_block.index(f'value: "{value}"')
-        for value in ("questions", "sentiment", "progress")
+        for value in ("performers", "tag-matchups", "questions", "sentiment", "progress")
     ]
     assert order == sorted(order)
     assert 'label: "Tag questions"' in curate_sections_block
@@ -543,6 +544,7 @@ def test_curate_lane_renders_sections_without_pair_picks() -> None:
     assert 'value: "hypothesis"' not in curate_sections_block
     assert "goto" not in curate_sections_block
     assert "|| CURATE_SECTIONS[0]" in source
+    assert 'route.get("section") === "stream" ? "questions" : CURATE_SECTIONS[0].value' in source
     # The Manage "Sentiment review" maintenance item is a different surface and
     # must survive the Curate section changes.
     assert 'label: "Sentiment review"' in source
