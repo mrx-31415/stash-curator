@@ -397,11 +397,15 @@ cards, showing who it would ask about, with a **Start** button:
   play, the current match outlined, and on the end card with the winner, which
   offers **Another tournament**; Hold the crown's end card offers **Another
   crown** the same way.
-- **Rivalries**: rematches for pairs you've answered more than once where the
-  record is still close (each has won, or a tie keeps it level, and neither leads by
-  more than one). Pairs whose last answer flipped the one before come first. The
-  record shows under the "vs" while you answer, and the end card says who leads
-  now, with **More rivalries**.
+- **Quick round**: 60 seconds of Curator's own pairs (within Who), for points. A
+  pick scores 100 and "Both the same" 50, plus up to 50 for answering within four
+  seconds of the cards landing. Quick picks in a row build a combo, and the combo
+  multiplies the points: 3 is **🔥 Hot ×2**, 6 **🔥 On fire ×3**, 10 **⚡
+  Unstoppable ×4**. "Both the same", a slow pick or a skip breaks it. When Curator's
+  own pairs run out, it asks close neighbours on your ladder, so the round never
+  stalls. The end card shows your score, answers and best combo, and **New high
+  score!** when you beat your best on that page (remembered in this browser), with
+  **Another round**. Every answer counts like any other.
 - **New faces**: a run of placements for performers you haven't answered about
   yet, most scenes in your library first.
 - **Climb** suggests who to send up the ladder (favourites or high ratings low on
@@ -460,7 +464,8 @@ your recommendations; the ladder shows Curator's ratings in blue next to yours.
 
 **Curate → Tag matchups** asks which of two tags draws you more, with clips that have
 one tag but not the other, and keeps a ladder of tags with a "not for me" line. The
-chips next to the progress pick how pairs are chosen (keys **1**–**3**):
+chips next to the progress pick how pairs are chosen (keys **1**–**3**), and
+**⚡ Quick round** (key **4**) runs 60 seconds of them:
 
 - **Related pairs** (the default): only tags of the same kind, by StashDB category
   (two acts, two body types) or a shared parent tag. About one pair in five is a
@@ -483,6 +488,11 @@ On a tag card, **Q** (left) and **E** (right) mean Don't care, and **Shift+←**
 **Shift+→** move the "not for me" line at that card (Not for me / Still for me).
 
 ### Tag questions
+
+**⚡ Quick round** (next to New questions) runs 60 seconds of them with one tap
+each: **👎 Less of it** (←), **👍 More of it** (→) or **Skip** (S), scored the same
+way as a matchup quick round, with its own high score. Every answer counts like a
+normal one.
 
 Tag questions asks about the few tags where one answer would change your
 recommendations most: tags common in what For You would show you, about which
