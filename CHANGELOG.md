@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.65.0](https://github.com/mrx-31415/stash-curator/compare/v0.64.0...v0.65.0) (2026-12-08)
+
+
+### Features
+
+* ladder tabs, Climb, related tag pairs by default and keys for everything ([#525](https://github.com/mrx-31415/stash-curator/issues/525)) ([7211ee4](https://github.com/mrx-31415/stash-curator/commit/7211ee45cd4f0d51ca56bcb3e621cbf1216e91a1))
+* matchup modes with setup, Hold the crown, New faces and a Who filter ([#523](https://github.com/mrx-31415/stash-curator/issues/523)) ([f811f6b](https://github.com/mrx-31415/stash-curator/commit/f811f6b83555029c89b6d2082254204b5a09023e))
+* place a performer with a short climbing run of matchups ([#521](https://github.com/mrx-31415/stash-curator/issues/521)) ([c57403e](https://github.com/mrx-31415/stash-curator/commit/c57403ead52b7e70ea2ceaa91425c148d7973393))
+* tournaments, related tag pairs, mode shortcuts and a ladder page that can write Stash ratings ([#524](https://github.com/mrx-31415/stash-curator/issues/524)) ([69c7416](https://github.com/mrx-31415/stash-curator/commit/69c7416d5b92e5fbfc1aa78e9962a0892e9b3ca6))
+
 ## [0.64.0](https://github.com/mrx-31415/stash-curator/compare/v0.63.0...v0.64.0) (2026-12-07)
 
 
