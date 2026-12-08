@@ -397,11 +397,13 @@ cards, showing who it would ask about, with a **Start** button:
   play, the current match outlined, and on the end card with the winner, which
   offers **Another tournament**; Hold the crown's end card offers **Another
   crown** the same way.
-- **Quick round**: 60 seconds of Curator's own pairs (within Who), for points. A
+- **Quick round**: 60 seconds of pairs of performers you know (ones you've ranked,
+  Stash favourites and rated ones, and your top performers), within Who, for points. A
   pick scores 100 and "Both the same" 50, plus up to 50 for answering within four
   seconds of the cards landing. Quick picks in a row build a combo, and the combo
   multiplies the points: 3 is **🔥 Hot ×2**, 6 **🔥 On fire ×3**, 10 **⚡
-  Unstoppable ×4**. "Both the same", a slow pick or a skip breaks it. When Curator's
+  Unstoppable ×4**. "Both the same", a slow pick or a skip breaks it; **🤷 Don't
+  know** (↑) passes on a pair without an answer and keeps the combo. When Curator's
   own pairs run out, it asks close neighbours on your ladder, so the round never
   stalls. The end card shows your score, answers and best combo, and **New high
   score!** when you beat your best on that page (remembered in this browser), with
@@ -490,7 +492,8 @@ On a tag card, **Q** (left) and **E** (right) mean Don't care, and **Shift+←**
 ### Tag questions
 
 **⚡ Quick round** (next to New questions) runs 60 seconds of them with one tap
-each: **👎 Less of it** (←), **👍 More of it** (→) or **Skip** (S), scored the same
+each: **👎 Less of it** (←), **👍 More of it** (→), **🤷 Don't know** (↑, keeps the
+combo) or **Skip** (S), scored the same
 way as a matchup quick round, with its own high score. Every answer counts like a
 normal one.
 

@@ -331,3 +331,15 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same([round.answers, round.best, round.gained], [5, 3, 0]);
   same([quickTier(6).mult, quickTier(10).mult, quickTier(2).mult], [3, 4, 1]);
 }
+
+// Quick rounds stick to performers you know: answered, favourite, rated, or a
+// top performer by viewing; within the filter when there is one.
+{
+  const { familiarPerformers } = context;
+  const rungs = [
+    { performer_id: "k1", answers: 2 }, { performer_id: "k2", answers: 0, favorite: true },
+    { performer_id: "k3", answers: 0, rating100: 60 }, { performer_id: "k4", answers: 0 }, { performer_id: "k5", answers: 0 },
+  ];
+  same([...familiarPerformers(rungs, [{ performer_id: "k5" }])].sort(), ["k1", "k2", "k3", "k5"]);
+  same([...familiarPerformers(rungs, [], new Set(["k1", "k4"]))], ["k1"]);
+}
