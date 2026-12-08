@@ -700,6 +700,25 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 	related := func(a, b *tagMatchupTag) bool {
 		return a == b || ancestors[a.tagID][b.tagID] || ancestors[b.tagID][a.tagID]
 	}
+	// Related pairs leave the ladder in islands, one per group, so every
+	// tagMatchupBridgeEvery-th pair is a bridge across groups where that
+	// decides something: a tag near the "not for me" line (which side it is
+	// on depends on the other groups), or two groups' leaders (your top act
+	// against your top hair colour), which sets how the groups sit.
+	leaders := map[string]string{}
+	best := map[string]float64{}
+	for _, t := range tags {
+		if t.answers == 0 || t.category == "" {
+			continue
+		}
+		if id, ok := leaders[t.category]; !ok || place(t) > best[t.category] || (place(t) == best[t.category] && t.tagID < id) {
+			leaders[t.category], best[t.category] = t.tagID, place(t)
+		}
+	}
+	lead := func(t *tagMatchupTag) bool { return t.category != "" && leaders[t.category] == t.tagID }
+	bridgeWorthy := func(a, b *tagMatchupTag) bool {
+		return unsure(a) >= tagMatchupBridgeUnsure || unsure(b) >= tagMatchupBridgeUnsure || (lead(a) && lead(b))
+	}
 	used := map[string]bool{}
 	pairs := jvArr()
 	var shown []string
@@ -718,28 +737,43 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 			score float64
 		}
 		var opponents []scored
-		for _, c := range pool2 {
-			if used[c.tagID] || excluded[c.tagID] || related(f, c) || answeredPairs[pairKey(f.tagID, c.tagID)] {
-				continue
+		collect := func(bridge bool) {
+			opponents = opponents[:0]
+			for _, c := range pool2 {
+				if used[c.tagID] || excluded[c.tagID] || related(f, c) || answeredPairs[pairKey(f.tagID, c.tagID)] {
+					continue
+				}
+				if relatedOnly {
+					if bridge && (akin(f, c) || !bridgeWorthy(f, c)) {
+						continue
+					}
+					if !bridge && !akin(f, c) {
+						continue
+					}
+				}
+				closeness := 1 / (1 + mathAbs(place(f)-place(c))/performerMatchupCloseness)
+				score := closeness * math.Sqrt(c.prevalence)
+				if c.answers > 0 {
+					score *= performerMatchupLinkBonus
+				}
+				if group(c) != "" && group(c) == group(f) {
+					score *= 1.5 // two people traits, two acts: easier to weigh
+				}
+				if placed(c) >= 1 {
+					score *= performerMatchupPlacedShare
+				}
+				if settledBelow(c) {
+					score *= tagMatchupSettledBelowShare
+				}
+				opponents = append(opponents, scored{c, score})
 			}
-			if relatedOnly && !akin(f, c) {
-				continue
-			}
-			closeness := 1 / (1 + mathAbs(place(f)-place(c))/performerMatchupCloseness)
-			score := closeness * math.Sqrt(c.prevalence)
-			if c.answers > 0 {
-				score *= performerMatchupLinkBonus
-			}
-			if group(c) != "" && group(c) == group(f) {
-				score *= 1.5 // two people traits, two acts: easier to weigh
-			}
-			if placed(c) >= 1 {
-				score *= performerMatchupPlacedShare
-			}
-			if settledBelow(c) {
-				score *= tagMatchupSettledBelowShare
-			}
-			opponents = append(opponents, scored{c, score})
+		}
+		bridge := relatedOnly && groupCategory == "" && groupTag == "" &&
+			(len(answers)+len(pairs.arr))%tagMatchupBridgeEvery == tagMatchupBridgeEvery-1
+		collect(bridge)
+		if bridge && len(opponents) == 0 {
+			bridge = false // nothing worth bridging to: a related pair instead
+			collect(false)
 		}
 		sort.SliceStable(opponents, func(i, j int) bool { return opponents[i].score > opponents[j].score })
 		for try, o := range opponents {
@@ -767,6 +801,7 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 				jvKey("kind", jvStr("ladder")),
 				jvKey("left", left), jvKey("right", right),
 				jvKey("worth", jvFloat(worth(f)*o.score)),
+				jvKey("bridge", jvBool(bridge)),
 			))
 			break
 		}
@@ -804,6 +839,12 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 		jvKey("groups", groupList),
 	), nil
 }
+
+// tagMatchupBridgeEvery: with related pairs, one pair in this many crosses
+// groups (when a bridge decides something); tagMatchupBridgeUnsure is how
+// unsure a tag's side of the line must be for a bridge to settle it.
+const tagMatchupBridgeEvery = 5
+const tagMatchupBridgeUnsure = 0.3
 
 // tagMatchupGroupMin: a category or parent needs this many candidate tags to
 // make a round of its own.
@@ -1011,6 +1052,9 @@ func tagMatchupLadder(db dbx, answers []matchupAnswer, tags map[string]*tagMatch
 			// How sure the picks are that it belongs below the line (0–1).
 			jvKey("below_sure", jvFloat(sure[r.id])),
 		))
+		if t := tags[r.id]; t != nil && t.category != "" {
+			out.arr[len(out.arr)-1].set("category", jvStr(t.category))
+		}
 		if r.id == line {
 			below = true
 		}

@@ -544,7 +544,9 @@ def test_curate_lane_renders_sections_without_pair_picks() -> None:
     assert 'value: "hypothesis"' not in curate_sections_block
     assert "goto" not in curate_sections_block
     assert "|| CURATE_SECTIONS[0]" in source
-    assert 'route.get("section") === "stream" ? "questions" : CURATE_SECTIONS[0].value' in source
+    assert 'route.get("section") === "stream" ? "questions"' in source
+    # The old ladder page is now a tab of Performer matchups.
+    assert 'route.get("section") === "ladder" ? "performers"' in source
     # The Manage "Sentiment review" maintenance item is a different surface and
     # must survive the Curate section changes.
     assert 'label: "Sentiment review"' in source

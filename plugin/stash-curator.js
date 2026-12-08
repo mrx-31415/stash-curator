@@ -254,12 +254,6 @@
       description: "Rank the tags that shape your picks, two at a time, and mark where “not for me” starts.",
     },
     {
-      value: "ladder",
-      label: "Your ladder",
-      icon: faList,
-      description: "Every performer you've ranked, in order, and a way to write it to Stash ratings.",
-    },
-    {
       value: "questions",
       label: "Tag questions",
       icon: faCircleQuestion,
@@ -2979,80 +2973,6 @@
     );
   }
 
-  // Tag ladder tools (pilot): tags that don't matter, and the "not for me"
-  // line. A pick says only which of two you prefer; the line says where
-  // liking ends. Click a tag to put the line right below it.
-  function TagLadderTools({ ladder, onLadder, skipped, onSkipped }) {
-    const [open, setOpen] = React.useState(false);
-    const [busy, setBusy] = React.useState(false);
-    const listRef = React.useRef(null);
-    // Open at the line: it usually sits far down a long ladder.
-    React.useEffect(() => {
-      const list = listRef.current;
-      const mark = list?.querySelector(".curator-tag-line-mark");
-      if (open && list && mark) list.scrollTop = Math.max(0, mark.offsetTop - list.offsetTop - list.clientHeight / 2);
-    }, [open]);
-    async function setLine(afterId) {
-      setBusy(true);
-      try {
-        const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: afterId });
-        if (result.ladder) onLadder(result.ladder);
-      } finally {
-        setBusy(false);
-      }
-    }
-    async function setSkip(id, skip) {
-      setBusy(true);
-      try {
-        onSkipped(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip }));
-      } finally {
-        setBusy(false);
-      }
-    }
-    const hasLine = ladder.some((rung) => rung.line_after);
-    return React.createElement(
-      "section",
-      { className: "curator-tag-ladder-tools" },
-      React.createElement(Button, { size: "sm", variant: "secondary", className: "curator-tag-ladder-toggle", "aria-expanded": open, onClick: () => setOpen(!open) },
-        React.createElement(FontAwesomeIcon, { icon: faList, "aria-hidden": "true" }), " ",
-        open ? "Hide your ladder" : hasLine ? "Your whole ladder and \"not for me\" line" : "Draw your \"not for me\" line"),
-      open && React.createElement(
-        "div",
-        { className: "curator-tag-line" },
-        React.createElement("p", { className: "curator-tag-question-reason" },
-          "Your ladder, best liked first. Click the last tag you still want, and the red line goes under it: every tag below counts against a scene. You can also move it from a matchup card with \"Not for me\" or \"Still for me\". Above the line, the order is for you only; it doesn't change your recommendations."),
-        React.createElement(
-          "ol",
-          { className: "curator-tag-line-list", ref: listRef },
-          ladder.map((rung, index) => React.createElement(
-            React.Fragment,
-            { key: rung.performer_id },
-            React.createElement("li", { className: rung.below_line ? (tagLineUnsure(rung) ? "is-below is-unsure" : "is-below") : "" },
-              React.createElement("button", { type: "button", disabled: busy, onClick: () => { if (!rung.line_after) setLine(rung.performer_id); }, title: rung.line_after ? "Your line is right below this tag" : tagLineUnsure(rung) ? "Not sure yet: one or two close picks put it below your line, so it only counts a little against. A few more picks will tell." : "Line goes right below this tag" },
-                React.createElement("small", { className: "curator-tag-line-rank" }, `#${index + 1}`),
-                React.createElement("span", { className: "curator-tag-line-name" }, rung.name),
-                tagLineUnsure(rung) && React.createElement("em", { className: "curator-tag-line-unsure" }, "not sure yet"),
-                !rung.line_after && React.createElement("small", { className: "curator-tag-line-here", "aria-hidden": "true" }, "line here")),
-              React.createElement("button", { type: "button", className: "curator-tag-line-skip", disabled: busy, onClick: () => setSkip(rung.performer_id, true), title: `I don't care about ${rung.name}: take it off the ladder` }, "Don't care")),
-            rung.line_after && React.createElement("li", { className: "curator-tag-line-mark", "aria-label": "Not for me below this line" }, "Not for me below this line")
-          ))
-        ),
-        ladder.some(tagLineUnsure) && React.createElement("p", { className: "curator-tag-question-reason" },
-          React.createElement("em", null, "Not sure yet"), ": one or two close picks put the tag below your line, so it counts only a little against a scene until a few more picks confirm it."),
-        hasLine && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setLine("") }, "Remove the line")
-      ),
-      skipped.length > 0 && React.createElement(
-        "details",
-        { className: "curator-tag-skipped" },
-        React.createElement("summary", { className: "curator-tag-question-reason" },
-          `${skipped.length} ${skipped.length === 1 ? "tag" : "tags"} you don't care about`),
-        React.createElement("p", { className: "curator-tag-question-reason" }, "Each keeps half of what your viewing taught me and stays out of matchups. Click one to bring it back."),
-        React.createElement("div", { className: "curator-tag-skipped-chips" },
-          [...skipped].sort((a, b) => String(a.name).localeCompare(String(b.name))).map((tag) => React.createElement("button", { key: tag.performer_id, type: "button", className: "curator-tag-skipped-chip", disabled: busy, onClick: () => setSkip(tag.performer_id, false), title: `Bring ${tag.name} back to the ladder` },
-            tag.name, React.createElement(FontAwesomeIcon, { icon: faRotateLeft, className: "curator-tag-skipped-back", "aria-hidden": "true" }))))
-      )
-    );
-  }
   const MATCHUP_KINDS = {
     performers: {
       activity: "performer-matchups",
@@ -3077,7 +2997,7 @@
       href: (id) => `/performers/${id}`,
       fallbackName: (id) => `Performer ${id}`,
       sideLine: (side) => matchupSideLine(side),
-      askLabel: "Place a performer",
+      askLabel: "Pick a climber",
       // One step of a placement run: this performer against the first of
       // `opponents` both have scenes of their own against.
       place: (id, opponents, rotation = 0) => operation({ operation: "get_performer_matchups", limit: 1, place_performer_id: id, opponent_ids: opponents, example_rotation: rotation }),
@@ -3809,10 +3729,10 @@
             (onIgnore || lineAction) && React.createElement(
               "span",
               { className: "curator-matchup-side-actions" },
-              lineAction && React.createElement(Button, { size: "sm", variant: lineAction.below ? "outline-success" : "outline-danger", className: "curator-matchup-side-action", disabled, onClick: lineAction.run, title: `${lineAction.label}: ${lineAction.title}` },
+              lineAction && React.createElement(Button, { size: "sm", variant: lineAction.below ? "outline-success" : "outline-danger", className: "curator-matchup-side-action", disabled, onClick: lineAction.run, "aria-keyshortcuts": `Shift+${keyHint === "←" ? "ArrowLeft" : "ArrowRight"}`, title: `${lineAction.label}: ${lineAction.title} (Shift+${keyHint})` },
                 React.createElement(FontAwesomeIcon, { icon: lineAction.below ? faThumbsUp : faThumbsDown, "aria-hidden": "true" }),
                 React.createElement("span", { className: "curator-action-text" }, ` ${lineAction.label}`)),
-              onIgnore && React.createElement(Button, { size: "sm", variant: "outline-secondary", className: "curator-matchup-side-action", disabled, onClick: onIgnore, title: `I don't care about ${side.name}: it leaves your ladder and won't come up again. It keeps half of what your viewing taught me.` },
+              onIgnore && React.createElement(Button, { size: "sm", variant: "outline-secondary", className: "curator-matchup-side-action", disabled, onClick: onIgnore, "aria-keyshortcuts": keyHint === "←" ? "Q" : "E", title: `I don't care about ${side.name}: it leaves your ladder and won't come up again. It keeps half of what your viewing taught me. (${keyHint === "←" ? "Q" : "E"})` },
                 React.createElement(FontAwesomeIcon, { icon: faBan, "aria-hidden": "true" }),
                 React.createElement("span", { className: "curator-action-text" }, " Don't care"))
             )
@@ -3836,7 +3756,7 @@
     );
   }
 
-  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
     const kind = React.useContext(MatchupKindContext);
     const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
     const strip = ladderLayout(ladder, pairIds, "strip", mode);
@@ -3914,6 +3834,7 @@
           "div",
           { className: "curator-ladder-head" },
           React.createElement("strong", null, "Ladder"),
+          onShowAll && React.createElement(Button, { size: "sm", variant: "link", className: "curator-ladder-all", onClick: onShowAll, title: "The whole ladder, to browse, filter and write to Stash ratings (L)" }, "All ›"),
           React.createElement(Button, { size: "sm", variant: "secondary", "aria-pressed": named, onClick: () => onNamed(!named) }, named ? "Hide names" : "Names"),
           named && React.createElement(
             "div",
@@ -4126,10 +4047,10 @@
             ]
             : React.createElement(Button, { size: "sm", variant: "secondary", onClick: onContinue }, "Back to matchups")),
       !again && React.createElement("div", { className: "curator-placement-next" },
-        suggestions.length > 0 && React.createElement("span", { className: "curator-placement-next-label" }, "Place next"),
+        suggestions.length > 0 && React.createElement("span", { className: "curator-placement-next-label" }, "Climb next"),
         suggestions.map((item) => React.createElement(
           "button",
-          { key: item.performer_id, type: "button", className: "curator-placement-suggestion", onClick: () => onPlace({ id: item.performer_id, name: item.name }), title: `Place ${item.name}: ${item.reason}` },
+          { key: item.performer_id, type: "button", className: "curator-placement-suggestion", onClick: () => onPlace({ id: item.performer_id, name: item.name }), title: `Climb with ${item.name}: ${item.reason}` },
           React.createElement(MatchupPortrait, { performerId: item.performer_id }),
           React.createElement("span", null, React.createElement("strong", null, item.name), React.createElement("small", null, item.reason))
         )),
@@ -4857,16 +4778,22 @@
     { value: "scenes", label: "Scenes" },
     { value: "answers", label: "Answers" },
   ];
-  function PerformerLadderPage() {
+  function PerformerLadderPage({ active = true, onBack = null, onPlace = null }) {
     const routerHistory = useHistory();
     const routeLocation = useLocation();
+    const pageRef = React.useRef(null);
     const [data, setData] = React.useState(null);
     const [error, setError] = React.useState("");
     const [query, setQuery] = React.useState("");
     const [filter, setFilter] = React.useState("all");
     const [sort, setSort] = React.useState("ladder");
     const [shown, setShown] = React.useState(150);
-    const [panel, setPanel] = React.useState(null); // "write" | "restore"
+    const [panel, setPanelState] = React.useState(null); // "write" | "restore"
+    const setPanel = (next) => setPanelState((current) => {
+      const value = typeof next === "function" ? next(current) : next;
+      panelRef.current = value;
+      return value;
+    });
     const [scope, setScope] = React.useState("answered");
     const [keepOwn, setKeepOwn] = React.useState(true);
     const [plan, setPlan] = React.useState(null);
@@ -4874,7 +4801,31 @@
     const [note, setNote] = React.useState("");
     const load = React.useCallback(() => operation({ operation: "get_performer_ladder" })
       .then((result) => { setData(result); setError(""); }, (failure) => setError(failure.message)), []);
-    React.useEffect(() => { load(); }, [load]);
+    // Fresh each time the tab opens: answers since change the order.
+    React.useEffect(() => { if (active) load(); }, [load, active]);
+    // Keys: / searches, W opens Write, Esc closes a panel (or goes back to
+    // the matchups, as M does).
+    const panelRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        if (!pageRef.current?.offsetParent) return;
+        const typed = event.key;
+        const action = typed === "/" ? () => pageRef.current.querySelector(".curator-ladder-page-tools input")?.focus()
+          : typed === "w" || typed === "W" ? () => setPanel((current) => (current === "write" ? null : "write"))
+            : typed === "Escape" ? () => { if (panelRef.current) setPanel(null); else onBack?.(); }
+              : (typed === "m" || typed === "M") && onBack ? onBack : null;
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [active, onBack]);
     useCuratorActivity("performer-ladder", data === null && !error, "Loading your ladder…");
     const ladder = data?.ladder || [];
     const writes = data?.rating_writes || [];
@@ -4990,7 +4941,7 @@
         progress && React.createElement("small", { role: "status" }, `Restoring ${progress.done} of ${progress.total}…`),
         React.createElement(Button, { size: "sm", variant: "primary", disabled: !shownPlan || (!shownPlan.restore.length && !shownPlan.changed.length) || !!progress, onClick: restore },
           shownPlan ? `Restore ${shownPlan.restore.length}` : "Restore")));
-    return React.createElement("div", { className: "curator-ladder-page" },
+    return React.createElement("div", { className: "curator-ladder-page", ref: pageRef },
       error && React.createElement("div", { className: "alert alert-warning", role: "status" }, error),
       note && React.createElement("div", { className: "curator-matchup-run is-done", role: "status" }, React.createElement("span", null, "✓ ", note),
         React.createElement("a", { href: "/performers?sortby=rating&sortdir=desc", className: "btn btn-link btn-sm" }, "Open in Stash")),
@@ -5024,16 +4975,212 @@
             rung.rating100 != null && React.createElement("span", { title: "Your rating in Stash" }, `★${rung.rating100}`),
             rung.curator_rating100 != null && React.createElement("span", { className: "is-curator", title: "Rating Curator wrote from your ladder" }, `Curator ★${rung.curator_rating100}`)),
           React.createElement("a", {
-            className: "btn btn-sm btn-outline-secondary", href: placeHref(rung), title: `A few picks to check ${rung.name}'s place`,
-            onClick: (event) => { event.preventDefault(); routerHistory.push({ pathname: routeLocation.pathname, search: placeHref(rung) }); },
-          }, "Place")))),
+            className: "btn btn-sm btn-outline-secondary", href: placeHref(rung), title: `Climb with ${rung.name}: a few picks to check their rung`,
+            onClick: (event) => {
+              event.preventDefault();
+              if (onPlace) onPlace({ id: rung.performer_id, name: rung.name });
+              else routerHistory.push({ pathname: routeLocation.pathname, search: placeHref(rung) });
+            },
+          }, "Climb")))),
       rows.length > shown && React.createElement(Button, { size: "sm", variant: "link", onClick: () => setShown(shown + 150) }, `Show more (${rows.length - shown} left)`));
   }
 
-  function Matchups({ kind }) {
-    return React.createElement(MatchupKindContext.Provider, { value: kind }, React.createElement(MatchupPage, { key: kind.activity, kind }));
+  // Tag matchups' Ladder tab. By group: each group of tags (StashDB
+  // category) in its own order, which is what your related picks decide,
+  // with where the "not for me" line crosses it. All: the one order the
+  // line cuts (groups sit against each other by viewing and by the bridge
+  // pairs). Don't care: tags taken off, to bring back.
+  function tagGroupName(rung) {
+    const category = rung.category || "";
+    return category ? category.split("/").pop() : "Other";
   }
-  function MatchupPage({ kind }) {
+  function tagLadderGroups(ladder) {
+    const groups = new Map();
+    ladder.forEach((rung, at) => {
+      const name = tagGroupName(rung);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push({ rung, at });
+    });
+    return [...groups.entries()].map(([name, rows]) => ({ name, rows }));
+  }
+  function TagLadderPage({ active, ladder, skipped, onLadder, onSkip, onBack }) {
+    const [view, setView] = React.useState("groups");
+    const [query, setQuery] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const pageRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        if (!pageRef.current?.offsetParent) return;
+        const typed = event.key;
+        const action = typed === "/" ? () => pageRef.current.querySelector(".curator-ladder-page-tools input")?.focus()
+          : typed === "Escape" || typed === "m" || typed === "M" ? onBack : null;
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [active, onBack]);
+    async function act(run) {
+      setBusy(true);
+      setError("");
+      try { await run(); } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    }
+    const setLine = (rung) => act(async () => {
+      const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: rung.performer_id });
+      if (result.ladder) onLadder(result.ladder);
+    });
+    const setSkip = (id, skip) => act(async () => onSkip(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip })));
+    const text = query.trim().toLowerCase();
+    const matches = (rung) => !text || String(rung.name || "").toLowerCase().includes(text);
+    const lineAt = ladder.findIndex((rung) => rung.line_after);
+    const row = ({ rung, at }, rankInGroup) => React.createElement("li", {
+      key: rung.performer_id,
+      className: rung.below_line ? (tagLineUnsure(rung) ? "is-below is-unsure" : "is-below") : "",
+    },
+    React.createElement("span", { className: "curator-ladder-list-rank" }, `#${rankInGroup ?? at + 1}`),
+    React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+    React.createElement("span", { className: "curator-ladder-list-name" },
+      React.createElement("strong", null, rung.name),
+      React.createElement("small", null, [
+        `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
+        rankInGroup != null ? `#${at + 1} overall` : tagGroupName(rung),
+        rung.below_line ? (tagLineUnsure(rung) ? "below your line, not sure yet" : "not for me") : "",
+      ].filter(Boolean).join(" · "))),
+    React.createElement("span", { className: "curator-ladder-list-marks" }),
+    React.createElement("span", { className: "curator-tag-ladder-actions" },
+      !rung.line_after && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setLine(rung), title: `Move your "not for me" line to right below ${rung.name}` }, "Line below"),
+      React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setSkip(rung.performer_id, true), title: `I don't care about ${rung.name}: take it off the ladder` }, "Don't care")));
+    const lineMark = (key, label) => React.createElement("li", { key, className: "curator-tag-line-mark", "aria-label": label }, label);
+    const views = [
+      { value: "groups", label: "By group" },
+      { value: "all", label: "All" },
+      { value: "skipped", label: `Don't care (${skipped.length})` },
+    ];
+    let body;
+    if (view === "groups") {
+      body = tagLadderGroups(ladder).map((group) => {
+        const rows = group.rows.filter(({ rung }) => matches(rung));
+        if (!rows.length) return null;
+        const items = [];
+        let marked = false;
+        rows.forEach((item, i) => {
+          if (!marked && item.rung.below_line) {
+            marked = true;
+            if (i > 0) items.push(lineMark(`line-${group.name}`, "Not for me below here"));
+          }
+          items.push(row(item, group.rows.indexOf(item) + 1));
+        });
+        return React.createElement("section", { key: group.name, className: "curator-tag-ladder-group" },
+          React.createElement("h4", null, group.name, React.createElement("small", null, ` ${group.rows.length} ${group.rows.length === 1 ? "tag" : "tags"}`)),
+          React.createElement("ol", { className: "curator-ladder-list" }, items));
+      });
+    } else if (view === "all") {
+      const items = [];
+      ladder.forEach((rung, at) => {
+        if (matches(rung)) items.push(row({ rung, at }));
+        if (at === lineAt) items.push(lineMark("line", "Not for me below this line"));
+      });
+      body = React.createElement("ol", { className: "curator-ladder-list" }, items);
+    } else {
+      body = skipped.length
+        ? React.createElement("div", { className: "curator-setup-chips" },
+          [...skipped].filter(matches).sort((a, b) => String(a.name).localeCompare(String(b.name))).map((tag) => React.createElement("button", {
+            key: tag.performer_id, type: "button", className: "curator-setup-chip", disabled: busy,
+            onClick: () => setSkip(tag.performer_id, false), title: `Bring ${tag.name} back to the ladder`,
+          }, `↩ ${tag.name}`)))
+        : React.createElement("p", { className: "curator-mode-setup-lead" }, "No tags taken off. Don't care on a card (Q / E) takes one off.");
+    }
+    return React.createElement("div", { className: "curator-ladder-page", ref: pageRef },
+      error && React.createElement("div", { className: "alert alert-warning", role: "status" }, error),
+      React.createElement("div", { className: "curator-ladder-page-head" },
+        React.createElement("div", null,
+          React.createElement("strong", null, `${ladder.length} tags`),
+          React.createElement("small", null, lineAt >= 0 ? ` · not for me below ${ladder[lineAt].name}` : " · no \"not for me\" line yet")),
+        React.createElement("span", { className: "curator-matchup-spacer" })),
+      React.createElement("p", { className: "curator-mode-setup-lead" }, view === "groups"
+        ? "Each group in the order your picks give it. Groups sit against each other by what you watch and the odd pair across groups; that only matters for which side of your line a tag is on."
+        : view === "all" ? "Every tag in one order, cut by your \"not for me\" line. Line below moves it." : "Each keeps half of what your viewing taught Curator and stays out of matchups."),
+      React.createElement("div", { className: "curator-ladder-page-tools" },
+        React.createElement("input", { className: "form-control form-control-sm", type: "search", placeholder: "Find a tag…", value: query, onChange: (event) => setQuery(event.target.value) }),
+        React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
+          views.map((option) => React.createElement("button", {
+            key: option.value, type: "button", role: "radio", "aria-checked": view === option.value,
+            className: `curator-setup-chip${view === option.value ? " is-active" : ""}`, onClick: () => setView(option.value),
+          }, option.label)))),
+      !ladder.length && view !== "skipped" && React.createElement("div", { className: "alert alert-info" }, "Your tag ladder is empty: answer a few tag matchups first."),
+      body);
+  }
+
+  // Arrow keys in a mode's setup: within a row of options (a radiogroup)
+  // left and right pick the previous or next option; otherwise every arrow
+  // moves the focus through the setup's buttons and boxes, in order.
+  function setupArrow(root, target, key) {
+    const panel = root.querySelector(".curator-mode-setup");
+    if (!panel) return;
+    const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+    const group = target?.closest?.("[role=radiogroup]");
+    if (group && panel.contains(group) && (key === "ArrowLeft" || key === "ArrowRight")) {
+      const radios = [...group.querySelectorAll("[role=radio]")];
+      const next = radios[(radios.indexOf(target) + step + radios.length) % radios.length];
+      next?.focus();
+      next?.click();
+      return;
+    }
+    const items = [...panel.querySelectorAll("button:not([disabled]), input, a[href]")].filter((node) => node.offsetParent);
+    const at = items.indexOf(target);
+    const next = at < 0 ? items[0] : items[Math.max(0, Math.min(items.length - 1, at + step))];
+    next?.focus();
+  }
+
+  // Performer matchups has two tabs: the matchups, and the whole ladder
+  // (?tab=ladder; an old section=ladder link lands there too). The matchups
+  // stay mounted while the ladder shows, so a run in progress waits.
+  function Matchups({ kind }) {
+    const routeLocation = useLocation();
+    const routerHistory = useHistory();
+    const route = new URLSearchParams(routeLocation.search);
+    const tabbed = true;
+    const [tagData, setTagData] = React.useState(null);
+    const tab = route.get("tab") === "ladder" || (kind.place && route.get("section") === "ladder") ? "ladder" : "play";
+    const [ladderSeen, setLadderSeen] = React.useState(tab === "ladder");
+    React.useEffect(() => { if (tab === "ladder") setLadderSeen(true); }, [tab]);
+    const control = React.useRef(null);
+    const setTab = (next) => {
+      const params = new URLSearchParams(routeLocation.search);
+      if (next === "ladder") params.set("tab", "ladder"); else params.delete("tab");
+      if (params.get("section") === "ladder") params.set("section", "performers");
+      routerHistory.replace({ pathname: routeLocation.pathname, search: params.toString() });
+    };
+    const tabButton = (value, label, key) => React.createElement("button", {
+      type: "button", role: "tab", "aria-selected": tab === value, "aria-keyshortcuts": key,
+      className: `curator-matchup-tab${tab === value ? " is-active" : ""}`, onClick: () => setTab(value), title: `${label} (${key})`,
+    }, label);
+    return React.createElement(MatchupKindContext.Provider, { value: kind },
+      tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": kind.place ? "Performer matchups" : "Tag matchups" },
+        tabButton("play", "🆚 Matchups", "M"), tabButton("ladder", "🪜 Ladder", "L")),
+      React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "play" },
+        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: () => setTab("ladder"), onLadderData: kind.place ? null : setTagData })),
+      tabbed && ladderSeen && React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "ladder" },
+        kind.place
+          ? React.createElement(PerformerLadderPage, {
+            active: tab === "ladder",
+            onBack: () => setTab("play"),
+            onPlace: (performer) => { setTab("play"); control.current?.place(performer); },
+          })
+          : React.createElement(TagLadderPage, {
+            active: tab === "ladder", ladder: tagData?.ladder || [], skipped: tagData?.skipped || [],
+            onLadder: (next) => control.current?.setLadder(next), onSkip: (result) => control.current?.applySkip(result),
+            onBack: () => setTab("play"),
+          })));
+  }
+  function MatchupPage({ kind, controlRef = null, onShowLadder = null, onLadderData = null }) {
     const [items, setItems] = React.useState(null);
     const [index, setIndex] = React.useState(0);
     const [ladder, setLadder] = React.useState([]);
@@ -5155,7 +5302,7 @@
     // Tag matchups: any pair, related pairs only, or a round within one
     // group (a category or a parent tag's children). Remembered per browser.
     const [tagMode, setTagModeState] = React.useState(() => {
-      try { return { pairing: "any", group: null, ...JSON.parse(localStorage.getItem(TAG_PAIRING_KEY) || "{}") }; } catch (_) { return { pairing: "any", group: null }; }
+      try { return { pairing: "related", group: null, ...JSON.parse(localStorage.getItem(TAG_PAIRING_KEY) || "{}") }; } catch (_) { return { pairing: "related", group: null }; }
     });
     const tagModeRef = React.useRef(tagMode);
     tagModeRef.current = tagMode;
@@ -5991,14 +6138,20 @@
     // Also: 1-9 pick a mode, W opens Who, / searches, Enter starts a setup
     // or goes on after a result, Esc closes a setup, a result or a run.
     const keys = React.useRef(null);
-    keys.current = { pick, skip, undo };
+    keys.current = { pick, skip, undo, ignore: ignoreTag, line: (side) => pair && cardLine(side).action?.run() };
+    if (controlRef) controlRef.current = { place: (performer) => startPlacement(performer), setLadder, applySkip: (result) => restoreTag(result) };
+    // The tag Ladder tab shows this page's ladder.
+    React.useEffect(() => { onLadderData?.({ ladder, skipped }); }, [ladder, skipped]);
+    const showLadderRef = React.useRef(onShowLadder);
+    showLadderRef.current = onShowLadder;
     React.useEffect(() => {
       function onKey(event) {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         const target = event.target;
         if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
         const root = rootRef.current;
-        if (!root || !root.isConnected) return;
+        // Not while another tab of the page shows.
+        if (!root || !root.isConnected || !root.offsetParent) return;
         const modes = modesRef.current;
         const panel = setupRef.current;
         const typed = event.key;
@@ -6008,6 +6161,16 @@
           if (item && !item.hidden) action = () => modes.open(item.mode);
         } else if ((typed === "w" || typed === "W") && kind.place) {
           action = () => modes.open("who");
+        } else if ((typed === "l" || typed === "L") && showLadderRef.current && !panel) {
+          action = () => showLadderRef.current();
+        } else if (panel && /^Arrow/.test(typed)) {
+          // In a setup the arrows move between its choices: within a row of
+          // options they pick the next one, elsewhere they move the focus.
+          action = () => setupArrow(root, target, typed);
+        } else if (kind === MATCHUP_KINDS.tags && !event.shiftKey && (typed === "q" || typed === "Q" || typed === "e" || typed === "E")) {
+          action = () => keys.current.ignore(typed.toLowerCase() === "q" ? "left" : "right");
+        } else if (kind === MATCHUP_KINDS.tags && event.shiftKey && (typed === "ArrowLeft" || typed === "ArrowRight")) {
+          action = () => keys.current.line(typed === "ArrowLeft" ? "left" : "right");
         } else if (typed === "/") {
           action = () => {
             const box = root.querySelector(".curator-mode-setup input, .curator-placement-done input, .curator-curate-actions input");
@@ -6021,7 +6184,8 @@
           // In a setup Enter always starts (even on one of its chips); a
           // focused link or other button elsewhere keeps its own Enter.
           const start = panel && root.querySelector(".curator-mode-setup-actions .btn-primary");
-          if (start && target !== start) action = () => start.click();
+          const ownButton = target && target.closest?.(".curator-mode-setup") && /^(button|a)$/i.test(target.tagName) && target.getAttribute("role") !== "radio";
+          if (start && target !== start && !ownButton) action = () => start.click();
           else if (!panel && celebrationRef.current && !(target && /^(button|a)$/i.test(target.tagName))) {
             action = !celebrationRef.current.next && againRef.current ? againRef.current.run : () => continueAfterCelebration();
           }
@@ -6091,13 +6255,13 @@
     // The modes in order: their number is their keyboard shortcut.
     const modeList = isTags
       ? [
-        { mode: "picks", label: "🎲 Any pair", title: "Pairs Curator picks: the tags whose order would change your recommendations most." },
-        { mode: "related", label: "🔗 Related pairs", title: "Only tags of the same kind: two acts, two body types, two locations." },
+        { mode: "related", label: "🔗 Related pairs", title: "Only tags of the same kind: two acts, two body types, two locations (now and then one across groups, where it decides something)." },
+        { mode: "picks", label: "🎲 Any pair", title: "Pairs Curator picks from all tags: the ones whose order would change your recommendations most." },
         { mode: "group", label: tagMode.pairing === "group" && tagMode.group ? `📂 ${tagMode.group.name}` : "📂 Within a group", title: "A round within one group: a category, or the children of one tag." },
       ]
       : [
         { mode: "picks", label: "🎲 Curator's picks", title: "Pairs Curator picks: the answers that would change your recommendations most." },
-        { mode: "place", label: "🎯 Place a performer", title: "Pick someone and a few picks find their place on your ladder." },
+        { mode: "place", label: "🧗 Climb", title: "Pick a performer and they climb your ladder: a few picks against the ones above (or below) find their rung." },
         { mode: "crown", label: "👑 Hold the crown", title: "Your top performer takes on 10 dark horses they haven't met yet, the most dangerous last. Beat them and you take the crown." },
         { mode: "bracket", label: "🏆 Tournament", title: "8, 16 or 32 performers knock each other out, neighbours on your ladder first, until one is left." },
         { mode: "faces", label: "✨ New faces", title: "A few picks each to place performers you haven't answered about yet.", count: faces.length, hidden: !faces.length },
@@ -6157,7 +6321,7 @@
           const answers = Number(rung.answers) || 0;
           suggestions.push({ rung, detail: `#${at + 1} · ${answers === 1 ? "1 answer" : `${answers} answers`}` });
         }
-        return panel("🎯 Place a performer", `Pick someone, or search for anyone in your library${poolSet ? ` (suggestions: ${poolText.toLowerCase()})` : ""}. A few picks against your ladder find their place.`,
+        return panel("🧗 Climb the ladder", `Pick a climber, or search for anyone in your library${poolSet ? ` (suggestions: ${poolText.toLowerCase()})` : ""}. They take on the ones above them until they lose, and a few picks find their rung.`,
           React.createElement(React.Fragment, null,
             suggestions.length > 0 && React.createElement("div", { className: "curator-setup-grid" },
               suggestions.map(({ rung, detail }) => performerButton(rung, detail, () => startPlacement({ id: rung.performer_id, name: rung.name })))),
@@ -6328,7 +6492,7 @@
                 "Hold the crown · 👑 ", React.createElement("strong", null, run.name))
               : React.createElement("span", { className: "curator-run-main" },
                 run.queueTotal ? `${run.queueLabel || "Checking"} ${run.queueIndex} of ${run.queueTotal} · ` : "",
-                "Placing ", React.createElement("strong", null, run.name)),
+                "Climbing ", React.createElement("strong", null, run.name)),
             run.type === "bracket"
               ? React.createElement("span", { className: "curator-run-detail" },
                 (() => {
@@ -6397,7 +6561,10 @@
                   onPick: () => pick(side),
                   onIgnore: kind === MATCHUP_KINDS.tags ? () => ignoreTag(side) : null,
                 });
-                return i === 0 ? [node, React.createElement("span", { key: "vs", className: "curator-matchup-vs", "aria-hidden": "true" }, "vs")] : [node];
+                return i === 0 ? [node, React.createElement("span", {
+                  key: "vs", className: `curator-matchup-vs${pair.bridge ? " is-bridge" : ""}`,
+                  title: pair.bridge ? "Across groups: this one sets how the groups sit against each other, or which side of your line a tag is on" : undefined,
+                }, "vs", pair.bridge && React.createElement("small", null, "across groups"))] : [node];
               })
             ),
             React.createElement(
@@ -6431,8 +6598,7 @@
           !pair && !exhausted && !error && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" }, "Finding more matchups…"),
           !pair && exhausted && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" },
             answered > 0 ? "That's every useful matchup for now. Your answers are saved." : "That's every useful matchup for now."),
-          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList }),
-          kind === MATCHUP_KINDS.tags && React.createElement(TagLadderTools, { ladder, onLadder: setLadder, skipped, onSkipped: restoreTag })
+          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList })
         ),
         shownLadder.length > 0 && React.createElement(MatchupLadder, {
           ladder: shownLadder,
@@ -6443,6 +6609,7 @@
           celebrateId: celebration?.id || null,
           runOpen: run ? runOpenIds(run) : poolSet,
           onPlace: kind.place ? (rung) => startPlacement({ id: rung.performer_id, name: rung.name }) : null,
+          onShowAll: onShowLadder,
           outcome,
           mode: ladderPrefs.mode,
           reach: railReach,
@@ -8125,7 +8292,6 @@
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
       performers: () => React.createElement(Matchups, { kind: MATCHUP_KINDS.performers }),
       "tag-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.tags }),
-      ladder: () => React.createElement(MatchupKindContext.Provider, { value: MATCHUP_KINDS.performers }, React.createElement(PerformerLadderPage)),
       same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
@@ -15170,7 +15336,7 @@
     const curateSection = lane === "curate"
       ? (CURATE_SECTIONS.some((item) => item.value === route.get("section"))
         ? route.get("section")
-        : route.get("section") === "stream" ? "questions" : CURATE_SECTIONS[0].value)
+        : route.get("section") === "stream" ? "questions" : route.get("section") === "ladder" ? "performers" : CURATE_SECTIONS[0].value)
       : null;
     const [slate, setSlate] = React.useState(null);
     const [lastSyncAtMs, setLastSyncAtMs] = React.useState(null);
