@@ -2666,9 +2666,10 @@
       advance(item);
       if (pending >= TAG_QUESTION_REBUILD_EVERY) rebuild().catch(() => {});
     }
-    function skip(item) {
+    // `unsure` (a quick round's Don't know): skipped, and the combo stays.
+    function skip(item, unsure = false) {
       if (leaving) return;
-      if (quickMode) quick.answer({ decisive: false, counted: false });
+      if (quickMode && !unsure) quick.answer({ decisive: false, counted: false });
       rememberTagQuestionSkip(item.tag_id);
       advance(item);
     }
@@ -2697,7 +2698,7 @@
         const typed = event.key;
         let action = null;
         if (round.round && current) {
-          action = { ArrowLeft: () => answerNow(current, -TAG_QUESTION_GUESS_VALUE.like), ArrowRight: () => answerNow(current, TAG_QUESTION_GUESS_VALUE.like), s: () => skipNow(current), S: () => skipNow(current), Escape: round.stop }[typed];
+          action = { ArrowLeft: () => answerNow(current, -TAG_QUESTION_GUESS_VALUE.like), ArrowRight: () => answerNow(current, TAG_QUESTION_GUESS_VALUE.like), ArrowUp: () => skipNow(current, true), s: () => skipNow(current), S: () => skipNow(current), Escape: round.stop }[typed];
         } else if (typed === "Enter") {
           action = round.start;
         } else if (typed === "Escape" && round.result) {
@@ -2748,7 +2749,7 @@
       quickMode && quick.result && React.createElement(QuickRoundResult, { quick, onAgain: quick.start, what: quick.result.answers === 1 ? "answer" : "answers" }),
       quickMode && !quick.round && !quick.result && item && React.createElement("section", { className: "curator-mode-setup is-quick", "aria-label": "Quick round" },
         React.createElement("header", null, React.createElement("h3", null, "⚡ Quick round")),
-        React.createElement("p", { className: "curator-mode-setup-lead" }, `60 seconds of tag questions, one tap each: less of it (←), more of it (→) or skip (S). An answer within ${QUICK_COMBO_MS / 1000} seconds builds your combo. Every answer counts like any other.`),
+        React.createElement("p", { className: "curator-mode-setup-lead" }, `60 seconds of tag questions, one tap each: less of it (←), more of it (→), don't know (↑, keeps your combo) or skip (S). An answer within ${QUICK_COMBO_MS / 1000} seconds builds your combo. Every answer counts like any other.`),
         React.createElement("div", { className: "curator-mode-setup-actions" }, React.createElement(Button, { size: "sm", variant: "primary", onClick: quick.start }, "Start: 60 seconds"))),
       item && (!quickMode || quick.round) && React.createElement(
         "section",
@@ -2765,6 +2766,7 @@
           { className: "curator-curate-actions curator-quick-answers" },
           React.createElement(Button, { variant: "outline-danger", onClick: () => quickAnswer(item, -TAG_QUESTION_GUESS_VALUE.like) }, "👎 Less of it ", React.createElement("kbd", { className: "curator-matchup-key" }, "←")),
           React.createElement(Button, { variant: "outline-success", onClick: () => quickAnswer(item, TAG_QUESTION_GUESS_VALUE.like) }, "👍 More of it ", React.createElement("kbd", { className: "curator-matchup-key" }, "→")),
+          React.createElement(Button, { variant: "secondary", onClick: () => skip(item, true), title: "Not sure: next question, and your combo stays" }, "🤷 Don't know ", React.createElement("kbd", { className: "curator-matchup-key" }, "↑")),
           React.createElement(Button, { variant: "secondary", onClick: () => skip(item) }, "Skip ", React.createElement("kbd", { className: "curator-matchup-key" }, "S"))
         ) : React.createElement(
           "div",
@@ -3010,6 +3012,9 @@
   const MATCHUP_TOP_UP_AT = 3;
   const MATCHUP_FLY_MS = 650;
   const MATCHUP_SETTLE_MS = 650;
+  // A quick round moves faster: a short look at the result, quick flights.
+  const QUICK_FLY_MS = 300;
+  const QUICK_SETTLE_MS = 200;
   const MATCHUP_LADDER_KEY = "curator.matchupLadder";
   // Each kind remembers its own ladder view (performers keep the old key).
   function matchupLadderKey(kind) {
@@ -3496,6 +3501,16 @@
     if (!keep && !extra) return null;
     return new Set(ladder.filter((rung) => (!keep || keep(rung)) && (!extra || extra.has(rung.performer_id))).map((rung) => rung.performer_id));
   }
+  // Performers you know well enough to judge at a glance: answered about,
+  // a Stash favourite or rating, or one of your top performers by viewing.
+  // Quick rounds stick to these. `within`: the filter's ids, or null.
+  function familiarPerformers(ladder, targets, within = null) {
+    const known = new Set((targets || []).map((target) => target.performer_id));
+    for (const rung of ladder) {
+      if (Number(rung.answers) > 0 || rung.favorite || rung.rating100 != null) known.add(rung.performer_id);
+    }
+    return within ? new Set([...known].filter((id) => within.has(id))) : known;
+  }
   // The performers a filter's tags and studio match in Stash (all must).
   async function matchupPoolExtra(filter) {
     const sets = [];
@@ -3804,6 +3819,33 @@
   // On a phone a tap on the clip picks it (the card is the button there);
   // a long press still opens the scene. Elsewhere the clip opens the scene.
   const MATCHUP_PHONE_WIDTH = 760;
+  // Clips prefetched for the next pair at a time.
+  const MATCHUP_CLIP_PREFETCH = 3;
+  // Prefetched clips, kept in memory: a card plays its clip from here with no
+  // request at all (Stash sends previews as no-cache, so the browser would
+  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP.
+  const MATCHUP_CLIP_KEEP = 48;
+  const matchupClipBlobs = new Map();
+  function keepMatchupClip(url, blob) {
+    matchupClipBlobs.set(url, URL.createObjectURL(blob));
+    while (matchupClipBlobs.size > MATCHUP_CLIP_KEEP) {
+      const [oldest, objectUrl] = matchupClipBlobs.entries().next().value;
+      matchupClipBlobs.delete(oldest);
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+  // A clip's video: its marker's stream, or the scene's preview.
+  function matchupClipVideo(example) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
+    return marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/stream` : `/scene/${sceneId}/preview`;
+  }
+  // A clip's still: its marker's screenshot, or the scene's.
+  function matchupClipStill(example) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
+    return marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/screenshot` : `/scene/${sceneId}/screenshot`;
+  }
   function MatchupClip({ example, onPick, disabled }) {
     const sceneId = typeof example === "object" ? example.scene_id : example;
     const marker = typeof example === "object" && example.marker_id ? example : null;
@@ -3843,13 +3885,13 @@
         }),
       },
       React.createElement("img", {
-        className: "curator-tag-question-still card-section", alt: "", draggable: false, loading: "lazy",
-        src: marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/screenshot` : `/scene/${sceneId}/screenshot`,
+        className: "curator-tag-question-still card-section", alt: "", draggable: false,
+        src: matchupClipStill(example),
       }),
       React.createElement("video", {
         ref: attach,
         className: `scene-card-image card-section${playing ? " is-playing" : ""}`,
-        src: marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/stream` : `/scene/${sceneId}/preview`,
+        src: matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example),
         onPlaying: showWhenReady,
         onSeeked: showWhenReady,
         muted: true,
@@ -5378,6 +5420,8 @@
     const [lineNote, setLineNote] = React.useState(null);
     const lastAdded = React.useRef([]);
     const [targets, setTargets] = React.useState(null);
+    const targetsRef = React.useRef(null);
+    targetsRef.current = targets;
     const [streak, setStreak] = React.useState(0);
     const [streakEnded, setStreakEnded] = React.useState(0);
     const [sparks, setSparks] = React.useState([]);
@@ -5501,6 +5545,48 @@
     const quickRef = React.useRef(quick);
     quickRef.current = quick;
     React.useEffect(() => { if (cardShown) quick.shown(); }, [cardShown]);
+    const quickDryRef = React.useRef(false);
+    // The next pairs load while you look at this one (the next one, or two in
+    // a quick round): stills and portraits at once, clips three at a time in
+    // the background, so a card is complete as it lands and its clips start
+    // from the browser's cache (or at least a warm NAS) instead of cold.
+    const preloaded = React.useRef(new Set());
+    const clipQueue = React.useRef({ waiting: [], running: 0, abort: new AbortController() });
+    React.useEffect(() => () => clipQueue.current.abort.abort(), []);
+    const pumpClips = () => {
+      const queue = clipQueue.current;
+      while (queue.running < MATCHUP_CLIP_PREFETCH && queue.waiting.length) {
+        const url = queue.waiting.shift();
+        queue.running += 1;
+        fetch(url, { signal: queue.abort.signal, priority: "low" })
+          .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(String(response.status)))))
+          .then((blob) => keepMatchupClip(url, blob))
+          .catch(() => preloaded.current.delete(url))
+          .finally(() => { queue.running -= 1; pumpClips(); });
+      }
+    };
+    React.useEffect(() => {
+      const ahead = quickRef.current.active() ? 2 : 1;
+      for (const item of (items || []).slice(index + 1, index + 1 + ahead)) {
+        for (const side of [item.left, item.right]) {
+          const stills = [kind.portrait(side.performer_id), ...(side.examples || []).map(matchupClipStill)];
+          for (const url of stills) {
+            if (!url || preloaded.current.has(url)) continue;
+            preloaded.current.add(url);
+            const image = new Image();
+            image.decoding = "async";
+            image.src = url;
+          }
+          for (const url of (side.examples || []).map(matchupClipVideo)) {
+            if (!url || preloaded.current.has(url)) continue;
+            preloaded.current.add(url);
+            clipQueue.current.waiting.push(url);
+          }
+        }
+      }
+      pumpClips();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items, index, quick.round?.startedAt]);
     // A mode being set up (place, crown, faces, stash, who): shown where
     // the cards are until it starts or is closed.
     const [setup, setSetupState] = React.useState(null);
@@ -5673,14 +5759,23 @@
         const exclude = new Set(handled.current);
         for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
         if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
-        const only = poolRef.current;
-        const result = await kind.get([...exclude], only ? [...only] : null, tagPairingArgs(tagModeRef.current));
+        const quickNow = kind.place && quickRef.current?.active();
+        const only = quickNow ? familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current) : poolRef.current;
+        // A quick round past Curator's own pairs asks for none of those again.
+        const dry = kind.place && quickRef.current?.active() && quickDryRef.current;
+        const result = dry ? { items: [] } : await kind.get([...exclude], only ? [...only] : null, tagPairingArgs(tagModeRef.current));
         let added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
         // A quick round never runs dry: past Curator's own pairs it asks
-        // close neighbours on your ladder that haven't met.
+        // close neighbours on your ladder, two at a time so one is ready.
         if (!added.length && kind.place && quickRef.current?.active()) {
-          const step = await quickNeighbourPair();
-          if (step) added = [step];
+          quickDryRef.current = true;
+          const queued = new Set(kept.map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
+          for (let n = 0; n < 2; n += 1) {
+            const step = await quickNeighbourPair(queued);
+            if (!step) break;
+            queued.add(crownPairKey(step.left.performer_id, step.right.performer_id));
+            added.push(step);
+          }
         }
         lastAdded.current = added;
         const asked = focusAsked.current;
@@ -5716,12 +5811,14 @@
     }, [items]);
     // In a quick round, a pair used up still asks once more per answer (the
     // round falls back to ladder neighbours), never in a loop.
-    const quickAskedAt = React.useRef(-1);
+    const quickAskedAt = React.useRef("");
     React.useEffect(() => {
       if (run && items?.[index]?.placement) return;
       if (items === null || run || (!exhausted && !error && items.length - index <= MATCHUP_TOP_UP_AT)) { topUp(); return; }
-      if (quick.round && exhausted && items.length - index <= 0 && quickAskedAt.current !== index) {
-        quickAskedAt.current = index;
+      // Keep two pairs ready ahead; ask once per state so none found can't loop.
+      const ahead = `${index}:${items.length}`;
+      if (quick.round && exhausted && items.length - index <= 2 && quickAskedAt.current !== ahead) {
+        quickAskedAt.current = ahead;
         topUp();
       }
     }, [items, index, exhausted, error, topUp, run, quick.round?.startedAt]);
@@ -5806,9 +5903,10 @@
       // Each flyer keeps its starting size and moves by transform only, so
       // the flight never makes the page lay out again (playing clips make
       // that stutter).
-      setFlyers(ids.map((id, i) => ({ id, ...from[i], bw: from[i].w, bh: from[i].h })));
-      requestAnimationFrame(() => requestAnimationFrame(() => setFlyers(ids.map((id, i) => ({ id, ...to[i], bw: from[i].w, bh: from[i].h })))));
-      later(MATCHUP_FLY_MS + 40, () => { setFlyers([]); done(); });
+      const ms = quickRef.current.active() ? QUICK_FLY_MS : MATCHUP_FLY_MS;
+      setFlyers(ids.map((id, i) => ({ id, ...from[i], bw: from[i].w, bh: from[i].h, ms })));
+      requestAnimationFrame(() => requestAnimationFrame(() => setFlyers(ids.map((id, i) => ({ id, ...to[i], bw: from[i].w, bh: from[i].h, ms })))));
+      later(ms + 40, () => { setFlyers([]); done(); });
     }
 
     // Sparks: from a portrait into that performer's progress cell (or the
@@ -6012,12 +6110,13 @@
       setAnswered((count) => count + 1);
       unapplied.current += 1;
       setAnswersKey((key) => key + 1);
-      later(MATCHUP_SETTLE_MS, () => {
+      const quickPace = quickRef.current.active();
+      later(quickPace ? QUICK_SETTLE_MS : MATCHUP_SETTLE_MS, () => {
         setPrevRanks(ranks);
         setLadder(result.ladder || ladder);
         if (result.confidence) setConfidence(result.confidence);
         setPhase("leaving");
-        later(300, () => sendHome(item, after, () => advance(item)));
+        later(quickPace ? 80 : 300, () => sendHome(item, after, () => advance(item)));
       });
     }
 
@@ -6119,11 +6218,11 @@
     // A pair of close ladder neighbours (within the filter), ones that haven't
     // met first, from a random place on the ladder; null when none can be
     // shown.
-    async function quickNeighbourPair() {
+    async function quickNeighbourPair(skip = new Set()) {
       if (!answerItemsRef.current) await loadCrownMet();
       const met = new Set((answerItemsRef.current || []).map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
-      const pool = poolRef.current;
-      const rungs = ladderRef.current.filter((rung) => !pool || pool.has(rung.performer_id));
+      const known = familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current);
+      const rungs = ladderRef.current.filter((rung) => known.has(rung.performer_id));
       for (let tries = 0; tries < 6 && rungs.length > 1; tries += 1) {
         const at = Math.floor(Math.random() * rungs.length);
         const id = rungs[at].performer_id;
@@ -6131,7 +6230,8 @@
         const again = [];
         for (let step = 1; step <= 4; step += 1) {
           for (const other of [rungs[at - step], rungs[at + step]]) {
-            if (other) (met.has(crownPairKey(id, other.performer_id)) ? again : fresh).push(other.performer_id);
+            if (!other || skip.has(crownPairKey(id, other.performer_id))) continue;
+            (met.has(crownPairKey(id, other.performer_id)) ? again : fresh).push(other.performer_id);
           }
         }
         // New pairs first; a rematch of a close one is still a good answer.
@@ -6148,13 +6248,16 @@
       setSetup(null);
       setCelebration(null);
       pendingCelebration.current = null;
-      if (runRef.current) {
+      quickDryRef.current = false;
+      quick.start();
+      // Pairs queued before the round may include strangers: start afresh.
+      if (kind.place || runRef.current) {
         await settled();
         setRun(null);
         runHistory.current = [];
         await topUp("replace");
+        quick.shown();
       }
-      quick.start();
     }
     startQuickRef.current = startQuick;
     async function startBracket(entrants) {
@@ -6322,10 +6425,12 @@
       }
     }
 
-    function skip() {
+    // `unsure`: "Don't know" in a quick round: no answer, and the combo
+    // stays, so passing on someone you can't judge is never punished.
+    function skip(unsure = false) {
       if (celebrationRef.current) { continueAfterCelebration(); return; }
       if (setupRef.current || quickRef.current.result || !pair || phase !== "ask" || !cardShown || startingRun()) return;
-      quickRef.current.answer({ decisive: false, counted: false });
+      if (!unsure) quickRef.current.answer({ decisive: false, counted: false });
       setStreakEnded(streak);
       setStreak(0);
       const item = pair;
@@ -6447,6 +6552,7 @@
             action = !celebrationRef.current.next && againRef.current ? againRef.current.run : () => continueAfterCelebration();
           }
         }
+        if (!action && typed === "ArrowUp" && quickRef.current.round) action = () => keys.current.skip(true);
         action ||= { ArrowLeft: () => keys.current.pick("left"), ArrowRight: () => keys.current.pick("right"), ArrowDown: () => keys.current.pick("tie"), s: () => keys.current.skip(), S: () => keys.current.skip(), u: () => keys.current.undo(), U: () => keys.current.undo() }[typed];
         if (!action) return;
         event.preventDefault();
@@ -6645,7 +6751,7 @@
           entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants) }, `Start: ${entrants.length} performers`));
       }
       if (setup === "quick") {
-        return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : "Curator's own pairs"}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Every answer counts like any other.`,
+        return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : "pairs of performers you know: ones you've ranked, favourites, rated ones and your top performers"}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Can't judge one? Don't know (↑) passes without breaking it. Every answer counts like any other.`,
           null,
           React.createElement(Button, { size: "sm", variant: "primary", onClick: startQuick }, "Start: 60 seconds"));
       }
@@ -6843,8 +6949,10 @@
               { className: "curator-curate-actions" },
               React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, onClick: () => pick("tie"), title: "Saved as a tie: you like both about the same" }, "Both the same ",
                 React.createElement("kbd", { className: "curator-matchup-key" }, "↓")),
-              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: skip, title: "Next pair. Nothing is saved." }, "Skip ",
+              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => skip(), title: "Next pair. Nothing is saved." }, "Skip ",
                 React.createElement("kbd", { className: "curator-matchup-key" }, "S")),
+              quick.round && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => skip(true), title: "Can't judge one of them: next pair. Nothing is saved, and your combo stays." }, "🤷 Don't know ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "↑")),
               React.createElement(MatchupAskBox, { onAsk: kind.place ? (performer) => startPlacement({ id: performer.id, name: performer.name }) : askAbout, skipped: kind === MATCHUP_KINDS.tags ? skipped : [] }),
               React.createElement("span", { className: "curator-matchup-spacer" }),
               React.createElement(Button, { size: "sm", variant: "link", disabled: !history.length || busy, onClick: undo },
@@ -6908,7 +7016,7 @@
         "span",
         {
           key: flyer.id, className: "curator-ladder-flyer", "aria-hidden": "true",
-          style: { width: `${flyer.bw}px`, height: `${flyer.bh}px`, transform: `translate(${flyer.x}px, ${flyer.y}px) scale(${flyer.w / flyer.bw}, ${flyer.h / flyer.bh})` },
+          style: { width: `${flyer.bw}px`, height: `${flyer.bh}px`, transitionDuration: `${flyer.ms || MATCHUP_FLY_MS}ms`, transform: `translate(${flyer.x}px, ${flyer.y}px) scale(${flyer.w / flyer.bw}, ${flyer.h / flyer.bh})` },
         },
         kind.portrait(flyer.id) && React.createElement("img", { src: kind.portrait(flyer.id), alt: "", draggable: false })
       ))
