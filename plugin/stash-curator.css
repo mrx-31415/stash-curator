@@ -10100,3 +10100,24 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-ladder-list > li.curator-tag-line-mark { display: block; padding: 0.15rem 0.6rem; background: none; color: #f55656; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-top: 1px dashed rgba(245, 86, 86, 0.6); border-radius: 0; }
 .curator-tag-ladder-actions { display: flex; gap: 0.35rem; }
 .curator-ladder-list-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Rivalries: each pair's record, and the record under the "vs" in a rematch. */
+.curator-rivalry-list { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; max-width: 40rem; }
+.curator-rivalry-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.curator-rivalry-side { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.curator-rivalry-side.is-right { justify-content: flex-end; text-align: right; }
+.curator-rivalry-side strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.curator-rivalry-side .curator-ladder-portrait { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%; }
+.curator-rivalry-side .curator-ladder-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.curator-rivalry-record { display: grid; justify-items: center; font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.curator-rivalry-record small { color: #ffb366; font-size: 0.66rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.curator-matchup-vs.is-rivalry { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
+.curator-matchup-vs.is-rivalry small { color: #ffb366; font-size: 0.78rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }

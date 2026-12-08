@@ -397,6 +397,11 @@ cards, showing who it would ask about, with a **Start** button:
   play, the current match outlined, and on the end card with the winner, which
   offers **Another tournament**; Hold the crown's end card offers **Another
   crown** the same way.
+- **Rivalries**: rematches for pairs you've answered more than once where the
+  record is still close (each has won, or a tie keeps it level, and neither leads by
+  more than one). Pairs whose last answer flipped the one before come first. The
+  record shows under the "vs" while you answer, and the end card says who leads
+  now, with **More rivalries**.
 - **New faces**: a run of placements for performers you haven't answered about
   yet, most scenes in your library first.
 - **Climb** suggests who to send up the ladder (favourites or high ratings low on
@@ -407,7 +412,7 @@ cards, showing who it would ask about, with a **Start** button:
   tag (performers in scenes with it) or a studio. All of them must match.
   Performers outside it are dimmed on the ladder.
 
-Everything works from the keyboard (or a controller that sends keys): **1**–**6**
+Everything works from the keyboard (or a controller that sends keys): **1**–**7**
 pick a mode (the number is on each chip), **W** opens Who, **/** jumps to the
 search box, **Enter** starts a setup or goes on after a result, and **Esc** closes a
 setup or a result, or stops a run. In a setup the arrow keys move between its
