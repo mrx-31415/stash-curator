@@ -231,7 +231,7 @@ func performerPriors(db dbx, learned map[string]float64) (map[string]modelPrior,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer`)
+	rows, err := db.Query(`SELECT p.performer_id, p.favorite, ` + ownPerformerRatingSQL + ` FROM ` + ownPerformerRatingFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +271,13 @@ func performerPriors(db dbx, learned map[string]float64) (map[string]modelPrior,
 	}
 	return result, nil
 }
+
+// ownPerformerRatingSQL is a performer's own rating: the Stash rating,
+// unless it is still the one Curator wrote from the ladder, which stands in
+// for the rating before it (see performer_rating_write). Use it with
+// ownPerformerRatingFrom (p: source_performer, w: performer_rating_write).
+const ownPerformerRatingSQL = `CASE WHEN w.performer_id IS NOT NULL AND p.rating100 IS w.written_rating100 THEN w.original_rating100 ELSE p.rating100 END`
+const ownPerformerRatingFrom = `source_performer p LEFT JOIN performer_rating_write w ON w.performer_id = p.performer_id`
 
 func performerPrior(favorite bool, rating float64, hasRating bool) modelPrior {
 	prior := modelPrior{}

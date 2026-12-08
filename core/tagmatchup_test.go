@@ -36,3 +36,17 @@ func TestTagMatchupBelowGrowsWithPicks(t *testing.T) {
 		t.Fatalf("line tag itself: %.2f", got)
 	}
 }
+
+func TestTagMatchupGroupListOffersBigEnoughCategories(t *testing.T) {
+	tags := []*tagMatchupTag{
+		{tagID: "a", category: "PEOPLE/Hair"}, {tagID: "b", category: "PEOPLE/Hair"}, {tagID: "c", category: "PEOPLE/Hair"},
+		{tagID: "d", category: "ACTION/Acts"}, {tagID: "e", category: "ACTION/Acts"},
+	}
+	list, err := tagMatchupGroupList(nil, tags, map[string]map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.arr) != 1 || list.arr[0].get("name").asString() != "Hair" || list.arr[0].get("count").asString() != "3" {
+		t.Fatalf("groups = %v", list)
+	}
+}

@@ -466,3 +466,73 @@ def test_placement_steps_rotate_the_placed_performers_clips(
     first, second = examples(0), examples(1)
     assert len(first) == len(second) == 4
     assert first != second, "the next step shows other scenes"
+
+
+def test_ratings_written_from_the_ladder_keep_the_original_for_the_model(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    def call(op: str, **args: object) -> dict:
+        return _run(binary, payload(op, sidecar, stub_stash, **args))["output"]
+
+    def stash_rating(value: int | None) -> None:  # what a sync from Stash leaves
+        connection = connect_database(sidecar)
+        try:
+            connection.execute(
+                "UPDATE source_performer SET rating100 = ? WHERE performer_id = 'p1'", (value,)
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+    def prior() -> float:
+        connection = connect_database(sidecar)
+        try:
+            return PreferenceModelBuilder(connection)._performer_priors()["p1"].value
+        finally:
+            connection.close()
+
+    # One answer puts p1 on the ladder.
+    call(
+        "submit_performer_matchup",
+        left_performer_id="p1",
+        right_performer_id="p2",
+        outcome="left",
+    )
+    stash_rating(40)
+    own = prior()
+    record = {"performer_id": "p1", "current_rating100": 40, "written_rating100": 90}
+    assert call("record_rating_writes", items=[record])["recorded"] == 1
+    # Curator's copy of Stash takes the written rating at once.
+    # The model and the ladder still read your own 40; the ladder shows 90 apart.
+    assert prior() == own
+    rung = next(r for r in call("get_performer_ladder")["ladder"] if r["performer_id"] == "p1")
+    assert (rung["rating100"], rung["curator_rating100"]) == (40, 90)
+    # Writing again keeps the original from the first time.
+    again = {"performer_id": "p1", "current_rating100": 90, "written_rating100": 70}
+    call("record_rating_writes", items=[again])
+    writes = call("list_rating_writes")["items"]
+    assert [(w["original_rating100"], w["written_rating100"]) for w in writes] == [(40, 70)]
+    # Changed in Stash since (by you or a ranking plugin): that rating is yours.
+    stash_rating(55)
+    assert prior() != own
+    changed = {"performer_id": "p1", "current_rating100": 55, "written_rating100": 80}
+    call("record_rating_writes", items=[changed])
+    assert call("list_rating_writes")["items"][0]["original_rating100"] == 55
+    # An unrated performer's original is null; clearing forgets the writes.
+    unrated = {"performer_id": "p2", "current_rating100": None, "written_rating100": 60}
+    call("record_rating_writes", items=[unrated])
+    assert {
+        w["performer_id"]: w["original_rating100"] for w in call("list_rating_writes")["items"]
+    }["p2"] is None
+    cleared = [{"performer_id": "p1", "rating100": 55}, {"performer_id": "p2", "rating100": None}]
+    assert call("clear_rating_writes", items=cleared)["cleared"] == 2
+    assert call("list_rating_writes")["items"] == []
+    # Restored to unrated: Curator's copy is unrated too (a sync never clears).
+    connection = connect_database(sidecar)
+    try:
+        row = connection.execute(
+            "SELECT rating100 FROM source_performer WHERE performer_id = 'p2'"
+        ).fetchone()
+        assert row["rating100"] is None
+    finally:
+        connection.close()

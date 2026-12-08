@@ -292,6 +292,14 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opUndoPerformerMatchup(pluginDir, payload)
 	case "list_performer_matchups":
 		return opListPerformerMatchups(pluginDir, payload)
+	case "get_performer_ladder":
+		return opGetPerformerLadder(pluginDir, payload)
+	case "list_rating_writes":
+		return opListRatingWrites(pluginDir, payload)
+	case "record_rating_writes":
+		return opRecordRatingWrites(pluginDir, payload)
+	case "clear_rating_writes":
+		return opClearRatingWrites(pluginDir, payload)
 	case "get_tag_matchups":
 		return opGetTagMatchups(pluginDir, payload)
 	case "submit_tag_matchup":

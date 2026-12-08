@@ -44,6 +44,16 @@ from curator.storage.retention import prune_snapshots
 # ponytail: 0.005 removed 38% of measured seeds; make configurable only if
 # library-specific timing and quality measurements justify the extra surface.
 PERFORMER_SIMILARITY_AFFINITY_CUTOFF = 0.005
+# A performer's own rating: the Stash rating, unless it is still the one
+# Curator wrote from the ladder, which stands in for the rating before it
+# (performer_rating_write). Mirrors core's ownPerformerRatingSQL.
+OWN_PERFORMER_RATING_SQL = (
+    "CASE WHEN w.performer_id IS NOT NULL AND p.rating100 IS w.written_rating100"
+    " THEN w.original_rating100 ELSE p.rating100 END"
+)
+OWN_PERFORMER_RATING_FROM = (
+    "source_performer p LEFT JOIN performer_rating_write w ON w.performer_id = p.performer_id"
+)
 MODEL_BUILD_VERSION = 4
 # Half a direct answer (8): see _inherit_tag_preferences.
 INHERITED_SUPPORT = 4.0
@@ -1214,9 +1224,9 @@ class PreferenceModelBuilder:
             ),
             (
                 "source_performer",
-                """
-                SELECT performer_id, favorite, rating100
-                FROM source_performer ORDER BY performer_id
+                f"""
+                SELECT p.performer_id, p.favorite, {OWN_PERFORMER_RATING_SQL}
+                FROM {OWN_PERFORMER_RATING_FROM} ORDER BY p.performer_id
                 """,
             ),
             (
@@ -2401,7 +2411,8 @@ class PreferenceModelBuilder:
         answers = self._matchup_answers()
         result: dict[str, _Prior] = {}
         for row in self.connection.execute(
-            "SELECT performer_id, favorite, rating100 FROM source_performer"
+            f"SELECT p.performer_id, p.favorite, {OWN_PERFORMER_RATING_SQL} AS rating100"
+            f" FROM {OWN_PERFORMER_RATING_FROM}"
         ):
             prior = self.config.model.performer_favorite_prior if row["favorite"] else 0.0
             if row["rating100"] is not None:

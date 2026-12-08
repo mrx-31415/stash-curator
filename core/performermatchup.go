@@ -940,8 +940,8 @@ func matchupConfidence(db dbx, modelID string, answers []matchupAnswer) (jVal, e
 	if err != nil {
 		return jvNull(), err
 	}
-	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer
-WHERE performer_id IN (SELECT value FROM json_each(?))`, jsonIDs(sortedStringKeys(matchupAnswerCounts(answers))))
+	rows, err := db.Query(`SELECT p.performer_id, p.favorite, `+ownPerformerRatingSQL+` FROM `+ownPerformerRatingFrom+`
+WHERE p.performer_id IN (SELECT value FROM json_each(?))`, jsonIDs(sortedStringKeys(matchupAnswerCounts(answers))))
 	if err != nil {
 		return jvNull(), err
 	}
@@ -1029,6 +1029,9 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 		if mark, ok := marks[r.id]; ok {
 			if mark.hasRating {
 				rung.set("rating100", jvInt(mark.rating100))
+			}
+			if mark.curatorRating > 0 {
+				rung.set("curator_rating100", jvInt(mark.curatorRating))
 			}
 			rung.set("favorite", jvBool(mark.favorite))
 		}
@@ -1183,12 +1186,18 @@ type stashMark struct {
 	rating100 int64
 	hasRating bool
 	favorite  bool
+	curatorRating int64 // a rating Curator wrote that Stash still holds (0: none)
 }
 
 // performerStashMarks reads every rated or favourite performer.
+// performerStashMarks: favourites and your own ratings (not ones Curator
+// wrote from the ladder); curatorRating is a rating Curator wrote that Stash
+// still holds, shown apart on the ladder page.
 func performerStashMarks(db dbx) (map[string]stashMark, error) {
-	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer
-WHERE favorite != 0 OR rating100 IS NOT NULL`)
+	rows, err := db.Query(`SELECT p.performer_id, p.favorite, ` + ownPerformerRatingSQL + `,
+  CASE WHEN w.performer_id IS NOT NULL AND p.rating100 IS w.written_rating100 THEN w.written_rating100 END
+FROM ` + ownPerformerRatingFrom + `
+WHERE p.favorite != 0 OR p.rating100 IS NOT NULL OR w.performer_id IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -1197,11 +1206,11 @@ WHERE favorite != 0 OR rating100 IS NOT NULL`)
 	for rows.Next() {
 		var id string
 		var favorite int64
-		var rating sql.NullInt64
-		if err := rows.Scan(&id, &favorite, &rating); err != nil {
+		var rating, written sql.NullInt64
+		if err := rows.Scan(&id, &favorite, &rating, &written); err != nil {
 			return nil, err
 		}
-		marks[id] = stashMark{rating100: rating.Int64, hasRating: rating.Valid, favorite: favorite != 0}
+		marks[id] = stashMark{rating100: rating.Int64, hasRating: rating.Valid, favorite: favorite != 0, curatorRating: written.Int64}
 	}
 	return marks, rows.Err()
 }
@@ -1220,7 +1229,7 @@ func ladderStashGaps(order []string, marks map[string]stashMark) map[string]floa
 	}
 	var group []entry
 	for _, id := range order {
-		if mark, ok := marks[id]; ok {
+		if mark, ok := marks[id]; ok && (mark.favorite || mark.hasRating) {
 			group = append(group, entry{id, performerPrior(mark.favorite, float64(mark.rating100), mark.hasRating).value, len(group)})
 		}
 	}
