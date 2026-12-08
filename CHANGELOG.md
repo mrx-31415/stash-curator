@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.65.1](https://github.com/mrx-31415/stash-curator/compare/v0.65.0...v0.65.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* style the rating write preview and label the crown search ([#526](https://github.com/mrx-31415/stash-curator/issues/526)) ([6ee5f92](https://github.com/mrx-31415/stash-curator/commit/6ee5f9276f33f9d438beede1bc54fcb31029e0de))
+
 ## [0.65.0](https://github.com/mrx-31415/stash-curator/compare/v0.64.0...v0.65.0) (2026-12-08)
 
 
