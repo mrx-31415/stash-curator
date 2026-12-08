@@ -2054,3 +2054,15 @@ def test_plugin_css_rules_do_not_nest() -> None:
             blocks.pop()
         start = match.end()
     assert not blocks
+
+
+def test_matchup_and_ladder_class_names_have_styles() -> None:
+    # Every curator-rating-*, curator-ladder-page-* and curator-bracket-*
+    # class the page sets has a rule (a rename once left a list unstyled).
+    root = Path(__file__).resolve().parents[2] / "plugin"
+    source = (root / "stash-curator.js").read_text(encoding="utf-8")
+    css = (root / "stash-curator.css").read_text(encoding="utf-8")
+    used = set(re.findall(r"\b(curator-(?:rating|ladder-page|bracket)-[a-z-]+)\b", source))
+    assert used
+    missing = sorted(name for name in used if f".{name}" not in css)
+    assert missing == []
