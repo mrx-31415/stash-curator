@@ -197,3 +197,64 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   rungs[9].answers = 6;
   same(climbSuggestions(rungs).map((item) => item.performer_id), ["t8"]);
 }
+
+// Hold the crown: the filter's top performer defends against dark horses
+// they haven't met, the least likely first; a challenger who wins takes over.
+{
+  const { crownRun, crownAfter, crownSummary, matchupPool, runOpponents, newFaces } = context;
+  const rungs = Array.from({ length: 14 }, (_, i) => ({ performer_id: `c${i}`, name: `C${i}`, favorite: i % 2 === 1, answers: i < 10 ? 6 : 0, library_scenes: i }));
+  // c1 and c2 already lost to c0; c12 is a favourite rated 95 near the bottom.
+  rungs[12].favorite = true;
+  rungs[12].rating100 = 95;
+  const met = new Set(["c0|c1", "c0|c2", "c3|c8"]);
+  let run = crownRun(rungs, null, met);
+  assert.equal(run.id, "c0");
+  assert.equal(run.challengers.length, 10);
+  assert.ok(!run.challengers.includes("c1") && !run.challengers.includes("c2"));
+  assert.equal(run.challengers[run.challengers.length - 1], "c12"); // the most dangerous last
+  const [first, second] = run.challengers;
+  run = crownAfter(run, first, "won");
+  run = crownAfter(run, second, "won");
+  assert.equal(run.streak, 2);
+  // c8 wins the crown and doesn't face c3, whom they've met.
+  run = crownAfter({ ...run, challengers: ["c8", "c3", "c5"] }, "c8", "lost");
+  assert.equal(run.id, "c8");
+  assert.equal(run.start, 8);
+  assert.equal(run.streak, 1);
+  same(runOpponents(run), ["c5"]);
+  run = crownAfter(run, "c5", "won");
+  assert.equal(crownSummary(run).text, "C8 took the crown from C0 and held it against 1 more challenger.");
+  // Only favourites: c1 defends against the other odd ones (and c12).
+  const favourites = crownRun(rungs, matchupPool(rungs, "favourites"));
+  assert.equal(favourites.id, "c1");
+  same([...favourites.challengers].sort(), ["c11", "c12", "c13", "c3", "c5", "c7", "c9"]);
+  let held = favourites;
+  for (const id of favourites.challengers) held = crownAfter(held, id, "won");
+  assert.equal(crownSummary(held).text, "C1 held the crown against all 7 challengers.");
+  assert.equal(crownRun(rungs.slice(0, 1)), null);
+  // Everyone met: the most dangerous rematches.
+  same(crownRun(rungs.slice(0, 3), null, new Set(["c0|c1", "c0|c2"])).challengers, ["c2", "c1"]);
+  assert.equal(matchupPool(rungs, "all"), null);
+  // New faces: never answered about, most scenes first.
+  same(newFaces(rungs).map((rung) => rung.performer_id), ["c13", "c12", "c11", "c10"]);
+  same(newFaces(rungs, matchupPool(rungs, "others")).map((rung) => rung.performer_id), ["c10"]);
+}
+
+// The Who filter: a base plus Stash-side ids (tags, studio), all must match.
+{
+  const { matchupPool, matchupPoolLabel, crownRun } = context;
+  const rungs = [
+    { performer_id: "a", name: "A", favorite: true }, { performer_id: "b", name: "B", favorite: false, rating100: 80 },
+    { performer_id: "c", name: "C", favorite: true }, { performer_id: "d", name: "D", favorite: false },
+  ];
+  same([...matchupPool(rungs, "all", new Set(["b", "c", "x"]))], ["b", "c"]);
+  same([...matchupPool(rungs, "favourites", new Set(["b", "c"]))], ["c"]);
+  same([...matchupPool(rungs, "rated")], ["b"]);
+  assert.equal(matchupPoolLabel({ base: "all", performerTag: null, sceneTag: null, studio: null }), "Everyone");
+  assert.equal(matchupPoolLabel({ base: "favourites", performerTag: { id: "1", name: "Blonde" }, sceneTag: null, studio: { id: "2", name: "Acme" } }), "Favourites · tagged Blonde · in Acme");
+  assert.equal(matchupPoolLabel({ base: "all", performerTag: null, sceneTag: { id: "3", name: "Rain" }, studio: null }), "in Rain scenes");
+  // Crowning someone else: they defend, the rest (top included) challenge.
+  const run = crownRun(rungs, null, new Set(), 10, "c");
+  assert.equal(run.id, "c");
+  same([...run.challengers].sort(), ["a", "b", "d"]);
+}

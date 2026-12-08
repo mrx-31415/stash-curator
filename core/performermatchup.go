@@ -393,10 +393,21 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 			excluded[id.asString()] = true
 		}
 	}
+	// only_performer_ids: the page's "Who" filter. When given, pairs come
+	// only from these performers (the focus performer aside).
+	var only map[string]bool
+	if ids := args.get("only_performer_ids"); isList(ids) {
+		only = map[string]bool{}
+		for _, id := range ids.arr {
+			only[id.asString()] = true
+		}
+	}
 	// focus_performer_id: "Match up a performer" asks for a pair with this
 	// performer first, even one outside For You or already shown.
 	focusID := strings.TrimSpace(pythonStrOrEmpty(args.get("focus_performer_id")))
 	delete(excluded, focusID)
+	// skip: left out of this response's pairs, by the page or by its filter.
+	skip := func(id string) bool { return excluded[id] || (only != nil && !only[id] && id != focusID) }
 	// place_performer_id with opponent_ids: one step of a placement run. The
 	// page keeps the run (which part of the ladder is left) and sends the
 	// opponents it wants, best first; the first one both sides have scenes
@@ -585,7 +596,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		pairs.arr = append(pairs.arr, pair)
 		return nil
 	}
-	available := func(id string) bool { return !excluded[id] && !used[id] }
+	available := func(id string) bool { return !skip(id) && !used[id] }
 
 	// Co-stars: two performers in the same picked or played scene. Viewing
 	// credits both alike, so only an answer can tell them apart.
@@ -663,7 +674,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		var scoredOpponents []scored
 		seen := map[string]bool{}
 		for i, other := range opponents {
-			if other == id || seen[other] || excluded[other] || answeredPairs[pairKey(id, other)] {
+			if other == id || seen[other] || skip(other) || answeredPairs[pairKey(id, other)] {
 				continue
 			}
 			seen[other] = true
@@ -736,7 +747,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 	for key, c := range costars {
 		ownA := library[c.a] - int64(c.shared)
 		ownB := library[c.b] - int64(c.shared)
-		if ownA < 1 || ownB < 1 || answeredPairs[key] || excluded[c.a] || excluded[c.b] {
+		if ownA < 1 || ownB < 1 || answeredPairs[key] || skip(c.a) || skip(c.b) {
 			continue
 		}
 		a, b := candidate(c.a), candidate(c.b)
@@ -756,7 +767,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 	var singles []matchupCandidate
 	for _, performerID := range sortedStringKeys(members) {
 		c := candidate(performerID)
-		if c.library < performerMatchupMinLibrary || excluded[performerID] || movable(c) <= 0 {
+		if c.library < performerMatchupMinLibrary || skip(performerID) || movable(c) <= 0 {
 			continue
 		}
 		singles = append(singles, c)

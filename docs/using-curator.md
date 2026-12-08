@@ -337,39 +337,9 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Tag questions, Performer matchups, Same tags, Tag sentiment, and Impact. Pair picks have
+Curate brings together Performer matchups, Tag matchups, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
-
-### Tag questions
-
-Tag questions asks about the few tags where one answer would change your
-recommendations most: tags common in what For You would show you, about which
-Curator has little evidence or a confident guess worth checking. A guess is asked
-as "Curator thinks you like this. Right?": **Yes** picks the matching slight step,
-or pick another point on the scale. Each question shows the tag's Stash description, a
-short reason, and up to six muted preview clips. Clips from scene markers carrying
-the tag come first, labelled **Marker**, because they show the moment itself; the
-rest are previews of scenes from your recommendations. **S**, **M** and **L** above
-the clips set their size (Medium by default; Large shows two per row across the page),
-remembered in this browser. Pick a point on the sentiment scale, check it, and press **Next**, or
-press **Skip**; a skipped tag stays hidden in this browser for 30 days. Answers are
-ordinary Tag sentiment answers, so you can review or clear them there (**See all
-tags**). The questions keep coming until none are left that would change much: the
-queue tops itself up in the background, and every five answers Curator updates
-recommendations and reorders the remaining questions, so a tag your earlier answers
-already settled is not asked next. Every answer is saved on **Next**, so you can stop
-at any point. A ring beside the question count fills with each answer and shows how
-many are left before the next update; while that update runs, a note says so.
-**Apply my answers now** runs a model update straight away.
-
-**Review my answers** goes through your own answers that most disagree with what
-your viewing alone suggests, ranked by the size of the gap and how confident the
-viewing evidence is. Answers with little viewing evidence are not compared. Each card
-shows your answer, what viewing points to, and when you answered. **Keep** marks
-it checked in this browser until you change it (or for 180 days), another point on
-the scale plus **Save change** replaces it, and **Clear answer** plus **Save change**
-removes it so viewing decides that tag again.
 
 ### Performer matchups
 
@@ -405,7 +375,28 @@ more gently, as a bounded adjustment next to what you watch (see below).
 With **Names** on, the ladder also shows each performer's Stash rating (★) and
 favourite (♥), whoever set them: you, or a ranking plugin. When enough of the
 ladder is rated, performers whose place is far from what Stash says are outlined,
-and **Check them** above the pair places each of them in turn, biggest gap first.
+and **Check against Stash** above the pair places each of them in turn, biggest gap
+first.
+
+The chips next to **Ranking N% done** pick the mode. **Curator's picks** asks the
+pairs Curator chooses; every other mode first opens a short setup in place of the
+cards, showing who it would ask about, with a **Start** button:
+
+- **Hold the crown**: your top performer (or anyone you crown instead) defends their place against ten dark
+  horses they haven't met yet, from anywhere on your ladder: favourites, high Stash
+  ratings, performers with lots of scenes, or ones you've barely ranked. The most
+  dangerous comes last. A challenger who wins takes the crown and the card, and
+  faces whoever is left that they haven't met. The end card says who held it and
+  who took it.
+- **New faces**: a run of placements for performers you haven't answered about
+  yet, most scenes in your library first.
+- **Place a performer** suggests who to place (favourites or high ratings low on
+  your ladder, new faces, then the least answered) and has a search box for anyone
+  in your library.
+- **Who** limits every mode, and Curator's own pairs: everyone, favourites, the
+  rest, or performers rated in Stash, narrowed further by a performer tag, a scene
+  tag (performers in scenes with it) or a studio. All of them must match.
+  Performers outside it are dimmed on the ladder.
 
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
@@ -421,6 +412,36 @@ fitted across all your answers so that beating a strong performer counts for mor
 than beating a weak one. Every five answers Curator updates recommendations, as
 with Tag questions. **Review your answers** lists your answers with **Remove**, and
 Why these? names matchups among a performer's evidence.
+
+### Tag questions
+
+Tag questions asks about the few tags where one answer would change your
+recommendations most: tags common in what For You would show you, about which
+Curator has little evidence or a confident guess worth checking. A guess is asked
+as "Curator thinks you like this. Right?": **Yes** picks the matching slight step,
+or pick another point on the scale. Each question shows the tag's Stash description, a
+short reason, and up to six muted preview clips. Clips from scene markers carrying
+the tag come first, labelled **Marker**, because they show the moment itself; the
+rest are previews of scenes from your recommendations. **S**, **M** and **L** above
+the clips set their size (Medium by default; Large shows two per row across the page),
+remembered in this browser. Pick a point on the sentiment scale, check it, and press **Next**, or
+press **Skip**; a skipped tag stays hidden in this browser for 30 days. Answers are
+ordinary Tag sentiment answers, so you can review or clear them there (**See all
+tags**). The questions keep coming until none are left that would change much: the
+queue tops itself up in the background, and every five answers Curator updates
+recommendations and reorders the remaining questions, so a tag your earlier answers
+already settled is not asked next. Every answer is saved on **Next**, so you can stop
+at any point. A ring beside the question count fills with each answer and shows how
+many are left before the next update; while that update runs, a note says so.
+**Apply my answers now** runs a model update straight away.
+
+**Review my answers** goes through your own answers that most disagree with what
+your viewing alone suggests, ranked by the size of the gap and how confident the
+viewing evidence is. Answers with little viewing evidence are not compared. Each card
+shows your answer, what viewing points to, and when you answered. **Keep** marks
+it checked in this browser until you change it (or for 180 days), another point on
+the scale plus **Save change** replaces it, and **Clear answer** plus **Save change**
+removes it so viewing decides that tag again.
 
 ### Why these?
 
