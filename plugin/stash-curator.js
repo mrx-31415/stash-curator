@@ -2881,9 +2881,11 @@
   // pair is replaced by one with it.
   // `source` (optional): what to search instead of the page's own kind,
   // as { load, label, plural } (see STASH_PICKERS).
-  function MatchupAskBox({ onAsk, skipped, source = null }) {
+  function MatchupAskBox({ onAsk, skipped, source = null, label = null }) {
     const pageKind = React.useContext(MatchupKindContext);
-    const kind = source ? { askOptions: source.load, askLabel: source.label, plural: source.plural } : pageKind;
+    // `label`: what the box asks for here, in place of the page's own.
+    const kind = source ? { askOptions: source.load, askLabel: source.label, plural: source.plural }
+      : label ? { ...pageKind, askLabel: label } : pageKind;
     const [tags, setTags] = React.useState(null);
     const [query, setQuery] = React.useState("");
     const [open, setOpen] = React.useState(false);
@@ -4921,7 +4923,7 @@
           shownPlan.items.length
             ? `${shownPlan.items.length} ${shownPlan.items.length === 1 ? "rating" : "ratings"} to write: ${shownPlan.items.filter((item) => item.current == null).length} unrated now, ${shownPlan.items.filter((item) => item.current != null).length} replacing a rating.`
             : "Nothing to write: Stash already has these ratings."),
-        shownPlan.items.length > 0 && React.createElement("ol", { className: "curator-rating-shownPlan" },
+        shownPlan.items.length > 0 && React.createElement("ol", { className: "curator-rating-plan" },
           shownPlan.items.slice(0, 8).map((item) => React.createElement("li", { key: item.performer_id },
             React.createElement("span", null, `#${item.rank} ${item.name}`),
             React.createElement("small", null, `${item.current == null ? "unrated" : item.current} → ${item.next}`))),
@@ -6307,7 +6309,7 @@
         body,
         actions && React.createElement("div", { className: "curator-mode-setup-actions" }, actions)
       );
-      const performerSearch = (onAsk) => React.createElement(MatchupAskBox, { onAsk: (performer) => onAsk({ id: performer.id, name: performer.name }), skipped: [] });
+      const performerSearch = (onAsk, label = null) => React.createElement(MatchupAskBox, { onAsk: (performer) => onAsk({ id: performer.id, name: performer.name }), skipped: [], label });
       if (setup === "place") {
         const picked = new Set();
         const suggestions = climbSuggestions(ladder.filter(inPool), new Set(checked.current), 6)
@@ -6349,7 +6351,7 @@
                 if (rankOfId(performer.id) < 0) return `${performer.name} isn't on your ladder yet: place them first.`;
                 setCrownChampion(performer.id);
                 return "";
-              }))),
+              }, "Crown someone else"))),
           preview && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startCrown(preview.id) }, `Start: ${preview.name} defends`));
       }
       if (setup === "bracket") {
