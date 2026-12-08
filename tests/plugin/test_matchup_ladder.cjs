@@ -310,3 +310,32 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(plan.restore.map((write) => write.performer_id), ["r0"]);
   same(plan.changed.map((write) => write.performer_id), ["r1"]);
 }
+
+// Rivalries: close records from answers (newest first), flips first; a
+// rematch updates the record and the run goes on to the next.
+{
+  const { matchupRivalries, rivalryRun, rivalryAfter, rivalryRecord, rivalrySummary, runOpponents, runWithout } = context;
+  const ans = (l, r, outcome) => ({ left: { performer_id: l, name: l.toUpperCase() }, right: { performer_id: r, name: r.toUpperCase() }, outcome });
+  const answers = [
+    ans("a", "b", "left"), ans("a", "b", "right"), // 1-1, flipped
+    ans("c", "d", "left"), ans("c", "d", "left"), ans("d", "c", "left"), // c 2-1 d, no flip
+    ans("e", "f", "left"), ans("e", "f", "left"), // 2-0: not a rivalry
+    ans("g", "h", "tie"), ans("g", "h", "left"), // 1-0 with a tie
+    ans("i", "j", "left"), // once: not a rivalry
+  ];
+  const found = matchupRivalries(answers);
+  same(found.map((pair) => `${pair.a}${pair.b}`), ["ab", "gh", "cd"]);
+  assert.equal(rivalryRecord(found[2], "c"), "2–1");
+  assert.equal(rivalryRecord(found[1], "g"), "1–0 (1 tie)");
+  same(matchupRivalries(answers, new Set(["c", "d"])).map((pair) => pair.a), ["c"]);
+  let run = rivalryRun(found);
+  same(runOpponents(run), ["b"]);
+  run = rivalryAfter(run, "b", "won"); // a now leads 2-1
+  run = runWithout(run); // g v h can't be shown: on to c v d
+  same(runOpponents(run), ["d"]);
+  run = rivalryAfter(run, "d", "lost"); // d levels 2-2
+  assert.equal(run.picks, 2);
+  same(runOpponents(run), []);
+  assert.equal(rivalrySummary(run).text, "A now leads B 2–1. C and D are still level at 2–2.");
+  assert.equal(rivalryRun([]), null);
+}
