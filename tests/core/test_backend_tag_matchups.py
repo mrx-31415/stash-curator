@@ -300,3 +300,28 @@ def test_related_pairs_and_rounds_within_a_group(
         connection.close()
     assert pair_ids(group_tag_id="positions") == both
     assert pair_ids(group_tag_id="ontop") == []
+
+
+def test_a_bridge_turn_without_a_bridge_worth_asking_asks_a_related_pair(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    import sqlite3
+
+    # Four earlier answers (between tags outside this fixture's pairs): the
+    # next pair is a bridge turn, but nothing here is worth bridging to.
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.executemany(
+            "INSERT INTO tag_matchup(left_tag_id, right_tag_id, outcome, occurred_at_ms)"
+            " VALUES (?, ?, 'left', ?)",
+            ((f"x{i}", f"y{i}", REFERENCE_MS + i) for i in range(4)),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    result = _run(binary, sidecar, stub_stash, "get_tag_matchups", limit=1, pairing="related")
+    [pair] = result["items"]
+    assert {pair["left"]["tag_id"], pair["right"]["tag_id"]} == {"cowgirl", "missionary"}
+    assert pair["bridge"] is False
+    categories = {rung["tag_id"]: rung.get("category") for rung in result["ladder"]}
+    assert categories.get("cowgirl", "ACTION/Acts") == "ACTION/Acts"

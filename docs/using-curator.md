@@ -337,7 +337,7 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Performer matchups, Tag matchups, Your ladder, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
+Curate brings together Performer matchups (with its Ladder tab), Tag matchups, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
@@ -358,11 +358,12 @@ watch, and pairs whose places are close. Pairs of co-stars are mixed in; for the
 the loser of the answer keeps less of the credit for the scenes they share. Answered
 pairs are not asked again.
 
-To place someone in particular, type their name in **Place a performer** or click
-their row on the ladder. Curator then asks a short run of matchups against
-performers on your ladder (co-stars included), each one halfway into the part of
-the ladder still open, so about seven picks place someone on a ladder of a hundred.
-A bar above the pair shows who is being placed and how many picks are left;
+To place someone in particular, **Climb** with them: type their name in **Pick a
+climber** or click their row on the ladder. They climb from their place, taking on
+the performers above them (one, two, then four places up) until they lose, then
+Curator narrows in on their rung; someone new starts in the middle. About seven
+picks place someone on a ladder of a hundred, and co-stars can come up too.
+A bar above the pair shows who is climbing and how far they have come;
 **Stop** ends the run, **Skip** asks a neighbour instead, and **Undo** steps the run
 back too. At the end a note says where they now are on the ladder and who is right
 below them.
@@ -398,7 +399,7 @@ cards, showing who it would ask about, with a **Start** button:
   crown** the same way.
 - **New faces**: a run of placements for performers you haven't answered about
   yet, most scenes in your library first.
-- **Place a performer** suggests who to place (favourites or high ratings low on
+- **Climb** suggests who to send up the ladder (favourites or high ratings low on
   your ladder, new faces, then the least answered) and has a search box for anyone
   in your library.
 - **Who** limits every mode, and Curator's own pairs: everyone, favourites, the
@@ -409,7 +410,9 @@ cards, showing who it would ask about, with a **Start** button:
 Everything works from the keyboard (or a controller that sends keys): **1**–**6**
 pick a mode (the number is on each chip), **W** opens Who, **/** jumps to the
 search box, **Enter** starts a setup or goes on after a result, and **Esc** closes a
-setup or a result, or stops a run.
+setup or a result, or stops a run. In a setup the arrow keys move between its
+choices: **←** / **→** on a row of options picks the previous or next one. **L**
+opens the Ladder tab and **M** comes back.
 
 The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
@@ -428,10 +431,13 @@ Why these? names matchups among a performer's evidence.
 
 ### Your ladder
 
-**Curate → Your ladder** lists every performer on your matchup ladder, in order, with
+The **Ladder** tab of Performer matchups (or **All ›** above the ladder beside the
+pair) lists every performer on your matchup ladder, in order, with
 how many answers and scenes each has and their Stash rating and favourite. Search,
 filter (answered about, favourites, rated by you, rated by Curator) and sort it;
-**Place** starts a placement run for that performer.
+**Climb** goes back to the matchups and starts a climb for that performer.
+A run you left half way waits on the Matchups tab. Keys: **/** searches, **W**
+opens Write, **Esc** or **M** goes back.
 
 **Write to Stash ratings…** turns the ladder into Stash ratings, so you can sort and
 filter performers in Stash itself: your #1 gets 100 (5 stars) and the last 20 (1
@@ -451,12 +457,25 @@ your recommendations; the ladder shows Curator's ratings in blue next to yours.
 one tag but not the other, and keeps a ladder of tags with a "not for me" line. The
 chips next to the progress pick how pairs are chosen (keys **1**–**3**):
 
-- **Any pair**: Curator's choice, the tags whose order would change your
-  recommendations most.
-- **Related pairs**: only tags of the same kind, by StashDB category (two acts, two
-  body types) or a shared parent tag.
+- **Related pairs** (the default): only tags of the same kind, by StashDB category
+  (two acts, two body types) or a shared parent tag. About one pair in five is a
+  bridge across groups, marked "across groups", asked only where it decides
+  something: a tag near your "not for me" line, or two groups' leaders (your top act
+  against your top hair colour).
+- **Any pair**: Curator's choice from all tags, the ones whose order would change
+  your recommendations most.
 - **Within a group**: a round inside one category (Hair, Acts, Locations) or among
   the children of one tag; pick a group or search for a parent tag.
+
+The **🪜 Ladder** tab (or **All ›** above the ladder, or **L**) shows your tags **By
+group**, each in the order your picks give it with the line marked where it crosses
+the group; **All**, the one order the line cuts, with **Line below** on every tag;
+and **Don't care**, the tags you took off, to bring back. Groups sit against each
+other by what you watch and the bridge pairs; that only matters for which side of
+the line a tag is on.
+
+On a tag card, **Q** (left) and **E** (right) mean Don't care, and **Shift+←** /
+**Shift+→** move the "not for me" line at that card (Not for me / Still for me).
 
 ### Tag questions
 

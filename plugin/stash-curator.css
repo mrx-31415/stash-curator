@@ -10071,3 +10071,32 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   .curator-ladder-list-marks { display: none; }
 }
 .curator-placement-done > .curator-bracket { margin-top: 1rem; }
+
+/* Performer matchups' tabs: the matchups, and the whole ladder. */
+.curator-matchup-tabs { display: inline-flex; gap: 0.2rem; margin: 0 0 0.6rem; padding: 0.2rem; border-radius: 999px; background: var(--curator-surface); }
+.curator-matchup-tab {
+  padding: 0.25rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--curator-text-muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.curator-matchup-tab:hover, .curator-matchup-tab:focus-visible { color: var(--curator-text); background: rgba(255, 255, 255, 0.06); }
+.curator-matchup-tab.is-active { color: var(--curator-text); background: rgba(72, 175, 240, 0.22); box-shadow: inset 0 0 0 1px rgba(72, 175, 240, 0.5); }
+.curator-matchup-tab-body[hidden] { display: none; }
+.curator-ladder-head .curator-ladder-all { padding: 0 0.2rem; font-size: 0.8rem; }
+
+/* A bridge pair: the "vs" says the two come from different groups. */
+.curator-matchup-vs.is-bridge { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; }
+.curator-matchup-vs.is-bridge small { color: #48aff0; font-size: 0.62rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
+/* Tag Ladder tab: groups as sections, the line where it crosses them. */
+.curator-tag-ladder-group { display: grid; gap: 0.35rem; }
+.curator-tag-ladder-group h4 { margin: 0.4rem 0 0; font-family: inherit; font-size: 0.95rem; font-weight: 600; }
+.curator-tag-ladder-group h4 small { color: var(--curator-text-muted); font-weight: 400; }
+.curator-ladder-list > li.is-below { opacity: 0.7; box-shadow: inset 3px 0 0 #f55656; }
+.curator-ladder-list > li.is-below.is-unsure { box-shadow: inset 3px 0 0 #ffb366; }
+.curator-ladder-list > li.curator-tag-line-mark { display: block; padding: 0.15rem 0.6rem; background: none; color: #f55656; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; border-top: 1px dashed rgba(245, 86, 86, 0.6); border-radius: 0; }
+.curator-tag-ladder-actions { display: flex; gap: 0.35rem; }
+.curator-ladder-list-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
