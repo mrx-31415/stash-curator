@@ -2528,9 +2528,11 @@ class PreferenceModelBuilder:
 
     @staticmethod
     def _asymmetric(values: list[float]) -> float:
-        positives = sorted((value for value in values if value > 0), reverse=True)
+        # Mean of the liked performers, not the best one: more performers must
+        # not mean more chances to match.
+        positives = [value for value in values if value > 0]
         negatives = [value for value in values if value < 0]
-        positive = positives[0] + 0.25 * sum(positives[1:]) if positives else 0.0
+        positive = sum(positives) / len(positives) if positives else 0.0
         friction = 0.25 * sum(negatives) / len(negatives) if negatives else 0.0
         return positive + friction
 

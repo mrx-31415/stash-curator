@@ -254,7 +254,10 @@ def assert_byte_identical(
 
     Returns both results so a caller can assert on the output as well as on
     the two implementations agreeing."""
-    run_dir = same_path.parent / f"{same_path.stem}-backend-run"
+    # A fresh directory per call (both backends reuse it, so paths in the
+    # outputs match): a worker daemon an earlier test left running keeps its
+    # database path and must never find this test's copy there.
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{same_path.stem}-run-", dir=same_path.parent))
     run_db = run_dir / same_path.name
     derived_src = same_path.parent / f"{same_path.stem}-derived"
     outputs: list[subprocess.CompletedProcess[bytes]] = []

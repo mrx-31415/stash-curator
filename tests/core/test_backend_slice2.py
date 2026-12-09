@@ -22,6 +22,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -642,7 +643,10 @@ def assert_slice2_identical(
     """Run both backends on fresh sidecar copies (with the model's derived
     artifact directory) and assert byte-identical outputs once the
     run-varying timing fields are compared structurally."""
-    run_dir = same_path.parent / f"{same_path.stem}-backend-run"
+    # A fresh directory per call (both backends reuse it, so paths in the
+    # outputs match): a worker daemon an earlier test left running keeps its
+    # database path and must never find this test's copy there.
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{same_path.stem}-run-", dir=same_path.parent))
     run_db = run_dir / same_path.name
     derived_src = same_path.parent / f"{same_path.stem}-derived"
     outputs: list = []
