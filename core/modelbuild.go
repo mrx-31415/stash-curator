@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -723,6 +724,38 @@ ORDER BY answer_id, subject_type, subject_id`)
 		jvKey("tag_preferences", tagPreferences),
 		jvKey("scene_reasons", sceneReasons),
 	)
+	// Performer matchup answers feed performerPriors; without them here a new
+	// answer would reuse the previous model. Added only when present, so a
+	// sidecar without answers keeps its model_id.
+	matchups := jvArr()
+	rows, err = db.Query(`SELECT matchup_id, left_performer_id, right_performer_id, outcome
+FROM performer_matchup ORDER BY matchup_id`)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var id int64
+		var left, right, outcome string
+		if err := rows.Scan(&id, &left, &right, &outcome); err != nil {
+			rows.Close()
+			return "", err
+		}
+		matchups.arr = append(matchups.arr, jvArr(jvInt(id), jvStr(left), jvStr(right), jvStr(outcome)))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(matchups.arr) > 0 {
+		doc.set("performer_matchups", matchups)
+	}
+	tagMatchups, err := tagMatchupModelInput(db)
+	if err != nil {
+		return "", err
+	}
+	if tagMatchups.kind != jNull {
+		doc.set("tag_matchups", tagMatchups)
+	}
 	return sha256Hex(doc.marshalSortedKeys()), nil
 }
 
@@ -746,7 +779,7 @@ func modelSourceFingerprint(db dbx) (string, error) {
 		statement string
 	}{
 		{"source_play", `SELECT scene_id, max(played_at_ms) FROM counted_source_play GROUP BY scene_id ORDER BY scene_id`},
-		{"source_performer", `SELECT performer_id, favorite, rating100 FROM source_performer ORDER BY performer_id`},
+		{"source_performer", `SELECT p.performer_id, p.favorite, ` + ownPerformerRatingSQL + ` FROM ` + ownPerformerRatingFrom + ` ORDER BY p.performer_id`},
 		{"source_studio", `SELECT studio_id, favorite FROM source_studio ORDER BY studio_id`},
 		{"source_file", `SELECT scene_id, max(available) FROM source_file GROUP BY scene_id ORDER BY scene_id`},
 		{"source_scene", `SELECT scene_id, created_at_ms, organized FROM source_scene ORDER BY scene_id`},
@@ -971,6 +1004,10 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		outcome float64
 	}
 	accumulators := map[string][]accumulator{}
+	credit, err := coStarCredit(db)
+	if err != nil {
+		return nil, err
+	}
 	// Absolute channel only: pairwise evidence is accumulated as matched pairs
 	// below, where shared features cancel by construction.
 	for _, sceneID := range sortedStringKeys(labels) {
@@ -980,11 +1017,13 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		}
 		absoluteConfidence := 1 - math.Exp(-label.absoluteEvidence)
 		for _, feature := range sceneFeatures[sceneID] {
-			weight := absoluteConfidence * feature.confidence * math.Abs(feature.value)
+			outcome := (label.absoluteOutcome - absoluteLabelMean) * copysign(1, feature.value)
+			weight := absoluteConfidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, sceneID, feature, outcome)
 			accumulators[feature.featureID] = append(accumulators[feature.featureID], accumulator{
 				sceneID: sceneID,
 				weight:  weight,
-				outcome: (label.absoluteOutcome - absoluteLabelMean) * copysign(1, feature.value),
+				outcome: outcome,
 			})
 		}
 	}
@@ -1020,7 +1059,8 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		sort.Strings(loserOnly)
 		for _, featureID := range winnerOnly {
 			feature := winnerFeatures[featureID]
-			weight := event.confidence * feature.confidence * math.Abs(feature.value)
+			weight := event.confidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, event.winnerScene, feature, copysign(1, feature.value))
 			accumulators[featureID] = append(accumulators[featureID], accumulator{
 				sceneID: event.winnerScene,
 				weight:  weight,
@@ -1029,7 +1069,8 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 		}
 		for _, featureID := range loserOnly {
 			feature := loserFeatures[featureID]
-			weight := event.confidence * feature.confidence * math.Abs(feature.value)
+			weight := event.confidence * feature.confidence * math.Abs(feature.value) *
+				creditOf(credit, event.loserScene, feature, -copysign(1, feature.value))
 			accumulators[featureID] = append(accumulators[featureID], accumulator{
 				sceneID: event.loserScene,
 				weight:  weight,
@@ -1057,7 +1098,7 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 	if err != nil {
 		return nil, err
 	}
-	lift, err := modelWatchLift(db, sceneFeatures)
+	lift, err := modelWatchLift(db, sceneFeatures, credit)
 	if err != nil {
 		return nil, err
 	}
@@ -1130,13 +1171,23 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 	tagFeatures := map[string]string{}
 	for _, features := range sceneFeatures {
 		for _, feature := range features {
-			if feature.family == "content" {
+			if feature.family == "content" || feature.family == "trait" {
 				if tagID := feature.metadata.get("tag_id").asString(); tagID != "" {
 					tagFeatures[tagID] = feature.featureID
 				}
 			}
 		}
 	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return nil, err
+	}
+	// Answers on a group's members count once, as their mean.
+	type declaredSum struct {
+		total float64
+		count int
+	}
+	declared := map[string]declaredSum{}
 	rows, err := db.Query(`SELECT tag_id, value FROM direct_tag_preference ORDER BY tag_id`)
 	if err != nil {
 		return nil, err
@@ -1148,10 +1199,19 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 			rows.Close()
 			return nil, err
 		}
-		featureID, ok := tagFeatures[tagID]
+		featureID, ok := tagFeatures[groups.of(tagID)]
 		if !ok {
 			continue
 		}
+		sum := declared[featureID]
+		declared[featureID] = declaredSum{sum.total + directValue, sum.count + 1}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, featureID := range sortedStringKeys(declared) {
+		directValue := declared[featureID].total / float64(declared[featureID].count)
 		learned, exists := result[featureID]
 		if !exists {
 			learned = modelAffinity{featureID: featureID}
@@ -1175,14 +1235,133 @@ func modelAffinities(db dbx, sceneFeatures map[string][]storedFeature,
 			contexts:   contextJSON,
 		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := inheritTagPreferences(db, groups, tagFeatures, result); err != nil {
 		return nil, err
 	}
-	if err := inheritTagPreferences(db, tagFeatures, result); err != nil {
+	if err := applyTagMatchups(db, tagFeatures, result); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// tagMatchupModelInput mirrors _tag_matchup_model_input: what of Tag
+// matchups reaches scores (applyTagMatchups), stored as given. Null until a
+// line is drawn or a tag marked "doesn't matter", so picks alone keep the
+// model_id.
+func tagMatchupModelInput(db dbx) (jVal, error) {
+	meta := map[string]string{}
+	rows, err := db.Query(`SELECT key, value FROM application_meta WHERE key IN (?, ?)`, tagMatchupLineKey, tagMatchupSkipKey)
+	if err != nil {
+		return jvNull(), err
+	}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return jvNull(), err
+		}
+		meta[key] = value
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return jvNull(), err
+	}
+	if len(meta) == 0 {
+		return jvNull(), nil
+	}
+	answers := jvArr()
+	rows, err = db.Query(`SELECT matchup_id, left_tag_id, right_tag_id, outcome FROM tag_matchup ORDER BY matchup_id`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return jvNull(), nil
+		}
+		return jvNull(), err
+	}
+	for rows.Next() {
+		var id int64
+		var left, right, outcome string
+		if err := rows.Scan(&id, &left, &right, &outcome); err != nil {
+			rows.Close()
+			return jvNull(), err
+		}
+		answers.arr = append(answers.arr, jvArr(jvInt(id), jvStr(left), jvStr(right), jvStr(outcome)))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return jvNull(), err
+	}
+	return jvObj(
+		jvKey("answers", answers),
+		jvKey("line", jvStr(meta[tagMatchupLineKey])),
+		jvKey("skip", jvStr(meta[tagMatchupSkipKey])),
+	), nil
+}
+
+// tagMatchupNotForMe is how far below the "not for me" line a tag the picks
+// are sure about is pushed.
+const tagMatchupNotForMe = 0.3
+
+// applyTagMatchups mirrors _apply_tag_matchups: Tag matchups change scores
+// only through what the user marked. Without a "not for me" line and without
+// "doesn't matter" tags nothing moves.
+//   - Below the line: a tag goes down to its ladder place under the line,
+//     pushed a further tagMatchupNotForMe, as far as the picks are sure it is
+//     below (one close pick moves it a little). Never up.
+//   - Above the line the order stays viewing's: picks there only place tags.
+//   - "Doesn't matter": the tag keeps tagMatchupSkipKeep of what viewing
+//     learned.
+func applyTagMatchups(db dbx, tagFeatures map[string]string, result map[string]modelAffinity) error {
+	answers, err := readTagMatchupAnswers(db)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil
+		}
+		return err
+	}
+	skipped, err := tagMatchupSkipped(db)
+	if err != nil {
+		return err
+	}
+	answers = tagMatchupKept(answers, skipped)
+	line, err := tagMatchupLine(db)
+	if err != nil {
+		return err
+	}
+	if line != "" && !skipped[line] {
+		// The ladder as the page shows it: this build's affinity plus the
+		// fitted offset.
+		ladderTags := matchupAnswerCounts(answers)
+		ladderTags[line]++ // on the ladder even before a pick includes it
+		anchor := map[string]float64{}
+		for tagID := range ladderTags {
+			anchor[tagID] = result[tagFeatures[tagID]].affinity
+		}
+		offsets, spread := tagMatchupFit(answers, anchor)
+		place := map[string]float64{}
+		for id := range anchor {
+			place[id] = anchor[id] + offsets[id]
+		}
+		zero := tagMatchupLineZero(place, line)
+		sure := tagMatchupBelow(place, spread, line)
+		for _, id := range sortedStringKeys(sure) {
+			a, ok := result[tagFeatures[id]]
+			if !ok || sure[id] == 0 {
+				continue // a tag with no scene feature has nothing to move
+			}
+			full := math.Min(a.affinity, place[id]-zero-tagMatchupNotForMe)
+			a.affinity = clamp(a.affinity + sure[id]*(full-a.affinity))
+			result[tagFeatures[id]] = a
+		}
+	}
+	for _, id := range sortedStringKeys(skipped) {
+		a, ok := result[tagFeatures[id]]
+		if !ok {
+			continue
+		}
+		a.affinity = clamp(tagMatchupSkipKeep * a.affinity)
+		result[tagFeatures[id]] = a
+	}
+	return nil
 }
 
 // watchLiftSupport mirrors ModelConfig.watch_lift_support,
@@ -1200,11 +1379,12 @@ type watchLiftTerm struct{ support, numerator float64 }
 // performer, and studio feature, pseudo-evidence from how much more often it
 // is on watched scenes than in the library. Outcome labels only say how a
 // chosen scene went; lift sees the choice itself.
-func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[string]watchLiftTerm, error) {
+func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature, credit map[string]map[string]coStarRole) (map[string]watchLiftTerm, error) {
 	terms := map[string]watchLiftTerm{}
 	weights := map[string]float64{}
 	for family, weight := range map[string]float64{
-		"content": watchLiftSupport, "performer_identity": entityWatchLiftSupport, "studio": entityWatchLiftSupport,
+		"content": watchLiftSupport, "trait": watchLiftSupport,
+		"performer_identity": entityWatchLiftSupport, "studio": entityWatchLiftSupport,
 	} {
 		if weight > 0 {
 			weights[family] = weight
@@ -1236,7 +1416,7 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[strin
 		return terms, nil
 	}
 	library := map[string]int{}
-	chosen := map[string]int{}
+	chosen := map[string]float64{}
 	familyOf := map[string]string{}
 	for sceneID, features := range sceneFeatures {
 		seen := map[string]bool{}
@@ -1248,14 +1428,14 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature) (map[strin
 			familyOf[feature.featureID] = feature.family
 			library[feature.featureID]++
 			if watched[sceneID] {
-				chosen[feature.featureID]++
+				chosen[feature.featureID] += creditOf(credit, sceneID, feature, 1)
 			}
 		}
 	}
 	total, watchedCount := float64(len(sceneFeatures)), float64(len(watched))
 	for _, featureID := range sortedStringKeys(library) {
 		base := float64(library[featureID]) / total
-		withTag := float64(chosen[featureID])
+		withTag := chosen[featureID]
 		lift := math.Log(((withTag + watchLiftShrink*base) / (watchedCount + watchLiftShrink)) / base)
 		mass := math.Max(withTag, watchedCount*base)
 		pseudo := weights[familyOf[featureID]] * mass / (mass + watchLiftShrink)
@@ -1292,11 +1472,15 @@ func modelSceneReasons(db dbx, sceneFeatures map[string][]storedFeature) (map[st
 	if sceneReasonSupport <= 0 {
 		return terms, nil
 	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return nil, err
+	}
 	subjects := map[[2]string]string{}
 	for _, features := range sceneFeatures {
 		for _, feature := range features {
 			switch feature.family {
-			case "content":
+			case "content", "trait":
 				if tagID := feature.metadata.get("tag_id").asString(); tagID != "" {
 					subjects[[2]string{"tag", tagID}] = feature.featureID
 				}
@@ -1323,6 +1507,9 @@ ORDER BY occurred_at_ms, answer_id, subject_type, subject_id`)
 		if kind == "missing_tag" {
 			kind = "tag"
 		}
+		if kind == "tag" {
+			subjectID = groups.of(subjectID)
+		}
 		featureID, ok := subjects[[2]string{kind, subjectID}]
 		if !ok {
 			continue
@@ -1344,8 +1531,11 @@ const inheritedSupport = 4.0
 // inheritTagPreferences mirrors PreferenceModelBuilder._inherit_tag_preferences.
 // Only tags without their own answer inherit, from the nearest generation of
 // ancestors holding any non-Never answer.
-func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[string]modelAffinity) error {
+// Group members answer, and inherit, as their group's canonical tag; several
+// answers in one group count as their mean.
+func inheritTagPreferences(db dbx, groups tagGroups, tagFeatures map[string]string, result map[string]modelAffinity) error {
 	answers := map[string]float64{}
+	answerCounts := map[string]int{}
 	answered := map[string]bool{}
 	rows, err := db.Query(`SELECT tag_id, value, blocked FROM direct_tag_preference ORDER BY tag_id`)
 	if err != nil {
@@ -1359,9 +1549,11 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 			rows.Close()
 			return err
 		}
+		tagID = groups.of(tagID)
 		answered[tagID] = true
 		if blocked == 0 {
-			answers[tagID] = value
+			answers[tagID] += value
+			answerCounts[tagID]++
 		}
 	}
 	rows.Close()
@@ -1370,6 +1562,9 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 	}
 	if len(answers) == 0 {
 		return nil
+	}
+	for tagID, count := range answerCounts {
+		answers[tagID] /= float64(count)
 	}
 	parents := map[string][]string{}
 	rows, err = db.Query(`SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id`)
@@ -1382,7 +1577,10 @@ func inheritTagPreferences(db dbx, tagFeatures map[string]string, result map[str
 			rows.Close()
 			return err
 		}
-		parents[tagID] = append(parents[tagID], parentTagID)
+		tagID, parentTagID = groups.of(tagID), groups.of(parentTagID)
+		if tagID != parentTagID && !slices.Contains(parents[tagID], parentTagID) {
+			parents[tagID] = append(parents[tagID], parentTagID)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

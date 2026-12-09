@@ -25,6 +25,35 @@ def test_shortlist_endpoint_migration_preserves_saved_rows(tmp_path: Path) -> No
     connection.close()
 
 
+def test_find_not_now_migration_hides_scenes_for_good(tmp_path: Path) -> None:
+    connection = connect_database(tmp_path / "curator.sqlite3")
+    runner = MigrationRunner(connection)
+    original = runner.migrations
+    runner.migrations = [migration for migration in original if migration.version < 56]
+    runner.migrate(applied_at_ms=1)
+    connection.executemany(
+        "INSERT INTO external_dismissal VALUES ('https://stashdb.org/graphql', ?, ?, 100, ?, '{}')",
+        [
+            ("expired", "not_now", 200),
+            ("active", "not_now", 9_000_000_000_000),
+            ("kept", "not_interested", None),
+        ],
+    )
+    connection.commit()
+    runner.migrations = original
+    runner.migrate(applied_at_ms=2)
+    rows = connection.execute(
+        "SELECT external_id, kind, created_at_ms, expires_at_ms FROM external_dismissal"
+        " ORDER BY external_id"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("active", "not_interested", 100, None),
+        ("expired", "not_interested", 100, None),
+        ("kept", "not_interested", 100, None),
+    ]
+    connection.close()
+
+
 def test_seven_point_tag_sentiment_migration_keeps_answers(tmp_path: Path) -> None:
     connection = connect_database(tmp_path / "curator.sqlite3")
     runner = MigrationRunner(connection)
@@ -139,10 +168,14 @@ def test_migrate_empty_database_and_rerun_current_version(tmp_path: Path) -> Non
             53,
             54,
             55,
+            56,
+            57,
+            58,
+            59,
         )
 
         after = runner.migrate(applied_at_ms=1234)
-        assert after.current_version == 55
+        assert after.current_version == 59
         assert after.pending_versions == ()
         assert runner.migrate(applied_at_ms=5678) == after
 
@@ -409,18 +442,41 @@ def test_cascade_migration_survives_attached_generation_temp_views(tmp_path: Pat
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_unknown_future_migration_is_rejected(tmp_path: Path) -> None:
+def _add_future_migration(connection, version: int) -> None:
+    connection.execute(
+        "INSERT INTO schema_migration(version, name, checksum, applied_at_ms)"
+        " VALUES (?, 'future', 'unknown', 1234)",
+        (version,),
+    )
+
+
+def test_newer_compatible_schema_still_opens(tmp_path: Path) -> None:
     connection = connect_database(tmp_path / "curator.sqlite3")
     try:
         runner = MigrationRunner(connection)
-        runner.migrate(applied_at_ms=1234)
+        latest = runner.migrate(applied_at_ms=1234).latest_version
+        _add_future_migration(connection, latest + 1)
+        status = runner.migrate(applied_at_ms=1235)
+        assert status.current_version == latest
+        assert status.ahead_versions == (latest + 1,)
+        assert status.schema_version == latest + 1
+        assert status.pending_versions == ()
+    finally:
+        connection.close()
+
+
+def test_newer_incompatible_schema_is_refused(tmp_path: Path) -> None:
+    connection = connect_database(tmp_path / "curator.sqlite3")
+    try:
+        runner = MigrationRunner(connection)
+        future = runner.migrate(applied_at_ms=1234).latest_version + 1
+        _add_future_migration(connection, future)
         connection.execute(
-            """
-            INSERT INTO schema_migration(version, name, checksum, applied_at_ms)
-            VALUES (99, 'future', 'unknown', 1234)
-            """
+            "CREATE TABLE schema_compat (id INTEGER PRIMARY KEY CHECK (id = 1),"
+            " min_reader_version INTEGER NOT NULL) STRICT"
         )
-        with pytest.raises(MigrationError, match="unknown migration"):
+        connection.execute("INSERT INTO schema_compat VALUES (1, ?)", (future,))
+        with pytest.raises(MigrationError, match=r"needs a newer Curator.*Update Curator"):
             runner.status()
     finally:
         connection.close()
@@ -434,7 +490,7 @@ def test_status_stays_read_only_after_migrations(tmp_path: Path) -> None:
     reader.execute("PRAGMA busy_timeout=1")
     try:
         writer.execute("BEGIN IMMEDIATE")
-        assert MigrationRunner(reader).status().current_version == 55
+        assert MigrationRunner(reader).status().current_version == 59
     finally:
         writer.rollback()
         reader.close()
@@ -460,7 +516,7 @@ def test_stale_concurrent_migrator_rechecks_after_writer_lock(
 
     monkeypatch.setattr(second_runner, "status", status)
     try:
-        assert second_runner.migrate(applied_at_ms=2).current_version == 55
+        assert second_runner.migrate(applied_at_ms=2).current_version == 59
     finally:
         second.close()
         first.close()

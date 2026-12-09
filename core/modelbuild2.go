@@ -153,7 +153,7 @@ func modelPerformerSimilarityScores(db dbx, featureVersion string,
 		}
 	}
 	identityPayload := jvObj()
-	priors, err := performerPriors(db)
+	priors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
 		return jvNull(), err
 	}
@@ -223,9 +223,15 @@ type modelPrior struct {
 	confidence float64
 }
 
-// performerPriors mirrors _performer_priors.
-func performerPriors(db dbx) (map[string]modelPrior, error) {
-	rows, err := db.Query(`SELECT performer_id, favorite, rating100 FROM source_performer`)
+// performerPriors mirrors _performer_priors: favourite and rating, plus the
+// matchup offsets fitted on top of them and the learned identity values.
+func performerPriors(db dbx, learned map[string]float64) (map[string]modelPrior, error) {
+	// Read before the performer query: the sidecar has one connection.
+	answers, err := readMatchupAnswers(db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT p.performer_id, p.favorite, ` + ownPerformerRatingSQL + ` FROM ` + ownPerformerRatingFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -244,8 +250,34 @@ func performerPriors(db dbx) (map[string]modelPrior, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if len(answers) == 0 {
+		return result, nil
+	}
+	counts := matchupAnswerCounts(answers)
+	anchors := make(map[string]float64, len(counts))
+	for performerID := range counts {
+		anchors[performerID] = learned[performerID] + result[performerID].value
+	}
+	offsets := matchupOffsets(answers, anchors)
+	for _, performerID := range sortedStringKeys(counts) {
+		prior, known := result[performerID]
+		if !known {
+			continue
+		}
+		result[performerID] = modelPrior{
+			value:      prior.value + offsets[performerID],
+			confidence: math.Max(prior.confidence, performerMatchupConfidence(counts[performerID])),
+		}
+	}
 	return result, nil
 }
+
+// ownPerformerRatingSQL is a performer's own rating: the Stash rating,
+// unless it is still the one Curator wrote from the ladder, which stands in
+// for the rating before it (see performer_rating_write). Use it with
+// ownPerformerRatingFrom (p: source_performer, w: performer_rating_write).
+const ownPerformerRatingSQL = `CASE WHEN w.performer_id IS NOT NULL AND p.rating100 IS w.written_rating100 THEN w.original_rating100 ELSE p.rating100 END`
+const ownPerformerRatingFrom = `source_performer p LEFT JOIN performer_rating_write w ON w.performer_id = p.performer_id`
 
 func performerPrior(favorite bool, rating float64, hasRating bool) modelPrior {
 	prior := modelPrior{}
@@ -578,6 +610,10 @@ func confirmedTagCandidates(contributions jVal) jVal {
 		if metadata.kind != jObj || !metadata.has("tag_id") {
 			continue
 		}
+		// A performer trait the user leans against is not a taste to stretch.
+		if flag := metadata.get("describes_performer"); flag.kind == jBool && flag.b {
+			continue
+		}
 		if !strings.HasPrefix(metadata.get("role_reason").asString(), "stashdb_") {
 			continue
 		}
@@ -765,7 +801,8 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 	}{{"content", 0.35}, {"structure", 0.05}} {
 		var contributions jVal = jvArr()
 		for _, feature := range features {
-			if feature.family != family.name {
+			// Answered performer traits score with the content tags.
+			if feature.family != family.name && !(family.name == "content" && feature.family == "trait") {
 				continue
 			}
 			affinity, ok := c.affinities[feature.featureID]
@@ -1175,7 +1212,7 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}
-	performerPriors, err := performerPriors(db)
+	performerPriors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}

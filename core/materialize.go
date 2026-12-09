@@ -306,7 +306,7 @@ func performerSetKeys(performers []string) []string {
 // orderings and the order-state marker, returning the per-lane candidate
 // counts in LANES order. Without force, an existing model_lane_order_state
 // row short-circuits to the persisted counts.
-func materializeLanes(db dbx, modelID string, force bool, progress func(completed, total int)) (jVal, error) {
+func materializeLanes(db dbx, modelID string, force bool, content *publishContent, progress func(completed, total int)) (jVal, error) {
 	var one int
 	err := db.QueryRow(`SELECT 1 FROM model_lane_order_state WHERE model_id=?`, modelID).Scan(&one)
 	if err == nil && !force {
@@ -348,7 +348,7 @@ WHERE model_id=? GROUP BY lane`, modelID)
 	if err != nil {
 		return jvNull(), err
 	}
-	candidates, err := buildCandidates(db, modelID, classifications)
+	candidates, err := buildCandidates(db, modelID, classifications, content)
 	if err != nil {
 		return jvNull(), err
 	}
@@ -456,7 +456,7 @@ func prepareLanesTask(db dbx, modelID string, force bool, progress func(complete
 	var counts jVal
 	err := pythonSpan("task.prepare_pages", func() error {
 		var err error
-		counts, err = materializeLanes(db, modelID, force, progress)
+		counts, err = materializeLanes(db, modelID, force, nil, progress)
 		return err
 	})
 	if err != nil {

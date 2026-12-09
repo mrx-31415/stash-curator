@@ -10,7 +10,7 @@
   const { Button, ButtonGroup, Nav } = libraries.Bootstrap;
   const { NavLink, useHistory, useLocation } = libraries.ReactRouterDOM;
   const { FontAwesomeIcon } = libraries.ReactFontAwesome;
-  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
+  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
   const componentTransforms = window.StashCuratorComponentTransforms ||= {};
 
   function transformComponentProps(name, props) {
@@ -236,16 +236,34 @@
     (item) => item.value === "similar" || item.value === "expand" || item.value === "hunt" || item.value === "whisparr"
   );
   const FIND_SECTION_VALUES = new Set(FIND_SECTIONS.map((item) => item.value));
-  // Curate's own sections. Tag questions and Tag sentiment teach tags directly
-  // (issue #241: under Curate, not Manage). Pair picks were retired; an old
-  // section=stream link falls back to the first section. Section URL values
+  // Curate's own sections, matchups first. Tag questions and Tag sentiment
+  // teach tags directly (issue #241: under Curate, not Manage). Pair picks
+  // were retired; an old section=stream link opens Tag questions. Section URL values
   // stay stable (sentiment / progress) so links keep working.
   const CURATE_SECTIONS = [
+    {
+      value: "performers",
+      label: "Performer matchups",
+      icon: faUser,
+      description: "Pick who you would rather watch, for performers Curator is unsure about.",
+    },
+    {
+      value: "tag-matchups",
+      label: "Tag matchups",
+      icon: faBalanceScale,
+      description: "Rank the tags that shape your picks, two at a time, and mark where “not for me” starts.",
+    },
     {
       value: "questions",
       label: "Tag questions",
       icon: faCircleQuestion,
       description: "A few quick questions about the tags that would change your recommendations most.",
+    },
+    {
+      value: "same_tags",
+      label: "Same tags",
+      icon: faClone,
+      description: "Tags that mean the same thing, counted as one.",
     },
     {
       value: "reasons",
@@ -1560,12 +1578,22 @@
         React.createElement("span", { className: "curator-evidence-zero", "aria-hidden": "true" }),
         sign !== 0 && React.createElement("span", { className: `curator-evidence-fill ${sign < 0 ? "is-negative" : "is-positive"}`, style: { width: `${share * 50}%`, [sign < 0 ? "right" : "left"]: "50%" }, "aria-hidden": "true" })
       ),
+      row.code === "appeal.performer_identity" && row.subject_id && React.createElement(MatchupEvidenceNote, { performerId: String(row.subject_id) }),
       tagId && React.createElement("div", { className: "curator-evidence-teach" },
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `Less of ${name || "this tag"}`, title: "Like this tag a little less", onClick: () => teach(-1) }, "−"),
         React.createElement(Button, { size: "sm", variant: "secondary", "aria-label": `More of ${name || "this tag"}`, title: "Like this tag a little more", onClick: () => teach(1) }, "+"),
+        React.createElement(TagMatchupLink, { tagId, name }),
         answer !== null && React.createElement("small", { key: pulse, role: "status", className: "curator-evidence-taught" }, `${nearestSentimentLabel(answer)}. Picks update soon.`)
       )
     );
+  }
+
+  // Opens Tag matchups with this tag in the first pair: comparing it with
+  // another tag teaches more than a step on its slider.
+  function TagMatchupLink({ tagId, name }) {
+    const query = new URLSearchParams({ view: "curate", section: "tag-matchups", focus: tagId, label: name || "" });
+    const label = `Match up ${name || "this tag"} against another tag`;
+    return React.createElement(NavLink, { className: "curator-evidence-matchup btn btn-sm btn-link", to: `/plugins/stash-curator?${query}`, title: label, "aria-label": label }, "Match up");
   }
 
   function reasonLabel(code) {
@@ -2403,7 +2431,141 @@
 
   // A chosen answer stays on screen until Next, so a tap that landed on the
   // wrong stop can be corrected before it is sent.
-  function TagQuestions({ onShowAllTags }) {
+  // Quick round: 60 seconds of answers for points. A pick scores 100, "about
+  // the same" 50, plus up to 50 for answering fast (within QUICK_COMBO_MS of
+  // the card showing). Quick picks in a row build a combo, and the combo's
+  // tier multiplies the points; a tie, a slow pick or a skip breaks it.
+  // Answers count exactly like any other. Each board (performer matchups,
+  // tag matchups, tag questions) keeps its own high score in this browser.
+  const QUICK_ROUND_MS = 60000;
+  const QUICK_COMBO_MS = 4000;
+  const QUICK_TIERS = [
+    { at: 10, mult: 4, label: "⚡ Unstoppable" },
+    { at: 6, mult: 3, label: "🔥 On fire" },
+    { at: 3, mult: 2, label: "🔥 Hot" },
+  ];
+  function quickTier(combo) {
+    return QUICK_TIERS.find((tier) => combo >= tier.at) || { at: 0, mult: 1, label: "" };
+  }
+  // One answer: `elapsed` ms since the card showed, `decisive` a pick (not
+  // a tie or a skip), `counted` an answer at all (a skip is not). Pure.
+  function quickRoundAfter(round, { elapsed, decisive, counted = true }) {
+    const quick = elapsed <= QUICK_COMBO_MS;
+    const combo = quick && decisive ? round.combo + 1 : 0;
+    const tier = quickTier(combo);
+    const base = !counted ? 0 : decisive ? 100 : 50;
+    const speed = counted && quick ? Math.round(50 * (1 - elapsed / QUICK_COMBO_MS)) : 0;
+    const gained = (base + speed) * tier.mult;
+    return {
+      ...round, answers: round.answers + (counted ? 1 : 0), combo, best: Math.max(round.best, combo),
+      score: round.score + gained, gained, tierUp: tier.mult > quickTier(round.combo).mult ? tier : null,
+    };
+  }
+  const QUICK_BEST_KEY = "stash-curator:quick-best:v1";
+  function quickBest(board) {
+    try { return Number(JSON.parse(localStorage.getItem(QUICK_BEST_KEY) || "{}")[board]) || 0; } catch (_) { return 0; }
+  }
+  function rememberQuickBest(board, score) {
+    try {
+      const all = JSON.parse(localStorage.getItem(QUICK_BEST_KEY) || "{}");
+      all[board] = score;
+      localStorage.setItem(QUICK_BEST_KEY, JSON.stringify(all));
+    } catch (_) { /* Storage may be unavailable: the high score lasts this visit. */ }
+  }
+  function useQuickRound(board) {
+    const [round, setRoundState] = React.useState(null);
+    const [result, setResult] = React.useState(null);
+    const [now, setNow] = React.useState(Date.now());
+    const roundRef = React.useRef(null);
+    const shownAt = React.useRef(0);
+    const setRound = (next) => { roundRef.current = next; setRoundState(next); };
+    const finish = () => {
+      const done = roundRef.current;
+      if (!done) return;
+      setRound(null);
+      const previous = quickBest(board);
+      const record = done.score > previous && done.score > 0;
+      if (record) rememberQuickBest(board, done.score);
+      setResult({ ...done, previous, record, seconds: Math.round((Math.min(Date.now(), done.endsAt) - done.startedAt) / 1000) });
+    };
+    React.useEffect(() => {
+      if (!round) return undefined;
+      const timer = setInterval(() => {
+        setNow(Date.now());
+        if (Date.now() >= roundRef.current?.endsAt) finish();
+      }, 200);
+      return () => clearInterval(timer);
+    }, [round?.startedAt]);
+    return {
+      round, result, now,
+      active: () => !!roundRef.current,
+      start: () => {
+        const at = Date.now();
+        shownAt.current = at;
+        setResult(null);
+        setRound({ startedAt: at, endsAt: at + QUICK_ROUND_MS, answers: 0, combo: 0, best: 0, score: 0, gained: 0, tierUp: null, high: quickBest(board) });
+      },
+      shown: () => { shownAt.current = Date.now(); },
+      answer: ({ decisive, counted = true }) => {
+        const current = roundRef.current;
+        if (!current) return null;
+        const next = quickRoundAfter(current, { elapsed: Date.now() - shownAt.current, decisive, counted });
+        setRound(next);
+        return next;
+      },
+      stop: finish,
+      clear: () => setResult(null),
+    };
+  }
+  // The bar while a round runs: the score (with what the last answer
+  // gained floating up), time left (draining along the bottom), the combo and
+  // its tier (announced as it is reached), and your best so far.
+  function QuickRoundBar({ quick }) {
+    const { round, now } = quick;
+    const left = Math.max(0, round.endsAt - now);
+    const tier = quickTier(round.combo);
+    return React.createElement("div", { className: `curator-matchup-run curator-quick-bar is-tier-${tier.mult}`, role: "status" },
+      React.createElement("span", { className: "curator-run-main" },
+        "⚡ ", React.createElement("strong", { className: "curator-quick-points" }, round.score.toLocaleString()), " pts · ",
+        React.createElement("strong", { className: "curator-quick-clock" }, `0:${String(Math.ceil(left / 1000)).padStart(2, "0")}`),
+        round.gained > 0 && React.createElement("span", { key: `g${round.answers}`, className: "curator-quick-gain", "aria-hidden": "true" }, `+${round.gained}`)),
+      React.createElement("span", { className: "curator-run-detail" },
+        `${round.answers} ${round.answers === 1 ? "answer" : "answers"}`,
+        round.combo >= 2 && " · ",
+        round.combo >= 2 && React.createElement("span", { key: round.combo, className: "curator-placement-streak" }, `combo ×${round.combo}`),
+        tier.mult > 1 && React.createElement("span", { className: "curator-quick-tier" }, ` · ${tier.label} ×${tier.mult}`),
+        round.high > 0 && ` · best ${round.high.toLocaleString()}`),
+      React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: quick.stop }, "Stop"),
+      round.tierUp && React.createElement("span", { key: `t${round.answers}`, className: "curator-quick-callout", "aria-hidden": "true" }, `${round.tierUp.label}! ×${round.tierUp.mult}`),
+      React.createElement("span", { className: "curator-quick-time", "aria-hidden": "true", style: { transform: `scaleX(${left / QUICK_ROUND_MS})` } }));
+  }
+  // The end of a round: the score, a new high score if it is one, answers
+  // and best combo, another round.
+  function QuickRoundResult({ quick, onAgain, what }) {
+    const { result } = quick;
+    const pieces = React.useMemo(() => (matchupReducedMotion() ? [] : [
+      ...confettiBurst(result.record ? 90 : 40, "center", 560),
+      ...(result.record ? [...confettiBurst(40, "left", 520), ...confettiBurst(40, "right", 520)] : []),
+    ]), [result.startedAt]);
+    const line = `${result.answers} ${what} in ${result.seconds} seconds${result.best >= 2 ? `, best combo ×${result.best}` : ""}.`;
+    return React.createElement("section", { className: `curator-placement-done is-up curator-quick-done${result.record ? " is-record" : ""}`, role: "status", "aria-live": "polite" },
+      React.createElement("div", { className: "curator-confetti", "aria-hidden": "true" }, pieces.map((piece) => React.createElement("span", { key: piece.key, className: piece.className, style: piece.style }))),
+      React.createElement("div", { className: "curator-quick-score" }, React.createElement("strong", null, result.score.toLocaleString()), React.createElement("small", null, "points")),
+      React.createElement("div", { className: "curator-placement-text" },
+        React.createElement("strong", null, result.record ? "🏆 New high score!" : result.seconds >= QUICK_ROUND_MS / 1000 ? "⚡ Time!" : "⚡ Round over"),
+        React.createElement("span", null, line),
+        React.createElement("small", null, result.record
+          ? (result.previous ? `Your best was ${result.previous.toLocaleString()}.` : "Your first high score on this board.")
+          : `Your best is ${result.previous.toLocaleString()}. Every answer counts like any other.`)),
+      React.createElement("div", { className: "curator-placement-actions" },
+        React.createElement(Button, { size: "sm", variant: "primary", onClick: onAgain }, "⚡ Another round"),
+        React.createElement(Button, { size: "sm", variant: "link", onClick: quick.clear }, "Done")));
+  }
+
+  // quickMode: a quick round, each question answered in one tap: less of
+  // it (←), more of it (→) or skip (S).
+  function TagQuestions({ onShowAllTags, quickMode = false }) {
+    const quick = useQuickRound("tag-questions");
     const [items, setItems] = React.useState(null);
     const [index, setIndex] = React.useState(0);
     const [choice, setChoice] = React.useState(null);
@@ -2504,11 +2666,52 @@
       advance(item);
       if (pending >= TAG_QUESTION_REBUILD_EVERY) rebuild().catch(() => {});
     }
-    function skip(item) {
+    // `unsure` (a quick round's Don't know): skipped, and the combo stays.
+    function skip(item, unsure = false) {
       if (leaving) return;
+      if (quickMode && !unsure) quick.answer({ decisive: false, counted: false });
       rememberTagQuestionSkip(item.tag_id);
       advance(item);
     }
+    // One tap in a quick round: answered at once, like "Yes" for a guess.
+    function quickAnswer(item, value) {
+      if (leaving || !quick.active()) return;
+      submitTagPreference(item.tag_id, { value, blocked: false });
+      announcePageChat({ kind: "tag", name: item.name, value, blocked: false, inferred: item.inferred_value });
+      setAnswered((count) => count + 1);
+      const pending = unapplied + 1;
+      setUnapplied(pending);
+      quick.answer({ decisive: true });
+      advance(item);
+      if (pending >= TAG_QUESTION_REBUILD_EVERY) rebuild().catch(() => {});
+    }
+    React.useEffect(() => { quick.shown(); }, [index]);
+    const quickKeys = React.useRef(null);
+    quickKeys.current = { quickAnswer, skip, item: items?.[index], quick };
+    React.useEffect(() => {
+      if (!quickMode) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        const { quickAnswer: answerNow, skip: skipNow, item: current, quick: round } = quickKeys.current;
+        const typed = event.key;
+        let action = null;
+        if (round.round && current) {
+          action = { ArrowLeft: () => answerNow(current, -TAG_QUESTION_GUESS_VALUE.like), ArrowRight: () => answerNow(current, TAG_QUESTION_GUESS_VALUE.like), ArrowUp: () => skipNow(current, true), s: () => skipNow(current), S: () => skipNow(current), Escape: round.stop }[typed];
+        } else if (typed === "Enter") {
+          action = round.start;
+        } else if (typed === "Escape" && round.result) {
+          action = round.clear;
+        }
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [quickMode]);
     async function applyNow() {
       setApplying(true);
       setNotice("");
@@ -2542,7 +2745,13 @@
         React.createElement("span", { className: "curator-sweep", "aria-hidden": "true" })),
       !error && items.length === 0 && React.createElement("div", { className: "alert alert-info" },
         "No questions right now. Every tag in your current recommendations is either answered, skipped, or too rare to matter. Tag sentiment lists all tags."),
-      item && React.createElement(
+      quickMode && quick.round && React.createElement(QuickRoundBar, { quick }),
+      quickMode && quick.result && React.createElement(QuickRoundResult, { quick, onAgain: quick.start, what: quick.result.answers === 1 ? "answer" : "answers" }),
+      quickMode && !quick.round && !quick.result && item && React.createElement("section", { className: "curator-mode-setup is-quick", "aria-label": "Quick round" },
+        React.createElement("header", null, React.createElement("h3", null, "⚡ Quick round")),
+        React.createElement("p", { className: "curator-mode-setup-lead" }, `60 seconds of tag questions, one tap each: less of it (←), more of it (→), don't know (↑, keeps your combo) or skip (S). An answer within ${QUICK_COMBO_MS / 1000} seconds builds your combo. Every answer counts like any other.`),
+        React.createElement("div", { className: "curator-mode-setup-actions" }, React.createElement(Button, { size: "sm", variant: "primary", onClick: quick.start }, "Start: 60 seconds"))),
+      item && (!quickMode || quick.round) && React.createElement(
         "section",
         { key: item.tag_id, className: `curator-tag-question${leaving ? " is-leaving" : ""}`, "aria-labelledby": `curator-tag-question-${item.tag_id}` },
         React.createElement("div", { className: "curator-tag-question-head" },
@@ -2552,7 +2761,14 @@
         React.createElement("h3", { id: `curator-tag-question-${item.tag_id}` }, tagQuestionHeading(item)),
         React.createElement("p", { className: "curator-tag-question-reason" }, tagQuestionReason(item)),
         React.createElement(TagQuestionMedia, { item }),
-        React.createElement(
+        quickMode ? React.createElement(
+          "div",
+          { className: "curator-curate-actions curator-quick-answers" },
+          React.createElement(Button, { variant: "outline-danger", onClick: () => quickAnswer(item, -TAG_QUESTION_GUESS_VALUE.like) }, "👎 Less of it ", React.createElement("kbd", { className: "curator-matchup-key" }, "←")),
+          React.createElement(Button, { variant: "outline-success", onClick: () => quickAnswer(item, TAG_QUESTION_GUESS_VALUE.like) }, "👍 More of it ", React.createElement("kbd", { className: "curator-matchup-key" }, "→")),
+          React.createElement(Button, { variant: "secondary", onClick: () => skip(item, true), title: "Not sure: next question, and your combo stays" }, "🤷 Don't know ", React.createElement("kbd", { className: "curator-matchup-key" }, "↑")),
+          React.createElement(Button, { variant: "secondary", onClick: () => skip(item) }, "Skip ", React.createElement("kbd", { className: "curator-matchup-key" }, "S"))
+        ) : React.createElement(
           "div",
           { className: "curator-tag-question-answer" },
           React.createElement(TagSentimentControl, {
@@ -2571,7 +2787,7 @@
             ? `Never hides scenes tagged ${item.name} from recommendations.`
             : `Curator's view of ${estimateText(item.name, estimateTagAnswer(
               { value: item.inferred_value, support: item.support, direct: null, inherited: item.inherited_value ?? null }, choice.value))}.`),
-        React.createElement(
+        !quickMode && React.createElement(
           "div",
           { className: "curator-curate-actions" },
           item.guess && React.createElement(Button, {
@@ -2776,13 +2992,4050 @@
       React.createElement(
         "div",
         { className: "btn-group curator-tag-question-modes", role: "group", "aria-label": "Tag questions mode" },
-        [["new", "New questions"], ["review", "Review my answers"]].map(([value, label]) => React.createElement(Button, {
+        [["new", "New questions"], ["quick", "⚡ Quick round"], ["review", "Review my answers"]].map(([value, label]) => React.createElement(Button, {
           key: value, size: "sm", variant: mode === value ? "primary" : "secondary", "aria-pressed": mode === value, onClick: () => setMode(value),
         }, label))
       ),
       mode === "review"
         ? React.createElement(AnswerReview, { onShowAllTags })
-        : React.createElement(TagQuestions, { onShowAllTags })
+        : React.createElement(TagQuestions, { key: mode, onShowAllTags, quickMode: mode === "quick" })
+    );
+  }
+
+  // Performer matchups: two performers Curator is unsure about, each with
+  // example clips from For You, and "who would you rather watch?". Pairs come
+  // from get_performer_matchups. A ladder of every performer answered so far
+  // sits beside the question: the pair's portraits lift out of it into the
+  // cards, and after a pick fly back to their new rungs once it re-sorts.
+  // The ladder moves at once (answers reach the performer prior straight
+  // away); the full model update runs in the background when you leave.
+  const MATCHUP_TOP_UP_AT = 3;
+  const MATCHUP_FLY_MS = 650;
+  const MATCHUP_SETTLE_MS = 650;
+  // A quick round moves faster: a short look at the result, quick flights.
+  const QUICK_FLY_MS = 300;
+  const QUICK_SETTLE_MS = 200;
+  const MATCHUP_LADDER_KEY = "curator.matchupLadder";
+  // Each kind remembers its own ladder view (performers keep the old key).
+  function matchupLadderKey(kind) {
+    return kind === MATCHUP_KINDS.tags ? `${MATCHUP_LADDER_KEY}.tags` : MATCHUP_LADDER_KEY;
+  }
+  // What a matchup page asks about. The page works in performer_id terms;
+  // tag matchups (a pilot) map their tag_id onto it at the edge, here, and
+  // carry each tag's still (tags have no pictures of their own).
+  const matchupTagStills = new Map();
+  const matchupTagMotion = new Map();
+  // A rung below the "not for me" line that the picks have not settled yet.
+  function tagLineUnsure(rung) {
+    return Boolean(rung && rung.below_line && Number(rung.below_sure ?? 1) < 0.5);
+  }
+
+  function asMatchupShape(value) {
+    if (Array.isArray(value)) return value.map(asMatchupShape);
+    if (!value || typeof value !== "object") return value;
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key === "tag_id" ? "performer_id" : key] = asMatchupShape(item);
+    if (out.performer_id != null && out.portrait) matchupTagStills.set(String(out.performer_id), out.portrait);
+    if (out.performer_id != null && out.portrait_motion) matchupTagMotion.set(String(out.performer_id), out.portrait_motion);
+    return out;
+  }
+  const tagOperation = (args) => operation(args).then(asMatchupShape);
+  // A tag or performer asked for by name ("Match up…"), sent with the next
+  // fetch only.
+  let matchupFocus = "";
+
+  // How well a tag name matches what was typed: whole name, then start of
+  // the name, start of a word, anywhere, every word somewhere, and last the
+  // letters in order ("bmn" finds Black Man). Null when it doesn't match.
+  function fuzzyTagScore(name, query) {
+    const n = name.toLowerCase();
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    if (n === q) return 1000;
+    if (n.startsWith(q)) return 800 - n.length;
+    if (n.split(/[\s/()-]+/).some((word) => word.startsWith(q))) return 600 - n.length;
+    if (n.includes(q)) return 400 - n.length;
+    const words = q.split(/\s+/).filter(Boolean);
+    if (words.length > 1 && words.every((word) => n.includes(word))) return 300 - n.length;
+    let at = -1;
+    let gaps = 0;
+    for (const ch of q.replace(/\s+/g, "")) {
+      const next = n.indexOf(ch, at + 1);
+      if (next < 0) return null;
+      if (at >= 0) gaps += next - at - 1;
+      at = next;
+    }
+    return 200 - gaps - n.length / 10;
+  }
+
+  // Match up…: type a tag or performer, pick from the list, and the current
+  // pair is replaced by one with it.
+  // `source` (optional): what to search instead of the page's own kind,
+  // as { load, label, plural } (see STASH_PICKERS).
+  function MatchupAskBox({ onAsk, skipped, source = null, label = null }) {
+    const pageKind = React.useContext(MatchupKindContext);
+    // `label`: what the box asks for here, in place of the page's own.
+    const kind = source ? { askOptions: source.load, askLabel: source.label, plural: source.plural }
+      : label ? { ...pageKind, askLabel: label } : pageKind;
+    const [tags, setTags] = React.useState(null);
+    const [query, setQuery] = React.useState("");
+    const [open, setOpen] = React.useState(false);
+    const [active, setActive] = React.useState(0);
+    const [note, setNote] = React.useState("");
+    const [asking, setAsking] = React.useState(false);
+    React.useEffect(() => {
+      let current = true;
+      kind.askOptions()
+        .then((options) => { if (current) setTags(options); })
+        .catch(() => { if (current) setTags([]); });
+      return () => { current = false; };
+    }, [kind.askOptions]);
+    const off = new Set((skipped || []).map((tag) => String(tag.performer_id)));
+    const matches = React.useMemo(() => {
+      if (!tags || !query.trim()) return [];
+      return tags
+        .map((tag) => ({ tag, score: fuzzyTagScore(tag.name, query) }))
+        .filter((item) => item.score !== null)
+        .sort((a, b) => b.score - a.score || b.tag.scenes - a.tag.scenes)
+        .slice(0, 10)
+        .map((item) => item.tag);
+    }, [tags, query]);
+    async function choose(tag) {
+      if (!tag || asking) return;
+      setQuery("");
+      setOpen(false);
+      setAsking(true);
+      setNote(`Finding a matchup for ${tag.name}…`);
+      try {
+        setNote((await onAsk(tag)) || "");
+      } finally {
+        setAsking(false);
+      }
+    }
+    function onKeyDown(event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setOpen(true);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setActive((index) => (matches.length ? (index + step + matches.length) % matches.length : 0));
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        choose(matches[Math.min(active, matches.length - 1)]);
+      } else if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    const listId = `curator-${kind.plural}-ask-options`;
+    const shown = open && matches.length > 0;
+    return React.createElement(
+      "div",
+      { className: "curator-tag-ask" },
+      React.createElement("input", {
+        className: "form-control form-control-sm",
+        type: "search",
+        role: "combobox",
+        "aria-label": kind.askLabel,
+        "aria-expanded": shown,
+        "aria-controls": listId,
+        "aria-autocomplete": "list",
+        "aria-activedescendant": shown ? `${listId}-${active}` : undefined,
+        placeholder: tags ? `${kind.askLabel}…` : `Loading ${kind.plural}…`,
+        disabled: asking,
+        value: query,
+        onChange: (event) => { setQuery(event.target.value); setActive(0); setOpen(true); setNote(""); },
+        onFocus: () => setOpen(true),
+        onBlur: () => setOpen(false),
+        onKeyDown,
+      }),
+      shown && React.createElement(
+        "ul",
+        { id: listId, className: "curator-tag-ask-options", role: "listbox" },
+        matches.map((tag, index) => React.createElement(
+          "li",
+          {
+            key: tag.id, id: `${listId}-${index}`, role: "option", "aria-selected": index === active,
+            className: index === active ? "is-active" : "",
+            onMouseDown: (event) => { event.preventDefault(); choose(tag); },
+            onMouseEnter: () => setActive(index),
+          },
+          React.createElement("span", null, tag.name),
+          React.createElement("small", null, [tag.person ? "person" : "", `${tag.scenes} scenes`, off.has(tag.id) ? "you don't care" : ""].filter(Boolean).join(" · "))
+        ))
+      ),
+      note && React.createElement("small", { className: "curator-tag-ask-note", role: "status" }, note)
+    );
+  }
+
+  const MATCHUP_KINDS = {
+    performers: {
+      activity: "performer-matchups",
+      plural: "performers",
+      ladderLabel: "Your performer ladder",
+      ladderNote: "Performers you've answered about, best liked first.",
+      question: "who would you rather watch?",
+      heading: (pair) => `${pair.left.name} or ${pair.right.name}: who would you rather watch?`,
+      none: "No matchups right now. Curator has a clear enough view of every performer in your current recommendations.",
+      chat: true,
+      appliesToModel: true,
+      get: (exclude, only = null) => {
+        const focus = matchupFocus;
+        matchupFocus = "";
+        return operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: exclude, ...(focus ? { focus_performer_id: focus } : {}), ...(only ? { only_performer_ids: only } : {}) });
+      },
+      submit: (left, right, outcome) => operation({ operation: "submit_performer_matchup", left_performer_id: left, right_performer_id: right, outcome }),
+      undo: (matchupId) => operation(matchupId == null ? { operation: "undo_performer_matchup" } : { operation: "undo_performer_matchup", matchup_id: matchupId }),
+      list: (limit) => operation({ operation: "list_performer_matchups", limit }),
+      portrait: (id) => `/performer/${id}/image`,
+      motion: () => "",
+      href: (id) => `/performers/${id}`,
+      fallbackName: (id) => `Performer ${id}`,
+      sideLine: (side) => matchupSideLine(side),
+      askLabel: "Pick a climber",
+      // One step of a placement run: this performer against the first of
+      // `opponents` both have scenes of their own against.
+      place: (id, opponents, rotation = 0) => operation({ operation: "get_performer_matchups", limit: 1, place_performer_id: id, opponent_ids: opponents, example_rotation: rotation }),
+      // Every performer in the library, by name.
+      askOptions: () => stashQuery("query { findPerformers(filter: { per_page: -1 }) { performers { id name scene_count } } }", {})
+        .then((data) => data.findPerformers.performers.map((performer) => ({ id: String(performer.id), name: performer.name || "", scenes: Number(performer.scene_count) || 0 }))),
+      noPair: (name) => `No matchup for ${name} right now: it needs scenes without the other performer. Here's another pair.`,
+    },
+    tags: {
+      activity: "tag-matchups",
+      plural: "tags",
+      ladderLabel: "Your tag ladder",
+      ladderNote: "Tags you've answered about, best liked first. Below the red line: not for me.",
+      question: "which one draws you more?",
+      heading: (pair) => `${pair.left.name} or ${pair.right.name}: which one draws you more?`,
+      none: "No tag matchups right now. Every tag that shapes your recommendations is placed on your ladder.",
+      chat: true,
+      appliesToModel: false,
+      get: (exclude, only = null, pairing = {}) => {
+        const focus = matchupFocus;
+        matchupFocus = "";
+        return tagOperation({ operation: "get_tag_matchups", limit: 5, exclude_tag_ids: exclude, ...(focus ? { focus_tag_id: focus } : {}), ...pairing });
+      },
+      submit: (left, right, outcome) => tagOperation({ operation: "submit_tag_matchup", left_tag_id: left, right_tag_id: right, outcome }),
+      undo: (matchupId) => tagOperation(matchupId == null ? { operation: "undo_tag_matchup" } : { operation: "undo_tag_matchup", matchup_id: matchupId }),
+      list: (limit) => tagOperation({ operation: "list_tag_matchups", limit }),
+      portrait: (id) => matchupTagStills.get(String(id)) || "",
+      motion: (id) => matchupTagMotion.get(String(id)) || "",
+      href: (id) => `/tags/${id}`,
+      fallbackName: (id) => `Tag ${id}`,
+      askLabel: "Match up a tag",
+      // The tags that shape your picks, from your taste profile.
+      askOptions: () => operation({ operation: "get_taste_profile" })
+        .then((result) => (result.items || [])
+          .filter((item) => item.role === "content" || item.role === "performer_attribute")
+          .map((item) => ({ id: String(item.tag_id), name: item.name, scenes: Number(item.scene_count) || 0, person: item.role === "performer_attribute" || !!item.describes_performer }))),
+      noPair: (name) => `No matchup for ${name} right now: it needs enough scenes without the other tag. Here's another pair.`,
+      sideLine: (side, other) => {
+        const picks = Number(side.pool_scenes) || 0;
+        const own = Number(side.own_scenes) || 0;
+        const category = String(side.category || "").split("/").pop();
+        return `${category ? `${category} · ` : ""}${picks ? `in ${picks} of your top ${TAG_MATCHUP_POOL} picks` : `${(Number(side.library_scenes) || 0).toLocaleString()} scenes in your library`} · clips from its ${own.toLocaleString()} scenes without ${other?.name || "the other"}`;
+      },
+    },
+  };
+  const MatchupKindContext = React.createContext(MATCHUP_KINDS.performers);
+  // core tagMatchupPoolSize: the For You picks a tag's reach is counted in.
+  const TAG_MATCHUP_POOL = 300;
+  const LADDER_GEOMETRY = {
+    rail: { unit: 46, gap: 22, reach: 3, portrait: { x: 40, y: 3, w: 30, h: 40 } },
+    strip: { unit: 56, gap: 28, reach: 2, portrait: { x: 9, y: 4, w: 38, h: 50 } },
+  };
+  // Matchup answers by performer, for "Why this?": loaded once per page
+  // visit and dropped whenever an answer is added or removed.
+  let matchupAnswerCache = {};
+  function matchupAnswersByPerformer(kind = MATCHUP_KINDS.performers) {
+    if (!matchupAnswerCache[kind.activity]) {
+      matchupAnswerCache[kind.activity] = kind.list(1000)
+        .then((result) => {
+          const byPerformer = {};
+          const entry = (id) => (byPerformer[id] ||= { won: [], lost: [], even: [] });
+          for (const item of result.items || []) {
+            if (item.outcome === "tie") {
+              entry(item.left.performer_id).even.push(item.right.name);
+              entry(item.right.performer_id).even.push(item.left.name);
+              continue;
+            }
+            const [winner, loser] = item.outcome === "left" ? [item.left, item.right] : [item.right, item.left];
+            entry(winner.performer_id).won.push(loser.name);
+            entry(loser.performer_id).lost.push(winner.name);
+          }
+          return byPerformer;
+        })
+        .catch(() => { delete matchupAnswerCache[kind.activity]; return {}; });
+    }
+    return matchupAnswerCache[kind.activity];
+  }
+  function forgetMatchupAnswers() { matchupAnswerCache = {}; }
+  function namesList(names) {
+    const unique = [...new Set(names)];
+    if (unique.length <= 2) return unique.join(" and ");
+    return `${unique.slice(0, 2).join(", ")} and ${unique.length - 2} more`;
+  }
+  function matchupNote(entry) {
+    if (!entry) return "";
+    const parts = [];
+    if (entry.won.length) parts.push(`picked over ${namesList(entry.won)}`);
+    if (entry.lost.length) parts.push(`lost to ${namesList(entry.lost)}`);
+    if (entry.even.length) parts.push(`about the same as ${namesList(entry.even)}`);
+    return parts.length ? `In your matchups: ${parts.join(" · ")}` : "";
+  }
+  function MatchupEvidenceNote({ performerId }) {
+    const [byPerformer, setByPerformer] = React.useState(null);
+    React.useEffect(() => {
+      let current = true;
+      matchupAnswersByPerformer().then((value) => { if (current) setByPerformer(value); });
+      return () => { current = false; };
+    }, [performerId]);
+    const note = byPerformer ? matchupNote(byPerformer[performerId]) : "";
+    return note ? React.createElement("small", { className: "curator-evidence-matchups" }, note) : null;
+  }
+
+  const matchupReducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  // Rung positions along the rail (rows) or the phone strip (columns). The
+  // window view keeps the pair's rungs and `reach` neighbours each side; the
+  // rest fold into "n more" gaps. Computed, not measured, so a portrait can
+  // fly to a rung while the rows are still sliding there.
+  function ladderLayout(ladder, pairIds, axis, mode, reach = LADDER_GEOMETRY[axis].reach) {
+    const g = LADDER_GEOMETRY[axis];
+    const rank = {};
+    ladder.forEach((rung, i) => { rank[rung.performer_id] = i; });
+    const pos = {};
+    const shown = {};
+    const gaps = [];
+    if (axis === "rail" && mode === "whole") {
+      ladder.forEach((rung, i) => { pos[rung.performer_id] = i * g.unit; shown[rung.performer_id] = true; });
+      return { pos, shown, gaps, size: ladder.length * g.unit, rank };
+    }
+    const anchors = pairIds.map((id) => rank[id]).filter((i) => i != null);
+    const visible = (i) => anchors.some((a) => Math.abs(i - a) <= reach);
+    let at = 0;
+    let hidden = 0;
+    ladder.forEach((rung, i) => {
+      const id = rung.performer_id;
+      if (visible(i)) {
+        if (hidden) { gaps.push({ at, hidden, last: i - 1 }); at += g.gap; }
+        pos[id] = at; shown[id] = true; at += g.unit; hidden = 0;
+      } else {
+        pos[id] = at; shown[id] = false; hidden += 1;
+      }
+    });
+    if (hidden) { gaps.push({ at, hidden, last: ladder.length - 1 }); at += g.gap; }
+    return { pos, shown, gaps, size: at, rank };
+  }
+
+  // The most neighbours per side (up to the axis default) that keep both
+  // of the pair's neighbourhoods in a rail `height` px tall.
+  function fittedReach(height) {
+    const g = LADDER_GEOMETRY.rail;
+    if (!height) return g.reach;
+    const rows = Math.floor((height - 3 * g.gap) / g.unit);
+    return Math.max(0, Math.min(g.reach, Math.floor((rows / 2 - 1) / 2)));
+  }
+
+  // The server ladder holds answered performers; a pair's newcomers are
+  // slotted in by their current value so they lift out of a rung too.
+  function ladderWithPair(ladder, pair) {
+    if (!pair) return ladder;
+    const out = ladder.slice();
+    for (const side of [pair.left, pair.right]) {
+      if (out.some((rung) => rung.performer_id === side.performer_id)) continue;
+      const value = Number(side.value) || 0;
+      const at = out.findIndex((rung) => rung.value < value);
+      const rung = { performer_id: side.performer_id, name: side.name, value, answers: Number(side.answers) || 0 };
+      if (at < 0) out.push(rung); else out.splice(at, 0, rung);
+    }
+    return out;
+  }
+
+  // Placement runs: one performer against the ladder as it stood when the
+  // run started (`order`, best first, without them). Their place is an index
+  // p into `order` (above order[p]) known to lie in [lo, hi]. A run climbs
+  // from where they are: the one just above, then 2, 4, 8 places up while
+  // they keep winning; a first loss checks downward the same way. Once a
+  // win and a loss bracket them it halves the gap. So every pick is against
+  // a neighbour, each win shows on the ladder at once, and a performer
+  // already in the right place is done in two picks. Someone not on the
+  // ladder yet starts in the middle.
+  function placementRun(performer, ladder, queue = []) {
+    const order = ladder.map((rung) => rung.performer_id).filter((id) => id !== performer.id);
+    const start = ladder.findIndex((rung) => rung.performer_id === performer.id);
+    const names = {};
+    for (const rung of ladder) names[rung.performer_id] = rung.name;
+    const mode = start < 0 ? "halve" : start === 0 ? "down" : "up";
+    return { id: performer.id, name: performer.name, order, names, lo: 0, hi: order.length, picks: 0, streak: 0, skipped: [], start, mode, step: 0, queue };
+  }
+  // The index to ask about next, or -1 when the place is found.
+  function placementTarget(run) {
+    if (run.lo >= run.hi) return -1;
+    const clamp = (at) => Math.max(run.lo, Math.min(run.hi - 1, at));
+    if (run.mode === "up") return clamp(run.start - 2 ** run.step);
+    if (run.mode === "down") return clamp(Math.max(run.start, 0) + 2 ** run.step - 1);
+    return Math.floor((run.lo + run.hi) / 2);
+  }
+  // Who to ask next, best first: the target, then its neighbours inside what
+  // is still open, never one skipped in this run. Empty when the place is found.
+  function placementOpponents(run, cap = 12) {
+    const out = [];
+    const target = placementTarget(run);
+    if (target < 0) return out;
+    for (let step = 0; out.length < cap && (target - step >= run.lo || target + step < run.hi); step += 1) {
+      for (const at of step ? [target - step, target + step] : [target]) {
+        if (at >= run.lo && at < run.hi && !run.skipped.includes(run.order[at])) out.push(run.order[at]);
+      }
+    }
+    return out.slice(0, cap);
+  }
+  // The run after one answer: `won` for the placed performer, `lost`, or `tie`.
+  function placementAfter(run, opponentId, result) {
+    const at = run.order.indexOf(opponentId);
+    if (at < 0) return run;
+    const next = { ...run, picks: run.picks + 1, streak: result === "won" ? (run.streak || 0) + 1 : 0 };
+    if (result === "tie") {
+      next.lo = at;
+      next.hi = at;
+      return next;
+    }
+    if (result === "won") {
+      next.hi = Math.min(run.hi, at);
+      if (run.mode === "up") next.step = run.step + 1;
+      else next.mode = "halve";
+    } else {
+      next.lo = Math.max(run.lo, at + 1);
+      if (run.mode === "down") next.step = run.step + 1;
+      else if (run.mode === "up") Object.assign(next, run.step === 0 ? { mode: "down", step: 0 } : { mode: "halve" });
+    }
+    return next;
+  }
+  // Where a finished run left them, from their place on the ladder now
+  // (which follows your answers) and who is right below.
+  function placementSummary(run, ladderNow) {
+    const now = ladderNow.findIndex((rung) => rung.performer_id === run.id);
+    if (now < 0) return { now, text: `${run.name} isn't on your ladder yet.` };
+    const below = ladderNow[now + 1]?.name;
+    const where = below ? `, just above ${below}` : ", at the bottom";
+    if (run.start === now) return { now, text: `${run.name} stays at #${now + 1}${where}: your picks agree with their place.` };
+    if (run.start < 0) return { now, text: `${run.name} is now #${now + 1} on your ladder${where}.` };
+    return { now, text: now < run.start
+      ? `${run.name} climbed from #${run.start + 1} to #${now + 1}${where}.`
+      : `${run.name} moved down from #${run.start + 1} to #${now + 1}${where}.` };
+  }
+  // Who to place next: performers low on the ladder that something says
+  // belong higher (a Stash favourite or high rating, or a lot of scenes in
+  // your library), the lower the more so. Best first, one reason each.
+  function climbSuggestions(ladder, exclude = new Set(), limit = 4) {
+    const n = ladder.length;
+    if (n < 4) return [];
+    const counts = ladder.map((rung) => Number(rung.library_scenes) || 0).sort((a, b) => b - a);
+    const many = Math.max(10, counts[Math.floor(n / 10)] || 0);
+    const out = [];
+    ladder.forEach((rung, i) => {
+      const depth = i / (n - 1);
+      // Low on the ladder, and not placed by your answers yet.
+      if (depth < 0.4 || exclude.has(rung.performer_id) || (Number(rung.answers) || 0) >= MATCHUP_PLACED_ANSWERS) return;
+      const place = `#${i + 1}`;
+      const scenes = Number(rung.library_scenes) || 0;
+      const reasons = [];
+      if (rung.favorite) reasons.push({ score: 3 * depth, text: `Favourite, at ${place}` });
+      if (rung.rating100 != null && rung.rating100 >= 80) reasons.push({ score: (rung.rating100 / 40) * depth, text: `Rated ${rung.rating100}, at ${place}` });
+      if (scenes >= many) reasons.push({ score: 2 * depth, text: `${scenes} scenes, at ${place}` });
+      if (!reasons.length) return;
+      const best = reasons.sort((a, b) => b.score - a.score)[0];
+      out.push({ performer_id: rung.performer_id, name: rung.name, score: best.score, reason: best.text });
+    });
+    return out.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  // Ladder performers whose place disagrees most with their Stash rating or
+  // favourite flag, biggest gap first.
+  function stashDisagreements(ladder) {
+    return ladder.filter((rung) => rung.disagrees)
+      .sort((a, b) => Math.abs(Number(b.stash_gap) || 0) - Math.abs(Number(a.stash_gap) || 0));
+  }
+  function stashMarkText(rung) {
+    const parts = [];
+    if (rung.favorite) parts.push("♥");
+    if (rung.rating100 != null) parts.push(`★${rung.rating100}`);
+    return parts.join(" ");
+  }
+
+  // The "Who" filter for performer matchups: which performers a mode may
+  // ask about, as a set of ladder ids (null for everyone).
+  const MATCHUP_POOLS = [
+    { value: "all", label: "Everyone" },
+    { value: "favourites", label: "Favourites" },
+    { value: "others", label: "Not favourites" },
+    { value: "rated", label: "Rated in Stash" },
+  ];
+  const MATCHUP_POOL_KEY = "stash-curator:matchup-pool:v2";
+  const TAG_PAIRING_KEY = "stash-curator:tag-pairing:v1";
+  // Request arguments for a tag pairing mode (see get_tag_matchups).
+  function tagPairingArgs(mode) {
+    if (!mode) return {};
+    if (mode.pairing === "group" && mode.group) return mode.group.kind === "category" ? { group_category: mode.group.id } : { group_tag_id: mode.group.id };
+    return mode.pairing === "related" ? { pairing: "related" } : {};
+  }
+  // Gender as Stash records it; performers without one set don't match.
+  const MATCHUP_GENDERS = [
+    { value: null, label: "Any gender" },
+    { value: "FEMALE", label: "Women" },
+    { value: "MALE", label: "Men" },
+    { value: "TRANSGENDER_FEMALE", label: "Trans women" },
+    { value: "TRANSGENDER_MALE", label: "Trans men" },
+    { value: "NON_BINARY", label: "Non-binary" },
+  ];
+  // The filter: a base (above) and, optionally, a gender, a performer tag,
+  // a scene tag and a studio, all of which must match.
+  const MATCHUP_POOL_ALL = { base: "all", gender: null, performerTag: null, sceneTag: null, studio: null };
+  function storedMatchupPool() {
+    try { return { ...MATCHUP_POOL_ALL, ...JSON.parse(localStorage.getItem(MATCHUP_POOL_KEY) || "{}") }; } catch (_) { return MATCHUP_POOL_ALL; }
+  }
+  function matchupPoolNarrowed(filter) { return !!(filter.gender || filter.performerTag || filter.sceneTag || filter.studio); }
+  // Short words for the filter: "Favourites · tagged Blonde · in Brazzers".
+  function matchupPoolLabel(filter) {
+    const parts = [];
+    if (filter.base !== "all" || !matchupPoolNarrowed(filter)) parts.push(MATCHUP_POOLS.find((option) => option.value === filter.base)?.label || "Everyone");
+    if (filter.gender) parts.push(MATCHUP_GENDERS.find((option) => option.value === filter.gender)?.label || filter.gender);
+    if (filter.performerTag) parts.push(`tagged ${filter.performerTag.name}`);
+    if (filter.sceneTag) parts.push(`in ${filter.sceneTag.name} scenes`);
+    if (filter.studio) parts.push(`in ${filter.studio.name}`);
+    return parts.join(" · ");
+  }
+  // The ladder ids the filter lets in (null for everyone). `extra`: the
+  // Stash side (tags and studio) as a set of ids, when the filter has one.
+  function matchupPool(ladder, base, extra = null) {
+    const keep = { favourites: (rung) => !!rung.favorite, others: (rung) => !rung.favorite, rated: (rung) => rung.rating100 != null }[base];
+    if (!keep && !extra) return null;
+    return new Set(ladder.filter((rung) => (!keep || keep(rung)) && (!extra || extra.has(rung.performer_id))).map((rung) => rung.performer_id));
+  }
+  // Performers you know well enough to judge at a glance: answered about,
+  // a Stash favourite or rating, or one of your top performers by viewing.
+  // Quick rounds stick to these. `within`: the filter's ids, or null.
+  function familiarPerformers(ladder, targets, within = null) {
+    const known = new Set((targets || []).map((target) => target.performer_id));
+    for (const rung of ladder) {
+      if (Number(rung.answers) > 0 || rung.favorite || rung.rating100 != null) known.add(rung.performer_id);
+    }
+    return within ? new Set([...known].filter((id) => within.has(id))) : known;
+  }
+  // The performers a filter's tags and studio match in Stash (all must).
+  async function matchupPoolExtra(filter) {
+    const sets = [];
+    const performers = (criterion) => stashQuery(`query ($f: PerformerFilterType) { findPerformers(performer_filter: $f, filter: { per_page: -1 }) { performers { id } } }`, { f: criterion })
+      .then((data) => new Set(data.findPerformers.performers.map((performer) => String(performer.id))));
+    if (filter.gender) sets.push(performers({ gender: { value: filter.gender, modifier: "EQUALS" } }));
+    if (filter.performerTag) sets.push(performers({ tags: { value: [filter.performerTag.id], modifier: "INCLUDES", depth: 0 } }));
+    if (filter.studio) sets.push(performers({ studios: { value: [filter.studio.id], modifier: "INCLUDES", depth: 0 } }));
+    if (filter.sceneTag) {
+      sets.push(stashQuery(`query ($f: SceneFilterType) { findScenes(scene_filter: $f, filter: { per_page: -1 }) { scenes { performers { id } } } }`, { f: { tags: { value: [filter.sceneTag.id], modifier: "INCLUDES", depth: 0 } } })
+        .then((data) => new Set(data.findScenes.scenes.flatMap((scene) => scene.performers.map((performer) => String(performer.id))))));
+    }
+    if (!sets.length) return null;
+    const [first, ...rest] = await Promise.all(sets);
+    return new Set([...first].filter((id) => rest.every((set) => set.has(id))));
+  }
+  // Searchable Stash lists for the filter, loaded once per page visit.
+  const STASH_PICKERS = (() => {
+    const once = (query, pick) => {
+      let cached = null;
+      return () => (cached ||= stashQuery(query, {}).then((data) => pick(data).map((item) => ({ id: String(item.id), name: item.name || "", scenes: Number(item.scene_count) || 0 })))
+        .catch((failure) => { cached = null; throw failure; }));
+    };
+    return {
+      tag: { load: once("query { findTags(filter: { per_page: -1 }) { tags { id name scene_count } } }", (data) => data.findTags.tags), label: "Find a tag", plural: "tags" },
+      studio: { load: once("query { findStudios(filter: { per_page: -1 }) { studios { id name scene_count } } }", (data) => data.findStudios.studios), label: "Find a studio", plural: "studios" },
+    };
+  })();
+
+  // Hold the crown: the top performer (of those the filter lets in) keeps
+  // their card while challengers take them on. The ones right below have
+  // already lost to them (that's why they're below), so challengers are
+  // dark horses from anywhere on the ladder who haven't met the champion:
+  // favourites, high Stash ratings, lots of scenes, or barely answered
+  // about (rematches only when too few are new). The least likely comes
+  // first and the most dangerous last. A
+  // challenger who wins takes the crown and the card, and faces whoever is
+  // left that they haven't met.
+  const CROWN_CHALLENGERS = 10;
+  function crownThreat(rung, at, size) {
+    const scenes = Number(rung.library_scenes) || 0;
+    return (1 - at / Math.max(1, size - 1))
+      + (rung.favorite ? 1 : 0)
+      + (rung.rating100 != null ? Math.max(0, rung.rating100 - 50) / 50 : 0)
+      + Math.log10(1 + scenes) / 2
+      + ((Number(rung.answers) || 0) < MATCHUP_PLACED_ANSWERS ? 0.6 : 0);
+  }
+  // `met`: pair keys ("a|b", lower id first) you have answered about.
+  function crownPairKey(a, b) { return a < b ? `${a}|${b}` : `${b}|${a}`; }
+  // `championId`: crown someone else than the filter's top performer.
+  function crownRun(ladder, pool = null, met = new Set(), count = CROWN_CHALLENGERS, championId = null) {
+    const inPool = ladder.filter((rung) => !pool || pool.has(rung.performer_id));
+    const champion = (championId && ladder.find((rung) => rung.performer_id === championId)) || inPool[0];
+    const rungs = champion ? [champion, ...inPool.filter((rung) => rung !== champion)] : inPool;
+    if (rungs.length < 2) return null;
+    const names = {};
+    const starts = {};
+    ladder.forEach((rung, i) => { names[rung.performer_id] = rung.name; starts[rung.performer_id] = i; });
+    // Unmet first; when too few are left, the most dangerous rematches.
+    const challengers = rungs.slice(1)
+      .map((rung) => ({
+        id: rung.performer_id,
+        fresh: !met.has(crownPairKey(champion.performer_id, rung.performer_id)),
+        threat: crownThreat(rung, starts[rung.performer_id], ladder.length),
+      }))
+      .sort((a, b) => (b.fresh - a.fresh) || (b.threat - a.threat))
+      .slice(0, count)
+      .sort((a, b) => a.threat - b.threat)
+      .map((item) => item.id);
+    return {
+      type: "crown", id: champion.performer_id, name: champion.name, names, starts, start: starts[champion.performer_id],
+      challengers, total: challengers.length, met: [...met], champions: [{ id: champion.performer_id, name: champion.name, defences: 0 }],
+      picks: 0, streak: 0, skipped: [], queue: [],
+    };
+  }
+  // The crown after one answer: `won` for the champion, `lost`, or `tie`
+  // (the champion holds).
+  function crownAfter(run, opponentId, result) {
+    const next = { ...run, challengers: run.challengers.filter((id) => id !== opponentId), picks: run.picks + 1 };
+    const champions = run.champions.slice();
+    if (result === "lost") {
+      const name = run.names[opponentId] || "";
+      champions.push({ id: opponentId, name, defences: 0 });
+      // The new champion skips anyone they have already met.
+      const met = new Set(run.met || []);
+      const challengers = next.challengers.filter((id) => !met.has(crownPairKey(opponentId, id)));
+      return { ...next, challengers, total: run.total - (next.challengers.length - challengers.length), champions, id: opponentId, name, start: run.starts[opponentId] ?? -1, streak: 1 };
+    }
+    const reign = champions[champions.length - 1];
+    champions[champions.length - 1] = { ...reign, defences: reign.defences + 1 };
+    return { ...next, champions, streak: result === "won" ? (run.streak || 0) + 1 : run.streak || 0 };
+  }
+  function crownSummary(run) {
+    const first = run.champions[0];
+    const last = run.champions[run.champions.length - 1];
+    const plural = (n) => `${n} ${n === 1 ? "challenger" : "challengers"}`;
+    if (run.champions.length === 1) {
+      return { headline: "👑 Still on top", text: `${last.name} held the crown against ${run.picks === run.total && run.total > 1 ? `all ${run.total} challengers` : plural(run.picks)}.` };
+    }
+    if (run.champions.length === 2) {
+      return { headline: "👑 New champion", text: `${last.name} took the crown from ${first.name}${last.defences ? ` and held it against ${last.defences} more ${last.defences === 1 ? "challenger" : "challengers"}` : ""}.` };
+    }
+    return { headline: "👑 New champion", text: `The crown changed hands ${run.champions.length - 1} times: ${run.champions.map((reign) => reign.name).join(" → ")}.` };
+  }
+  // Tournament (internally "bracket"): 8, 16 or 32 performers knock each
+  // other out until one is left. Round one pairs neighbours on your ladder
+  // (1 v 2, 3 v 4, ...), so early matches are close calls rather than
+  // foregone ones; then the winners of matches 1 and 2 meet, of 3 and 4, and
+  // so on, as in a drawn bracket. A pair you have answered before is
+  // decided by that answer without asking again; one that can't be shown
+  // (no scenes apart) goes to the one higher on your ladder.
+  const BRACKET_SIZES = [8, 16, 32];
+  const BRACKET_DRAWS = [
+    { value: "top", label: "Top of your ladder" },
+    { value: "dark", label: "Dark horses" },
+    { value: "random", label: "Random" },
+  ];
+  // Who takes part: `draw` picks them from the filter's performers, then
+  // they are ordered by ladder place. `seed` makes a random draw repeatable.
+  function bracketEntrants(ladder, pool, size, draw, seed = 1) {
+    const inPool = ladder.map((rung, at) => ({ rung, at })).filter(({ rung }) => !pool || pool.has(rung.performer_id));
+    let chosen;
+    if (draw === "dark") {
+      chosen = inPool.map((item) => ({ ...item, threat: crownThreat(item.rung, item.at, ladder.length) }))
+        .sort((a, b) => b.threat - a.threat).slice(0, size);
+    } else if (draw === "random") {
+      let state = seed >>> 0 || 1;
+      const next = () => { state = (state * 1664525 + 1013904223) >>> 0; return state / 4294967296; };
+      chosen = inPool.map((item) => ({ ...item, key: next() })).sort((a, b) => a.key - b.key).slice(0, size);
+    } else {
+      chosen = inPool.slice(0, size);
+    }
+    return chosen.sort((a, b) => a.at - b.at).map(({ rung }) => rung.performer_id);
+  }
+  // `known`: earlier answers as pair key ("a|b", lower id first) -> winner id.
+  function bracketRun(entrants, ladder, known = {}) {
+    if (entrants.length < 2) return null;
+    const names = {};
+    const starts = {};
+    ladder.forEach((rung, i) => { names[rung.performer_id] = rung.name; starts[rung.performer_id] = i; });
+    return bracketAdvance({
+      type: "bracket", names, starts, known, size: entrants.length, rounds: [bracketPairs(entrants, starts)],
+      picks: 0, earlier: 0, streak: 0, skipped: [], queue: [], id: entrants[0], name: names[entrants[0]] || "", start: -1,
+    });
+  }
+  // Neighbours in order meet, the one higher on your ladder first (it goes
+  // through on a tie); an odd one out goes through on a bye.
+  function bracketPairs(ids, starts = {}) {
+    const matches = [];
+    for (let i = 0; i < ids.length; i += 2) {
+      if (i + 1 >= ids.length) { matches.push({ a: ids[i], b: null, winner: ids[i], how: "bye" }); continue; }
+      const [a, b] = (starts[ids[i + 1]] ?? 1e9) < (starts[ids[i]] ?? 1e9) ? [ids[i + 1], ids[i]] : [ids[i], ids[i + 1]];
+      matches.push({ a, b, winner: null, how: null });
+    }
+    return matches;
+  }
+  // The open match the run is on, settling earlier answers and finished
+  // rounds on the way; `id` is the open match's first performer.
+  function bracketAdvance(run) {
+    const rounds = run.rounds.map((round) => round.map((match) => ({ ...match })));
+    let earlier = run.earlier || 0;
+    for (;;) {
+      const round = rounds[rounds.length - 1];
+      const open = round.find((match) => !match.winner);
+      if (!open) {
+        if (round.length === 1) return { ...run, rounds, earlier, champion: round[0].winner, id: round[0].winner, name: run.names[round[0].winner] || "" };
+        rounds.push(bracketPairs(round.map((match) => match.winner), run.starts));
+        continue;
+      }
+      const before = run.known[crownPairKey(open.a, open.b)];
+      if (before === open.a || before === open.b) {
+        open.winner = before;
+        open.how = "earlier";
+        earlier += 1;
+        continue;
+      }
+      return { ...run, rounds, earlier, champion: null, id: open.a, name: run.names[open.a] || "" };
+    }
+  }
+  function bracketOpen(run) {
+    return run.champion ? null : run.rounds[run.rounds.length - 1].find((match) => !match.winner) || null;
+  }
+  // The bracket after the open match: `won` for its first performer, `lost`,
+  // `tie` (the one higher on your ladder goes through) or `auto` (couldn't
+  // be shown: the same).
+  function bracketAfter(run, opponentId, result) {
+    const open = bracketOpen(run);
+    if (!open || open.b !== opponentId) return run;
+    const rounds = run.rounds.map((round) => round.map((match) => (match === open ? { ...match, winner: result === "lost" ? open.b : open.a, how: result === "auto" ? "auto" : "asked" } : match)));
+    const asked = result !== "auto";
+    return bracketAdvance({ ...run, rounds, picks: run.picks + (asked ? 1 : 0), streak: asked ? (run.streak || 0) + 1 : run.streak || 0 });
+  }
+  function bracketRoundName(size) {
+    return size <= 2 ? "Final" : size <= 4 ? "Semi-finals" : size <= 8 ? "Quarter-finals" : `Round of ${size}`;
+  }
+  function bracketSummary(run) {
+    const champion = run.names[run.champion] || "";
+    const final = run.rounds[run.rounds.length - 1][0];
+    const loser = final && final.b ? run.names[final.winner === final.a ? final.b : final.a] : "";
+    const parts = [`${run.picks} ${run.picks === 1 ? "pick" : "picks"}`];
+    if (run.earlier) parts.push(`${run.earlier} decided by earlier answers`);
+    return {
+      headline: "🏆 Tournament winner",
+      text: `${champion} won your ${run.size}-performer tournament${loser ? `, beating ${loser} in the final` : ""}.`,
+      detail: parts.join(" · "),
+    };
+  }
+  // Any kind of run: who to ask next, best first, and the run after an answer.
+  function runOpponents(run) {
+    if (run.type === "bracket") { const open = bracketOpen(run); return open ? [open.b] : []; }
+    return run.type === "crown" ? run.challengers.filter((id) => !run.skipped.includes(id)) : placementOpponents(run);
+  }
+  function runAfter(run, opponentId, result) {
+    if (run.type === "bracket") return bracketAfter(run, opponentId, result);
+    return run.type === "crown" ? crownAfter(run, opponentId, result) : placementAfter(run, opponentId, result);
+  }
+  // When the next pair can't be shown: the run that goes on without it, or
+  // null when the run ends there.
+  function runWithout(run) {
+    if (run.type !== "bracket") return null;
+    const open = bracketOpen(run);
+    return open ? bracketAfter(run, open.b, "auto") : null;
+  }
+  // The ladder rows a run can still ask about.
+  function runOpenIds(run) {
+    if (run.type === "bracket") {
+      const alive = new Set();
+      for (const match of run.rounds[run.rounds.length - 1]) {
+        if (match.winner) alive.add(match.winner);
+        else { alive.add(match.a); alive.add(match.b); }
+      }
+      return alive;
+    }
+    return run.type === "crown" ? new Set([run.id, ...run.challengers]) : new Set(run.order.slice(run.lo, run.hi));
+  }
+  // New faces: performers on the ladder you haven't answered about yet,
+  // most scenes in your library first.
+  function newFaces(ladder, pool = null, limit = 10) {
+    return ladder
+      .filter((rung) => !(Number(rung.answers) > 0) && (!pool || pool.has(rung.performer_id)))
+      .sort((a, b) => (Number(b.library_scenes) || 0) - (Number(a.library_scenes) || 0))
+      .slice(0, limit);
+  }
+
+  // Writing the ladder to Stash ratings: the performers in `rungs` (best
+  // first) get 100 down to 20 by place (5 stars to 1 in Stash's default
+  // display). `live`: each one's rating in Stash now (null: unrated).
+  // keepOwn leaves ratings set elsewhere (by you or a ranking plugin) alone;
+  // a rating Curator wrote before is always Curator's to update.
+  const LADDER_RATING_TOP = 100;
+  const LADDER_RATING_BOTTOM = 20;
+  function ladderRatingPlan(rungs, live, keepOwn) {
+    const n = rungs.length;
+    const plan = [];
+    rungs.forEach((rung, i) => {
+      const next = n === 1 ? LADDER_RATING_TOP : Math.round(LADDER_RATING_TOP - ((LADDER_RATING_TOP - LADDER_RATING_BOTTOM) * i) / (n - 1));
+      const current = live[rung.performer_id] ?? null;
+      const ours = rung.curator_rating100 != null && current === rung.curator_rating100;
+      if (keepOwn && current != null && !ours) return;
+      if (current === next) return;
+      plan.push({ performer_id: rung.performer_id, name: rung.name, rank: i + 1, current, next });
+    });
+    return plan;
+  }
+  // Restoring: back to the rating from before where Stash still holds
+  // Curator's; one changed in Stash since is left as it is.
+  function ratingRestorePlan(writes, live) {
+    const restore = [];
+    const changed = [];
+    for (const write of writes) {
+      if ((live[write.performer_id] ?? null) === write.written_rating100) restore.push(write);
+      else changed.push(write);
+    }
+    return { restore, changed };
+  }
+
+  function matchupSideLine(side, rank) {
+    const picks = Number(side.pool_scenes) || 0;
+    const sure = Number(side.confidence) || 0;
+    const view = side.untested_favorite ? "A favourite you've rarely watched"
+      : sure < 0.2 ? "Curator knows little about them" : sure < 0.5 ? "Curator is unsure" : "Curator has a rough view";
+    const where = picks ? `In ${picks} of your top picks` : `${Number(side.library_scenes) || 0} scenes in your library`;
+    return `${where} · ${view}`;
+  }
+
+  // Matchup clips show their cover at once and load and play only while at
+  // least half on screen: a phone shows one clip per card at a time, and on
+  // a slow link (VPN, mobile data) eight previews at once stall everything.
+  const matchupClipVisibility = (() => {
+    const clips = new Map();
+    let observer = null;
+    return {
+      register(node, onChange) {
+        if (!observer && typeof IntersectionObserver === "function") {
+          observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) clips.get(entry.target)?.(entry.isIntersecting);
+          }, { threshold: 0.5 });
+        }
+        clips.set(node, onChange);
+        if (observer) observer.observe(node);
+        else onChange(true);
+        return () => { clips.delete(node); observer?.unobserve(node); };
+      },
+    };
+  })();
+
+  // On a phone a tap on the clip picks it (the card is the button there);
+  // a long press still opens the scene. Elsewhere the clip opens the scene.
+  const MATCHUP_PHONE_WIDTH = 760;
+  // Clips prefetched for the next pair at a time.
+  const MATCHUP_CLIP_PREFETCH = 3;
+  // Prefetched clips, kept in memory: a card plays its clip from here with no
+  // request at all (Stash sends previews as no-cache, so the browser would
+  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP.
+  const MATCHUP_CLIP_KEEP = 48;
+  const matchupClipBlobs = new Map();
+  function keepMatchupClip(url, blob) {
+    matchupClipBlobs.set(url, URL.createObjectURL(blob));
+    while (matchupClipBlobs.size > MATCHUP_CLIP_KEEP) {
+      const [oldest, objectUrl] = matchupClipBlobs.entries().next().value;
+      matchupClipBlobs.delete(oldest);
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+  // A clip's video: its marker's stream, or the scene's preview.
+  function matchupClipVideo(example) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
+    return marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/stream` : `/scene/${sceneId}/preview`;
+  }
+  // A clip's still: its marker's screenshot, or the scene's.
+  function matchupClipStill(example) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
+    return marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/screenshot` : `/scene/${sceneId}/screenshot`;
+  }
+  function MatchupClip({ example, onPick, disabled }) {
+    const sceneId = typeof example === "object" ? example.scene_id : example;
+    const marker = typeof example === "object" && example.marker_id ? example : null;
+    // The screenshot shows until the clip plays from where it starts (past
+    // the intro), then the clip fades in over it: no jump in the picture.
+    const [playing, setPlaying] = React.useState(false);
+    const showWhenReady = (event) => { if (!event.currentTarget.seeking) setPlaying(true); };
+    const video = React.useRef(null);
+    const release = React.useRef(null);
+    const attach = React.useCallback((node) => {
+      release.current?.();
+      release.current = null;
+      video.current = node;
+      if (!node) return;
+      keepPreviewMuted(node);
+      release.current = matchupClipVisibility.register(node, (visible) => {
+        if (visible) {
+          node.preload = "auto";
+          node.play?.().catch(() => {});
+        } else {
+          node.pause?.();
+        }
+      });
+    }, []);
+    React.useEffect(() => () => release.current?.(), []);
+    return React.createElement(
+      "a",
+      {
+        className: "curator-tag-question-example scene-card",
+        href: marker ? `/scenes/${sceneId}?t=${Math.floor(Number(marker.seconds) || 0)}` : `/scenes/${sceneId}`,
+        title: marker ? "Open scene at this moment" : "Open scene",
+        onClick: onPick && ((event) => {
+          const root = event.currentTarget.closest(".curator-matchups");
+          if (!root || root.clientWidth > MATCHUP_PHONE_WIDTH) return;
+          event.preventDefault();
+          if (!disabled) onPick();
+        }),
+      },
+      React.createElement("img", {
+        className: "curator-tag-question-still card-section", alt: "", draggable: false,
+        src: matchupClipStill(example),
+      }),
+      React.createElement("video", {
+        ref: attach,
+        className: `scene-card-image card-section${playing ? " is-playing" : ""}`,
+        src: matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example),
+        onPlaying: showWhenReady,
+        onSeeked: showWhenReady,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        preload: "none",
+        // Start somewhere in the middle: a preview's opening is often the
+        // scene's intro card. A marker clip starts at its moment already.
+        onLoadedMetadata: marker ? undefined : (event) => {
+          const node = event.currentTarget;
+          if (Number.isFinite(node.duration) && node.duration > 4) node.currentTime = node.duration * (0.15 + Math.random() * 0.3);
+        },
+      }),
+      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
+    );
+  }
+
+  // Stash answers a marker preview that was never generated with this
+  // placeholder image, so a portrait seeing it keeps its still.
+  const STASH_MISSING_PREVIEW = { width: 500, height: 240 };
+  function MatchupPortrait({ performerId, className, hidden, innerRef, moving }) {
+    const kind = React.useContext(MatchupKindContext);
+    const src = kind.portrait(performerId);
+    const motion = moving && !matchupReducedMotion() ? kind.motion(performerId) : "";
+    const [ready, setReady] = React.useState(false);
+    React.useEffect(() => { setReady(false); }, [motion]);
+    const loaded = (event) => {
+      const image = event.currentTarget;
+      setReady(!(image.naturalWidth === STASH_MISSING_PREVIEW.width && image.naturalHeight === STASH_MISSING_PREVIEW.height));
+    };
+    return React.createElement(
+      "span",
+      { ref: innerRef, className: `curator-ladder-portrait ${className || ""}${hidden ? " is-away" : ""}` },
+      !hidden && src && React.createElement("img", { src, alt: "", loading: "lazy", draggable: false }),
+      // A tag's card plays its marker's looping preview over the still once
+      // it has loaded: moving footage shows the act a single frame misses.
+      !hidden && motion && React.createElement("img", { className: `is-motion${ready ? " is-ready" : ""}`, src: motion, alt: "", draggable: false, onLoad: loaded })
+    );
+  }
+
+  function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore }) {
+    const kind = React.useContext(MatchupKindContext);
+    const examples = side.examples || [];
+    return React.createElement(
+      "div",
+      { className: `curator-matchup-slot is-${keyHint === "←" ? "left" : "right"}${heat ? ` is-heat-${heat}` : ""}${steady ? " is-steady" : ""}` },
+      chip && React.createElement("div", { className: `curator-matchup-chip is-${chip.tone}`, role: "status" }, chip.text),
+      React.createElement(
+        "div",
+        { className: `curator-matchup-side${state ? ` is-${state}` : ""}` },
+        state === "ignored" && React.createElement("div", { className: "curator-matchup-ignored-mark", "aria-hidden": "true" }, "You don't care about this"),
+        React.createElement(
+          "div",
+          { className: "curator-matchup-who" },
+          React.createElement(MatchupPortrait, { performerId: side.performer_id, className: "curator-matchup-face", hidden: !showPortrait, innerRef: portraitRef, moving: true }),
+          React.createElement(
+            "div",
+            { className: "curator-matchup-id" },
+            React.createElement("a", { className: "curator-matchup-name", href: kind.href(side.performer_id) }, side.name || kind.fallbackName(side.performer_id)),
+            rankText && React.createElement("span", { className: `curator-matchup-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText),
+            lineText && React.createElement("span", { className: `curator-matchup-line-side is-${lineText.tone}`, title: lineText.text },
+              React.createElement("span", { className: "curator-wide-text" }, lineText.tone === "above" ? lineText.text : `✕ ${lineText.text}`),
+              React.createElement("span", { className: "curator-narrow-text", "aria-hidden": "true" }, lineText.tone === "above" ? "above line" : lineText.tone === "unsure" ? "✕ below line?" : "✕ below line")),
+            React.createElement("span", { className: "curator-tag-question-reason" }, kind.sideLine(side, other)),
+            (onIgnore || lineAction) && React.createElement(
+              "span",
+              { className: "curator-matchup-side-actions" },
+              lineAction && React.createElement(Button, { size: "sm", variant: lineAction.below ? "outline-success" : "outline-danger", className: "curator-matchup-side-action", disabled, onClick: lineAction.run, "aria-keyshortcuts": `Shift+${keyHint === "←" ? "ArrowLeft" : "ArrowRight"}`, title: `${lineAction.label}: ${lineAction.title} (Shift+${keyHint})` },
+                React.createElement(FontAwesomeIcon, { icon: lineAction.below ? faThumbsUp : faThumbsDown, "aria-hidden": "true" }),
+                React.createElement("span", { className: "curator-action-text" }, ` ${lineAction.label}`)),
+              onIgnore && React.createElement(Button, { size: "sm", variant: "outline-secondary", className: "curator-matchup-side-action", disabled, onClick: onIgnore, "aria-keyshortcuts": keyHint === "←" ? "Q" : "E", title: `I don't care about ${side.name}: it leaves your ladder and won't come up again. It keeps half of what your viewing taught me. (${keyHint === "←" ? "Q" : "E"})` },
+                React.createElement(FontAwesomeIcon, { icon: faBan, "aria-hidden": "true" }),
+                React.createElement("span", { className: "curator-action-text" }, " Don't care"))
+            )
+          )
+        ),
+        React.createElement(
+          "div",
+          { className: `curator-matchup-examples curator-tag-clips-${clipSize}` },
+          examples.map((example) => React.createElement(MatchupClip, { key: typeof example === "object" ? `${example.scene_id}-${example.marker_id || ""}` : example, example, onPick, disabled }))
+        ),
+        // On a phone the button carries who it is (portrait, name, rank) over
+        // its clip's corner on its own side; the name above it is hidden
+        // there, and the ladder flights land on the button's portrait.
+        React.createElement(Button, { className: "curator-matchup-pick", variant: "primary", disabled, onClick: onPick, "aria-label": `Pick ${side.name}` },
+          kind.portrait(side.performer_id) && React.createElement("img", { className: `curator-matchup-pick-face${showPortrait ? "" : " is-away"}`, src: kind.portrait(side.performer_id), alt: "", loading: "lazy", draggable: false }),
+          React.createElement("span", { className: "curator-matchup-pick-text" },
+            React.createElement("span", null, side.name),
+            rankText && React.createElement("small", { className: `curator-matchup-pick-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText)),
+          React.createElement("kbd", { className: "curator-matchup-key" }, keyHint))
+      )
+    );
+  }
+
+  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+    const kind = React.useContext(MatchupKindContext);
+    const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
+    const strip = ladderLayout(ladder, pairIds, "strip", mode);
+    const rowClass = (id) => {
+      const inPair = pairIds.includes(id);
+      let cls = inPair ? " is-pair" : "";
+      if (outcome && outcome.winner === id) cls += " is-won";
+      if (outcome && outcome.loser === id) cls += " is-lost";
+      const rung = ladder.find((item) => item.performer_id === id);
+      if (rung?.below_line) cls += tagLineUnsure(rung) ? " is-below is-unsure" : " is-below";
+      if (rung?.disagrees) cls += ` is-stash-${rung.disagrees}`;
+      if (celebrateId === id) cls += " is-celebrate";
+      if (placingId === id) cls += " is-placing";
+      else if (runOpen && !runOpen.has(id)) cls += " is-run-closed";
+      if (onPlace) cls += " is-placeable";
+      return cls;
+    };
+    // What a rung says on hover: who, what Stash says, and how to place them.
+    const rungTitle = (rung) => {
+      const lines = [rung.name];
+      const mark = stashMarkText(rung);
+      if (mark) lines.push(`In Stash: ${[rung.favorite ? "favourite" : "", rung.rating100 != null ? `rated ${rung.rating100}` : ""].filter(Boolean).join(", ")}`);
+      if (rung.disagrees === "above") lines.push("Higher on your ladder than Stash has them");
+      if (rung.disagrees === "below") lines.push("Lower on your ladder than Stash has them");
+      if (onPlace) lines.push("Click to place them with a few picks");
+      return lines.join("\n");
+    };
+    const rungs = (layout, axis) => ladder.map((rung, i) => React.createElement(
+      "div",
+      {
+        key: rung.performer_id,
+        className: `curator-ladder-rung${rowClass(rung.performer_id)}`,
+        style: { [axis === "rail" ? "top" : "left"]: `${layout.pos[rung.performer_id]}px`, opacity: layout.shown[rung.performer_id] ? 1 : 0 },
+        title: rungTitle(rung),
+        ...(onPlace ? {
+          role: "button", tabIndex: layout.shown[rung.performer_id] ? 0 : -1,
+          onClick: () => onPlace(rung),
+          onKeyDown: (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPlace(rung); } },
+        } : {}),
+      },
+      React.createElement("span", { className: "curator-ladder-rank" }, i + 1),
+      React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+      axis === "rail" && React.createElement("span", { className: "curator-ladder-name" }, rung.name),
+      axis === "rail" && stashMarkText(rung) && React.createElement("span", { className: "curator-ladder-stash" }, stashMarkText(rung)),
+      axis === "rail" && rung.answers > 0 && React.createElement("span", { className: "curator-ladder-answers", "aria-label": `${rung.answers} answers` }, "•".repeat(Math.min(rung.answers, 4)))
+    ));
+    // The "not for me" line, right under its tag; inside a gap when that
+    // tag is hidden there.
+    const lineAt = ladder.findIndex((rung) => rung.line_after);
+    const gapHasLine = (gap) => lineAt >= 0 && lineAt <= gap.last && lineAt > gap.last - gap.hidden;
+    const gaps = (layout, axis) => layout.gaps.map((gap) => React.createElement(
+      "div",
+      {
+        key: `gap-${gap.at}`, className: `curator-ladder-gap${gapHasLine(gap) ? " has-line" : ""}`,
+        style: { [axis === "rail" ? "top" : "left"]: `${gap.at}px` },
+        title: gapHasLine(gap) ? "Your \"not for me\" line is among these" : undefined,
+      },
+      axis === "rail" ? (gapHasLine(gap) ? `· · · ${gap.hidden} more · line · · ·` : `· · · ${gap.hidden} more · · ·`) : "···"
+    ));
+    const lineMark = (layout, axis) => {
+      if (lineAt < 0 || !layout.shown[ladder[lineAt].performer_id]) return null;
+      const at = layout.pos[ladder[lineAt].performer_id] + LADDER_GEOMETRY[axis].unit;
+      return React.createElement("div", {
+        key: "line", className: "curator-ladder-line", title: "Not for me below this line",
+        style: { [axis === "rail" ? "top" : "left"]: `${at}px` },
+      }, axis === "rail" ? React.createElement("span", null, "not for me ↓") : null);
+    };
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        "aside",
+        { className: `curator-ladder-rail${named ? " is-named" : ""}`, "aria-label": kind.ladderLabel },
+        React.createElement(
+          "div",
+          { className: "curator-ladder-head" },
+          React.createElement("strong", null, "Ladder"),
+          onShowAll && React.createElement(Button, { size: "sm", variant: "link", className: "curator-ladder-all", onClick: onShowAll, title: "The whole ladder, to browse, filter and write to Stash ratings (L)" }, "All ›"),
+          React.createElement(Button, { size: "sm", variant: "secondary", "aria-pressed": named, onClick: () => onNamed(!named) }, named ? "Hide names" : "Names"),
+          named && React.createElement(
+            "div",
+            { className: "btn-group btn-group-sm", role: "group", "aria-label": "Ladder view" },
+            React.createElement(Button, { size: "sm", variant: mode === "whole" ? "primary" : "secondary", "aria-pressed": mode === "whole", onClick: () => onMode("whole") }, "Whole"),
+            React.createElement(Button, { size: "sm", variant: mode === "window" ? "primary" : "secondary", "aria-pressed": mode === "window", onClick: () => onMode("window") }, "Around pair")
+          )
+        ),
+        React.createElement(
+          "div",
+          { className: "curator-ladder-scroll", ref: railScrollRef },
+          React.createElement("div", { className: "curator-ladder-track", ref: railRef, style: { height: `${rail.size}px` } },
+            gaps(rail, "rail"), rungs(rail, "rail"), lineMark(rail, "rail"))
+        ),
+        React.createElement("p", { className: "curator-ladder-note" }, kind.ladderNote)
+      ),
+      React.createElement(
+        "section",
+        { className: "curator-ladder-strip", "aria-label": kind.ladderLabel },
+        React.createElement(
+          "div",
+          { className: "curator-ladder-scroll", ref: stripScrollRef },
+          React.createElement("div", { className: "curator-ladder-track", ref: stripRef, style: { width: `${strip.size}px` } },
+            gaps(strip, "strip"), rungs(strip, "strip"), lineMark(strip, "strip"))
+        )
+      )
+    );
+  }
+
+  // A run's live place: where they started and where the ladder has them now.
+  function PlacementProgress({ run, ladder }) {
+    const now = ladder.findIndex((rung) => rung.performer_id === run.id);
+    if (now < 0) return React.createElement("span", null, "finding their place");
+    if (run.start < 0 || run.start === now) return React.createElement("span", { className: "curator-placement-now" }, `#${now + 1}`);
+    const up = now < run.start;
+    return React.createElement("span", { className: `curator-placement-now is-${up ? "up" : "down"}` }, `#${run.start + 1} → #${now + 1} ${up ? "↑" : "↓"}`);
+  }
+
+  // A rank that counts from where they were to where they are.
+  function RankRoll({ from, to }) {
+    const [shown, setShown] = React.useState(from);
+    React.useEffect(() => {
+      if (matchupReducedMotion() || from === to) { setShown(to); return undefined; }
+      let frame = 0;
+      const began = performance.now();
+      const duration = Math.min(1400, 450 + Math.abs(from - to) * 25);
+      const tick = (now) => {
+        const t = Math.min(1, (now - began) / duration);
+        const eased = 1 - (1 - t) ** 3;
+        setShown(Math.round(from + (to - from) * eased));
+        if (t < 1) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(frame);
+    }, [from, to]);
+    return React.createElement("span", { className: `curator-rank-roll${shown === to ? " is-landed" : ""}` }, `#${shown}`);
+  }
+
+  function confettiBurst(count, origin, spread) {
+    return Array.from({ length: count }, (_, i) => ({
+      key: `${origin}-${i}`,
+      className: i % 5 === 0 ? "is-round" : i % 7 === 0 ? "is-long" : "",
+      style: {
+        left: origin === "left" ? "8%" : origin === "right" ? "92%" : "50%",
+        "--dx": `${origin === "left" ? Math.random() * spread : origin === "right" ? -Math.random() * spread : (Math.random() - 0.5) * spread}px`,
+        "--dy": `${-140 - Math.random() * 260}px`,
+        "--fall": `${180 + Math.random() * 240}px`,
+        "--rot": `${(Math.random() - 0.5) * 1440}deg`,
+        "--hue": Math.floor(Math.random() * 360),
+        animationDelay: `${(origin === "center" ? 0 : 320) + Math.random() * 220}ms`,
+        animationDuration: `${1200 + Math.random() * 900}ms`,
+      },
+    }));
+  }
+
+  // The end of a run: the rank rolling to its new place, confetti, and
+  // what to place next (suggestions, or any performer by name).
+  // The whole tournament as a tree, played or not: every round (later ones
+  // filled in as winners go through), each match two performer badges,
+  // lines from each match to the next round, lit once its winner is through,
+  // and the winner at the end. `current`: the match being asked now.
+  function bracketTree(run) {
+    const rounds = run.rounds.map((round) => round.map((match) => ({ ...match })));
+    while (rounds[rounds.length - 1].length > 1) {
+      const last = rounds[rounds.length - 1];
+      const next = [];
+      for (let k = 0; k < last.length; k += 2) {
+        const a = last[k]?.winner || null;
+        const b = k + 1 < last.length ? last[k + 1].winner || null : null;
+        next.push({ a, b, winner: k + 1 >= last.length ? a : null, how: k + 1 >= last.length ? "bye" : null, pending: true });
+      }
+      rounds.push(next);
+    }
+    return rounds;
+  }
+  function BracketView({ run, compact = false, current = null }) {
+    const rounds = bracketTree(run);
+    const badge = compact ? 22 : 30;
+    const matchH = badge * 2 + 6;
+    const slot = matchH + (compact ? 10 : 16);
+    const colW = compact ? 158 : 196;
+    const gap = compact ? 22 : 30;
+    // Centres: round one evenly spaced, later matches between their two.
+    const centres = [rounds[0].map((_, m) => slot * (m + 0.5))];
+    for (let r = 1; r < rounds.length; r += 1) {
+      centres.push(rounds[r].map((_, k) => {
+        const kids = [centres[r - 1][2 * k], centres[r - 1][2 * k + 1]].filter((y) => y != null);
+        return kids.reduce((sum, y) => sum + y, 0) / kids.length;
+      }));
+    }
+    const height = slot * rounds[0].length;
+    const x = (r) => r * (colW + gap);
+    const width = x(rounds.length) + colW;
+    const champion = run.champion || null;
+    const lines = [];
+    for (let r = 1; r < rounds.length; r += 1) {
+      rounds[r].forEach((_, k) => {
+        for (const child of [2 * k, 2 * k + 1]) {
+          if (child >= rounds[r - 1].length) continue;
+          const from = centres[r - 1][child];
+          const to = centres[r][k];
+          const mid = x(r) - gap / 2;
+          lines.push(React.createElement("path", {
+            key: `${r}-${child}`, className: rounds[r - 1][child].winner ? "is-lit" : "",
+            d: `M ${x(r - 1) + colW} ${from} H ${mid} V ${to} H ${x(r)}`,
+          }));
+        }
+      });
+    }
+    if (champion) {
+      const y = centres[rounds.length - 1][0];
+      lines.push(React.createElement("path", { key: "champion", className: "is-lit", d: `M ${x(rounds.length - 1) + colW} ${y} H ${x(rounds.length)}` }));
+    }
+    const performer = (id, match, top, key) => {
+      if (!id) return React.createElement("div", { key, className: "curator-bracket-badge is-empty", style: { top, height: badge } }, match.how === "bye" ? "bye" : "");
+      const state = match.winner ? (match.winner === id ? " is-winner" : " is-out") : "";
+      const rank = run.starts[id];
+      return React.createElement("div", { key, className: `curator-bracket-badge${state}`, style: { top, height: badge }, title: `${run.names[id] || ""}${rank != null ? ` · #${rank + 1} on your ladder` : ""}` },
+        React.createElement(MatchupPortrait, { performerId: id }),
+        React.createElement("span", null, run.names[id] || ""),
+        rank != null && React.createElement("small", null, `#${rank + 1}`));
+    };
+    return React.createElement("div", { className: `curator-bracket${compact ? " is-compact" : ""}` },
+      React.createElement("div", { className: "curator-bracket-heads", style: { width } },
+        rounds.map((round, r) => React.createElement("small", { key: r, style: { left: x(r), width: colW } }, bracketRoundName(round.length * 2))),
+        React.createElement("small", { style: { left: x(rounds.length), width: colW } }, "Winner")),
+      React.createElement("div", { className: "curator-bracket-stage", style: { width, height } },
+        React.createElement("svg", { className: "curator-bracket-lines", width, height, "aria-hidden": "true" }, lines),
+        rounds.flatMap((round, r) => round.map((match, m) => {
+          const top = centres[r][m] - matchH / 2;
+          const live = current && match.a === current.a && match.b === current.b && !match.winner;
+          return React.createElement("div", {
+            key: `${r}-${m}`,
+            className: `curator-bracket-match${live ? " is-current" : ""}${match.how === "earlier" ? " is-earlier" : ""}${match.pending && !match.a && !match.b ? " is-pending" : ""}`,
+            style: { left: x(r), top, width: colW, height: matchH },
+            title: match.how === "earlier" ? "Decided by an earlier answer" : match.how === "auto" ? "Couldn't be shown apart: the one higher on your ladder went through" : undefined,
+          },
+          performer(match.a, match, 2, "a"),
+          performer(match.b, match, badge + 4, "b"),
+          match.how === "earlier" && React.createElement("span", { className: "curator-bracket-tag", "aria-label": "decided earlier" }, "↺"));
+        })),
+        champion && React.createElement("div", {
+          className: "curator-bracket-match is-champion",
+          style: { left: x(rounds.length), top: centres[rounds.length - 1][0] - (badge + 8) / 2, width: colW, height: badge + 8 },
+        }, React.createElement("div", { className: "curator-bracket-badge is-winner", style: { top: 4, height: badge } },
+          React.createElement(MatchupPortrait, { performerId: champion }),
+          React.createElement("span", null, `🏆 ${run.names[champion] || ""}`)))));
+  }
+
+  // `again`: another round of the same mode ({ label, run }), offered in place
+  // of who to place next after a tournament or a crown.
+  function PlacementCelebration({ celebration, held, onHold, suggestions, onPlace, onContinue, onStop, again = null }) {
+    const climbed = celebration.start >= 0 && celebration.now >= 0 ? celebration.start - celebration.now : 0;
+    const pieces = React.useMemo(() => matchupReducedMotion() ? [] : [
+      ...confettiBurst(climbed > 0 || celebration.headline ? 80 : 40, "center", 560),
+      ...(climbed > 0 || celebration.headline ? [...confettiBurst(40, "left", 520), ...confettiBurst(40, "right", 520)] : []),
+    ], [celebration.id]);
+    const headline = celebration.headline || (climbed > 0 ? `Up ${climbed} ${climbed === 1 ? "place" : "places"}!` : climbed < 0 ? "Placed" : celebration.start < 0 ? "On your ladder" : "Right where they were");
+    return React.createElement(
+      "section",
+      {
+        className: `curator-placement-done${climbed > 0 ? " is-up" : ""}${climbed >= 10 ? " is-big" : ""}`, role: "status", "aria-live": "polite",
+        onMouseEnter: () => onHold(true), onMouseLeave: () => onHold(false),
+        onFocus: () => onHold(true),
+      },
+      React.createElement("div", { className: "curator-confetti", "aria-hidden": "true" }, pieces.map((piece) => React.createElement("span", { key: piece.key, className: piece.className, style: piece.style }))),
+      React.createElement("div", { className: "curator-placement-face-wrap" },
+        React.createElement("span", { className: "curator-placement-ring", "aria-hidden": "true" }),
+        React.createElement(MatchupPortrait, { performerId: celebration.id, className: "curator-placement-face" })),
+      React.createElement("div", { className: "curator-placement-text" },
+        React.createElement("strong", null, headline),
+        celebration.start >= 0 && celebration.now >= 0 && celebration.start !== celebration.now && React.createElement("div", { className: "curator-placement-ranks" },
+          React.createElement("span", { className: "curator-placement-from" }, `#${celebration.start + 1}`),
+          React.createElement("span", { "aria-hidden": "true" }, " → "),
+          React.createElement(RankRoll, { from: celebration.start + 1, to: celebration.now + 1 })),
+        React.createElement("span", null, celebration.text),
+        React.createElement("small", null, celebration.detail || [`${celebration.picks} ${celebration.picks === 1 ? "pick" : "picks"}`, celebration.checked].filter(Boolean).join(" · "))),
+      celebration.bracket && React.createElement(BracketView, { run: celebration.bracket }),
+      React.createElement("div", { className: "curator-placement-actions" },
+        celebration.next
+          ? [
+            React.createElement(Button, { key: "next", size: "sm", variant: "primary", onClick: onContinue }, `Next: ${celebration.next.performer.name} →`),
+            React.createElement(Button, { key: "stop", size: "sm", variant: "link", onClick: onStop }, "Stop here"),
+            React.createElement("span", { key: "timer", className: `curator-placement-timer${held ? " is-held" : ""}`, "aria-hidden": "true" }),
+          ]
+          : again
+            ? [
+              React.createElement(Button, { key: "again", size: "sm", variant: "primary", onClick: again.run }, again.label),
+              React.createElement(Button, { key: "back", size: "sm", variant: "link", onClick: onContinue }, "Back to matchups"),
+            ]
+            : React.createElement(Button, { size: "sm", variant: "secondary", onClick: onContinue }, "Back to matchups")),
+      !again && React.createElement("div", { className: "curator-placement-next" },
+        suggestions.length > 0 && React.createElement("span", { className: "curator-placement-next-label" }, "Climb next"),
+        suggestions.map((item) => React.createElement(
+          "button",
+          { key: item.performer_id, type: "button", className: "curator-placement-suggestion", onClick: () => onPlace({ id: item.performer_id, name: item.name }), title: `Climb with ${item.name}: ${item.reason}` },
+          React.createElement(MatchupPortrait, { performerId: item.performer_id }),
+          React.createElement("span", null, React.createElement("strong", null, item.name), React.createElement("small", null, item.reason))
+        )),
+        React.createElement(MatchupAskBox, { onAsk: (performer) => onPlace({ id: performer.id, name: performer.name }), skipped: [] }))
+    );
+  }
+
+  // Answers so far, newest first, each removable.
+  function MatchupAnswerList({ refreshKey, onRemoved }) {
+    const kind = React.useContext(MatchupKindContext);
+    const [open, setOpen] = React.useState(false);
+    const [items, setItems] = React.useState(null);
+    const [busy, setBusy] = React.useState(null);
+    React.useEffect(() => {
+      if (!open) return undefined;
+      let current = true;
+      kind.list(500)
+        .then((result) => { if (current) setItems(result.items || []); })
+        .catch(() => { if (current) setItems([]); });
+      return () => { current = false; };
+    }, [open, refreshKey]);
+    async function remove(item) {
+      setBusy(item.matchup_id);
+      try {
+        const result = await kind.undo(item.matchup_id);
+        setItems((current) => (current || []).filter((row) => row.matchup_id !== item.matchup_id));
+        onRemoved(result);
+      } finally {
+        setBusy(null);
+      }
+    }
+    const text = (item) => {
+      if (item.outcome === "tie") return `${item.left.name} = ${item.right.name}`;
+      const [winner, loser] = item.outcome === "left" ? [item.left, item.right] : [item.right, item.left];
+      return `${winner.name} over ${loser.name}`;
+    };
+    return React.createElement(
+      "section",
+      { className: "curator-matchup-answers" },
+      React.createElement(Button, { size: "sm", variant: "link", "aria-expanded": open, onClick: () => setOpen(!open) },
+        open ? "Hide your answers" : "Review your answers"),
+      open && items === null && React.createElement("p", { className: "curator-tag-question-reason" }, "Loading…"),
+      open && items && items.length === 0 && React.createElement("p", { className: "curator-tag-question-reason" }, "No answers yet."),
+      open && items && items.length > 0 && React.createElement(
+        "ol",
+        { className: "curator-matchup-answer-list" },
+        items.map((item) => React.createElement(
+          "li",
+          { key: item.matchup_id },
+          React.createElement("span", null, text(item)),
+          React.createElement("small", null, new Date(item.occurred_at_ms).toLocaleDateString()),
+          React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy === item.matchup_id, onClick: () => remove(item) }, "Remove")
+        ))
+      )
+    );
+  }
+
+  // The ladder's meter: how many of your decided answers the rest predict
+  // (each held out in turn), and how many orderings your answers settle.
+  // The number counts up and a delta floats away when an answer moves it.
+  const MATCHUP_CONFIDENCE_MIN = 5;
+  function useCountUp(target) {
+    const [shown, setShown] = React.useState(target);
+    const from = React.useRef(target);
+    React.useEffect(() => {
+      if (target == null) { setShown(target); return undefined; }
+      const start = from.current == null ? target : from.current;
+      from.current = target;
+      if (matchupReducedMotion() || start === target) { setShown(target); return undefined; }
+      let frame = 0;
+      const began = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - began) / 700);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setShown(Math.round(start + (target - start) * eased));
+        if (t < 1) frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+      return () => cancelAnimationFrame(frame);
+    }, [target]);
+    return shown;
+  }
+
+  // "Ranking done": the share of your top performers (most weight in For
+  // You) placed on the ladder. A performer is placed after
+  // MATCHUP_PLACED_ANSWERS answers (a fifth per answer), or already when
+  // viewing settles them (MATCHUP_SETTLED_BY_VIEWING); partial viewing
+  // confidence says how much you like someone, not where they rank.
+  // Mirrored by performerMatchupPlacedAnswers and
+  // performerMatchupSettledByViewing in core/performermatchup.go (the picker).
+  // Five, not three: replaying the answers so far, a performer's ladder spot
+  // after three answers was still typically 30-50 places from where all of
+  // them put it; after five, about half that.
+  const MATCHUP_PLACED_ANSWERS = 5;
+  const MATCHUP_SETTLED_BY_VIEWING = 0.9;
+  const MATCHUP_STREAK_MILESTONES = [5, 10, 25, 50, 100];
+  function matchupRankingDone(targets, ladder) {
+    if (!targets || !targets.length) return null;
+    const answers = {};
+    for (const rung of ladder) answers[rung.performer_id] = Number(rung.answers) || 0;
+    const placed = targets.reduce((sum, target) => sum + ((Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING
+      ? 1
+      : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS)), 0);
+    return (100 * placed) / targets.length;
+  }
+
+  // Streak heat: the badge warms through these as answers chain up.
+  function streakHeat(streak) {
+    if (streak >= 25) return "legendary";
+    if (streak >= 10) return "blazing";
+    if (streak >= 5) return "hot";
+    return "warm";
+  }
+
+  // A burst of confetti from the streak badge at a milestone.
+  function MatchupConfetti({ burst }) {
+    const pieces = React.useMemo(() => Array.from({ length: 28 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 28 + Math.random() * 0.4;
+      const distance = 40 + Math.random() * 70;
+      return {
+        key: i,
+        style: {
+          "--dx": `${Math.cos(angle) * distance}px`,
+          "--dy": `${Math.sin(angle) * distance - 30}px`,
+          "--rot": `${Math.round(Math.random() * 720 - 360)}deg`,
+          "--hue": `${Math.round(Math.random() * 360)}`,
+          animationDelay: `${Math.round(Math.random() * 80)}ms`,
+        },
+      };
+    }), [burst]);
+    return React.createElement("span", { className: "curator-matchup-confetti", "aria-hidden": "true" },
+      pieces.map((piece) => React.createElement("i", { key: piece.key, style: piece.style })));
+  }
+
+  // A placed box's celebration: two rings, a burst of stars and a little
+  // "placed" tag with the name rising out of it.
+  function MatchupCellBurst({ left, top, name }) {
+    const rays = React.useMemo(() => Array.from({ length: 26 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 26 + Math.random() * 0.25;
+      const distance = 34 + Math.random() * 56;
+      return {
+        key: i,
+        style: {
+          "--dx": `${Math.cos(angle) * distance}px`,
+          "--dy": `${Math.sin(angle) * distance}px`,
+          "--size": `${5 + Math.round(Math.random() * 6)}px`,
+          animationDelay: `${Math.round(Math.random() * 160)}ms`,
+        },
+      };
+    }), []);
+    return React.createElement("span", { className: "curator-matchup-cell-burst", style: { left: `${left}px`, top: `${top}px` }, "aria-hidden": "true" },
+      React.createElement("b"),
+      React.createElement("b", { className: "is-late" }),
+      rays.map((ray) => React.createElement("i", { key: ray.key, style: ray.style })),
+      name && React.createElement("em", null, `✓ ${name}`));
+  }
+
+  // What a progress box stands for, on hover, focus or tap.
+  function MatchupCellCard({ target, left, top, answers, rank }) {
+    const kind = React.useContext(MatchupKindContext);
+    const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
+    const status = settled ? "Settled by your viewing"
+      : answers >= MATCHUP_PLACED_ANSWERS ? `Placed: ${answers} answers`
+      : `${answers} of ${MATCHUP_PLACED_ANSWERS} answers`;
+    return React.createElement(
+      "span",
+      { className: "curator-matchup-cell-card", style: { left: `${left}px`, top: `${top}px` }, role: "tooltip" },
+      kind.portrait(target.performer_id) && React.createElement("img", { src: kind.portrait(target.performer_id), alt: "" }),
+      React.createElement("span", null,
+        React.createElement("strong", null, target.name || kind.fallbackName(target.performer_id)),
+        rank != null && React.createElement("small", null, `#${rank + 1} on your ladder`),
+        React.createElement("small", null, status))
+    );
+  }
+
+  function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced, modes }) {
+    const kind = React.useContext(MatchupKindContext);
+    const nodes = React.useRef({});
+    const percent = done == null ? null : Math.floor(done);
+    const [hovered, setHovered] = React.useState(null);
+    const shown = useCountUp(percent);
+    const milestone = MATCHUP_STREAK_MILESTONES.includes(streak);
+    const decided = Number(confidence?.decided) || 0;
+    const agreement = decided >= MATCHUP_CONFIDENCE_MIN ? Math.round((100 * (Number(confidence.predicted) || 0)) / decided) : null;
+    if (percent == null) return null;
+    const answers = {};
+    for (const rung of ladder) answers[rung.performer_id] = Number(rung.answers) || 0;
+    const rank = {};
+    ladder.forEach((rung, i) => { rank[rung.performer_id] = i; });
+    const show = (target, node) => setHovered(node ? { target, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop } : null);
+    return React.createElement(
+      "div",
+      { className: `curator-matchup-progress${filling ? " is-filling" : ""}${justPlaced?.size ? " is-celebrating" : ""}`, title: [
+        `Your top ${targets.length} ${kind.plural} by weight in For You, one cell each. A cell fills a fifth per answer about it; ones your viewing has clearly settled start full.`,
+        agreement != null ? `Curator predicts ${agreement}% of your picks from your viewing and your other answers.` : "",
+      ].filter(Boolean).join(" ") },
+      React.createElement("div", { className: "curator-matchup-progress-head" },
+        React.createElement("span", null, "Ranking"),
+        React.createElement("strong", null, `${shown}%`),
+        React.createElement("span", null, "done"),
+        React.createElement("small", null, `· your top ${targets.length} ${kind.plural}`),
+        React.createElement("span", { className: "curator-matchup-spacer" }),
+        modes || null,
+        React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
+          streak > 0 && React.createElement("span", {
+            key: `s${streak}`,
+            className: `curator-matchup-streak is-${streakHeat(streak)}${milestone ? " is-milestone" : ""}`,
+          }, milestone ? `${streak} in a row!` : `×${streak} streak`),
+          streak === 0 && ended > 1 && React.createElement("span", { key: `e${ended}`, className: "curator-matchup-streak is-ended" }, `Streak ended at ${ended}`),
+          milestone && React.createElement(MatchupConfetti, { key: `c${streak}`, burst: streak }))),
+      React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Ranking ${percent}% done` },
+        targets.map((target) => {
+          const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
+          const level = settled ? 1 : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS);
+          return React.createElement("span", {
+            key: target.performer_id,
+            ref: (node) => { cellRef(target.performer_id, node); if (node) nodes.current[target.performer_id] = node; else delete nodes.current[target.performer_id]; },
+            tabIndex: 0,
+            "aria-label": target.name,
+            onMouseEnter: (event) => show(target, event.currentTarget),
+            onFocus: (event) => show(target, event.currentTarget),
+            onMouseLeave: () => setHovered(null),
+            onBlur: () => setHovered(null),
+            onClick: (event) => { const node = event.currentTarget; setHovered((current) => current && current.target === target ? null : { target, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop }); },
+            className: `curator-matchup-cell${settled ? " is-settled" : ""}${level >= 1 && !settled ? " is-placed" : ""}${glow.has(target.performer_id) ? " is-glowing" : ""}${justPlaced?.has(target.performer_id) ? " is-just-placed" : ""}${pairIds.includes(target.performer_id) ? " is-current" : ""}`,
+          }, React.createElement("span", { style: { height: `${Math.round(level * 100)}%` } }));
+        }),
+        [...(justPlaced || [])].map((id) => {
+          const node = nodes.current[id];
+          const target = targets.find((entry) => entry.performer_id === id);
+          return node && React.createElement(MatchupCellBurst, { key: `b${id}`, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop + node.offsetHeight / 2, name: target?.name });
+        }),
+        hovered && React.createElement(MatchupCellCard, {
+          target: hovered.target, left: hovered.left, top: hovered.top,
+          answers: answers[hovered.target.performer_id] || 0, rank: rank[hovered.target.performer_id],
+        })),
+      React.createElement("p", { className: "curator-matchup-legend" },
+        `Each box is one of your top ${targets.length} ${kind.plural}. `,
+        React.createElement("span", { className: "curator-matchup-swatch is-settled", "aria-hidden": "true" }), " settled by viewing ",
+        React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), ` fills a fifth per answer `,
+        React.createElement("span", { className: "curator-matchup-swatch is-placed", "aria-hidden": "true" }), " placed ",
+        React.createElement("span", { className: "curator-matchup-swatch is-current", "aria-hidden": "true" }), " in this matchup")
+    );
+  }
+
+  // Curator's chat on the matchups page: a verdict after each pick, read
+  // against the ladder as it stood (what Curator expected), now and then a
+  // second beat (placed, progress, streaks, records). Lines come from
+  // shuffled decks as in the ranking-plugin chat, and the ranking chat's play
+  // facts and trait lines join in when they apply. Nothing is said before a
+  // pick that could lean on it.
+  const MATCHUP_CHAT = {
+    hello: [
+      "Your ranking is {n}% done.",
+      "{k} of your top {t} still need a place on your ladder.",
+      "{k} boxes left to fill.",
+      "Your top {t} are {n}% placed.",
+    ],
+    helloDone: [
+      "All of your top {t} are placed. More answers refine the order.",
+      "Every box is filled. Further matchups fine-tune the ladder.",
+    ],
+    climb: [
+      "{w} moves from #{a} to #{b}.",
+      "{w} rises to #{b}, up from #{a}.",
+      "{w}: #{a} → #{b}.",
+    ],
+    overtake: [
+      "{w} now ranks above {l}.",
+      "{w} moves past {l} on your ladder.",
+      "{l} drops below {w}.",
+    ],
+    gapAgree: [
+      "{w} at #{a}, {l} at #{b}. That matches your ladder.",
+      "As expected: {w} was {g} places above {l}.",
+      "#{a} over #{b}, same order as your ladder.",
+    ],
+    gapSurprise: [
+      "{l} was {g} places above {w}. Updating.",
+      "#{a} over #{b}. Your ladder had them the other way.",
+      "{w} was #{a}, {l} was #{b}. Reversing that.",
+    ],
+    impactUp: [
+      "{w} appears in {n} of your top picks. They move up a little.",
+      "{n} of your top picks feature {w} and rise slightly.",
+    ],
+    impactDown: [
+      "{l} appears in {n} of your top picks. They move down a little.",
+      "{n} of your top picks feature {l} and drop slightly.",
+    ],
+    holds: [
+      "{w} stays at #{b}.",
+      "#{b} remains {w}'s.",
+    ],
+    favWin: [
+      "{w} is a favourite, and wins here.",
+      "The favourite star on {w} holds up.",
+    ],
+    favLose: [
+      "{l} is a favourite, but {w} wins this one.",
+      "{w} beats favourite {l}.",
+    ],
+    tagNewcomer: [
+      "Little data on {w} so far, across {n} scenes in your library.",
+      "This is the first clear signal on {w}, which tags {n} scenes in your library.",
+    ],
+    tagReach: [
+      "{w} is in {n} of your top picks.",
+      "{n} of your top picks carry {w}.",
+    ],
+    tagConfirmsBelow: [
+      "{l} stays below your “not for me” line.",
+      "That backs up {l} sitting below your line.",
+    ],
+    tagDropsBelow: [
+      "{l} drops below your “not for me” line.",
+      "{l} is now under your line.",
+    ],
+    tagRisesAbove: [
+      "{w} climbs back above your “not for me” line.",
+      "{w} is above your line again.",
+    ],
+    tagDone: [
+      "That's all the useful questions for now. {a} answers this visit.",
+      "No more questions for now. {a} answers this visit.",
+    ],
+    newcomer: [
+      "Little data on {w} so far, and {n} of their scenes are in your library.",
+      "This is the first clear signal on {w}, with {n} scenes in your library.",
+    ],
+    costar: [
+      "They share scenes, and {w} is the one you prefer.",
+      "Co-stars, with {w} preferred.",
+    ],
+    recordClean: [
+      "{w} is {n}–0 in your matchups.",
+      "{w}: {n} wins, no losses.",
+    ],
+    recordTurn: [
+      "{w} is now {n}–{m} in your matchups.",
+      "{w}: {n} wins, {m} losses.",
+    ],
+    recordSlide: [
+      "{l} is 0–{n} in your matchups.",
+      "{n} losses, no wins for {l}.",
+    ],
+    revenge: [
+      "{w} beats {l}, reversing their last result.",
+      "Last time {l} won. This time {w}.",
+    ],
+    again: [
+      "{w} over {l} again.",
+      "Same result as before: {w}.",
+    ],
+    tieFar: [
+      "Even, though they were {g} places apart (#{a} and #{b}). Moving them closer.",
+      "{w} and {l} are level for you; they were #{a} and #{b}.",
+    ],
+    tieNear: [
+      "Even, and they were already close: #{a} and #{b}.",
+      "Level. #{a} and #{b} were already neighbours.",
+    ],
+    tieMoved: [
+      "Even. #{a} and #{b} move a little closer.",
+      "{w} and {l} were {g} places apart; that gap narrows.",
+    ],
+    tieCostar: [
+      "Co-stars, rated even.",
+      "Even for a pair who share scenes.",
+    ],
+    skip: [
+      "Skipped.",
+      "Skipped. On to the next.",
+      "No answer on this one.",
+    ],
+    done: [
+      "That's all the useful questions for now. {a} answers this visit.",
+      "No more questions for now. {a} answers this visit; your picks update when you leave this page.",
+    ],
+    placed: [
+      "{p} is placed at #{r} ✓",
+      "Five answers on {p}. Placed ✓",
+      "{p} placed ✓ {k} of your top {t}.",
+      "Box filled: {p}, #{r} ✓",
+    ],
+    placedPlain: [
+      "{p} is placed ✓",
+      "Five answers on {p}. Placed ✓",
+      "{p} placed ✓ {k} of your top {t}.",
+    ],
+    placedTwo: [
+      "Two placed: {p} ✓✓",
+      "{p}, both placed ✓✓ {k} of {t}.",
+    ],
+    placedFirst: [
+      "First placement this visit: {p} ✓",
+      "{p} is the first placed this visit ✓",
+    ],
+    placedRun: [
+      "{v} placed this visit. Latest: {p} ✓",
+      "{p} ✓ That's {v} this visit.",
+    ],
+    topPlaced: [
+      "Your top {n} are all placed 🏆",
+      "{p} completes your top {n} 🏆",
+    ],
+    progress: [
+      "Ranking {n}% done.",
+      "{n}% of your top {t} placed.",
+    ],
+    allPlaced: [
+      "All {t} placed 🎉",
+      "Every box is filled 🎉",
+    ],
+    answerStreak: [
+      "{n} answers in a row.",
+      "{n} straight answers, no skips.",
+    ],
+  };
+  const MATCHUP_CHAT_PROGRESS_STEP = 5;
+  const MATCHUP_CHAT_FAVOURITE_GAP = 5;
+  const MATCHUP_PLACED_RUNS = new Set([3, 5, 10, 15, 20, 30]);
+  const MATCHUP_TOP_RUNS = [10, 25, 50];
+  const MATCHUP_CHAT_STREAKS = new Set([5, 10, 25, 50, 100]);
+  function matchupChatText(key, values = {}) {
+    let text = rankingPick(MATCHUP_CHAT, key, `matchup:${key}`);
+    for (const [name, value] of Object.entries(values)) text = text.replaceAll(`{${name}}`, String(value));
+    return text.replace(/(^|[.!?]\s+)([a-z])/g, (_, start, letter) => start + letter.toUpperCase());
+  }
+  function matchupChatSession() {
+    return { total: 0, agreed: 0, puzzled: 0, wins: {}, recent: [], record: null, plays: null, taste: null, favourites: new Set(), favouriteAt: -Infinity };
+  }
+  // A newcomer: Curator has almost no evidence and no earlier answers.
+  const matchupChatFresh = (side) => (Number(side.confidence) || 0) < 0.2 && !(Number(side.answers) > 0);
+  // Expected or not, from the ladder before the pick, on the ranking chat's
+  // tiers (value gaps on the same scale).
+  function matchupChatTier(before, winner, loser) {
+    if (matchupChatFresh(winner) && matchupChatFresh(loser)) return "unknown";
+    const value = (side) => {
+      const rung = before.find((entry) => entry.performer_id === side.performer_id);
+      return rung ? Number(rung.value) || 0 : Number(side.value) || 0;
+    };
+    const diff = value(winner) - value(loser);
+    return diff >= RANKING_CLEAR ? "dependable"
+      : diff >= RANKING_EDGE ? "agree"
+        : diff > -RANKING_EDGE ? "close"
+          : diff > -RANKING_TWIST ? "surprise" : "twist";
+  }
+  function matchupChatChoose(options, recent) {
+    // Kinds said in the last two picks weigh much less, so lines rotate.
+    const weight = (option) => option.weight * (recent.includes(option.kind) ? 0.15 : 1);
+    let roll = Math.random() * options.reduce((sum, option) => sum + weight(option), 0);
+    return options.find((option) => (roll -= weight(option)) < 0) || options[options.length - 1];
+  }
+  // The verdict for one answer: { tier, kind, text }. `before` and `after`
+  // are the ladders around it; `session.record` holds earlier answers per
+  // performer ({ won, lost, even } opponent names).
+  function matchupVerdict(session, { choice, item, before, after }) {
+    const rankOf = (rungs, side) => rungs.findIndex((rung) => rung.performer_id === side.performer_id);
+    const options = [];
+    const add = (kind, weight, values = {}, table = MATCHUP_CHAT, trait = null) => options.push({ kind, weight, values, table, trait });
+    const costar = !!item.context_scene_id;
+    if (choice === "tie") {
+      const [w, l] = [item.left, item.right];
+      const a = rankOf(before, w); const b = rankOf(before, l);
+      const gap = a >= 0 && b >= 0 ? Math.abs(a - b) : 0;
+      const moved = [w, l].some((side) => rankOf(before, side) !== rankOf(after, side));
+      const ranks = { a: Math.min(a, b) + 1, b: Math.max(a, b) + 1, g: gap };
+      if (gap >= 8 && moved) add("tieFar", 3, ranks);
+      else if (gap <= 3) add("tieNear", 3, ranks);
+      else add("tieMoved", 2, ranks);
+      if (costar) add("tieCostar", 1);
+      add("draw", 0.3, {}, RANKING_LINES);
+      const chosen = matchupChatChoose(options, session.recent);
+      return { tier: chosen.kind === "tieNear" ? "agree" : "close", kind: chosen.kind, text: matchupChatFill(chosen, w, l) };
+    }
+    const winner = choice === "left" ? item.left : item.right;
+    const loser = choice === "left" ? item.right : item.left;
+    const tier = matchupChatTier(before, winner, loser);
+    const agreed = tier === "dependable" || tier === "agree";
+    const surprised = tier === "surprise" || tier === "twist";
+    const from = rankOf(before, winner); const to = rankOf(after, winner);
+    const loserBefore = rankOf(before, loser); const loserAfter = rankOf(after, loser);
+    if (surprised && from >= 0 && to >= 0 && from - to >= 10) add("climb", 3, { a: from + 1, b: to + 1 });
+    else if (surprised && from > loserBefore && to >= 0 && to < loserAfter) add("overtake", 2);
+    if (agreed && to >= 0 && to < 10) add("holds", 1, { b: to + 1 });
+    // Concrete lines first: where the two stood, and what moves with them.
+    if (from >= 0 && loserBefore >= 0) {
+      const gap = Math.abs(loserBefore - from);
+      const ranks = { a: from + 1, b: loserBefore + 1, g: gap };
+      if (agreed && gap >= 5) add("gapAgree", 2, ranks);
+      if (surprised && gap >= 3) add("gapSurprise", 2.5, ranks);
+    }
+    const lifts = Number(winner.pool_scenes) || 0;
+    const cools = Number(loser.pool_scenes) || 0;
+    if (session.tags) {
+      // A tag pick alone changes no scores: only the "not for me" line and
+      // Don't care do. So the lines are about the line, not the picks.
+      const below = (rungs, side) => !!rungs.find((rung) => rung.performer_id === side.performer_id)?.below_line;
+      const hasLine = after.some((rung) => rung.line_after);
+      if (hasLine && below(before, winner) && !below(after, winner)) add("tagRisesAbove", 4);
+      else if (hasLine && !below(before, loser) && below(after, loser)) add("tagDropsBelow", 4);
+      else if (hasLine && below(after, loser) && !below(after, winner)) add("tagConfirmsBelow", 2);
+      if (lifts >= 3) add("tagReach", 1.5, { n: lifts });
+    } else {
+      if (lifts >= 3) add("impactUp", 2, { n: lifts });
+      if (cools >= 3) add("impactDown", 1.5, { n: cools });
+    }
+    // Many performers are favourites, so a favourite line comes at most
+    // every few picks and once per performer in a visit.
+    const favouriteOk = (side) => side.untested_favorite && !session.favourites.has(side.performer_id)
+      && session.total - session.favouriteAt >= MATCHUP_CHAT_FAVOURITE_GAP;
+    if (favouriteOk(winner)) add("favWin", 1);
+    if (favouriteOk(loser)) add("favLose", 1);
+    if (matchupChatFresh(winner) && Number(winner.library_scenes) >= 2) add(session.tags ? "tagNewcomer" : "newcomer", 2, { n: Number(winner.library_scenes) });
+    if (costar) add("costar", 1);
+    const record = session.record || {};
+    const won = record[winner.performer_id] || { won: [], lost: [], even: [] };
+    const lost = record[loser.performer_id] || { won: [], lost: [], even: [] };
+    if (won.lost.includes(loser.name)) add("revenge", 3);
+    else if (won.won.includes(loser.name)) add("again", 2);
+    const wins = won.won.length + 1;
+    if (wins >= 3 && won.lost.length === 0) add("recordClean", 2.5, { n: wins });
+    else if (wins >= 2 && won.lost.length >= 2) add("recordTurn", 1.5, { n: wins, m: won.lost.length });
+    const losses = lost.lost.length + 1;
+    if (losses >= 3 && lost.won.length === 0) add("recordSlide", 2, { n: losses });
+    const w = { id: winner.performer_id, name: winner.name };
+    const l = { id: loser.performer_id, name: loser.name };
+    const trait = rankingTraitVoice(session.taste, tier, w, l, true);
+    if (trait) add(trait.voice, 2.5, {}, RANKING_LINES, trait.trait);
+    const fact = rankingFactVoice(session.plays, tier, w, l, Date.now(), session.taste, true);
+    if (fact) add(fact.voice, 3, fact.values, RANKING_FACTS);
+    // The plain "of course, X" verdicts only when nothing concrete applies.
+    add(tier, options.length ? 0.15 : 1, {}, RANKING_LINES);
+    const chosen = matchupChatChoose(options, session.recent);
+    if (chosen.kind === "favWin" || chosen.kind === "favLose") {
+      session.favourites.add((chosen.kind === "favWin" ? winner : loser).performer_id);
+      session.favouriteAt = session.total;
+    }
+    return { tier, kind: chosen.kind, text: matchupChatFill(chosen, winner, loser) };
+  }
+  function matchupChatFill(chosen, winner, loser) {
+    if (chosen.table !== MATCHUP_CHAT) {
+      return rankingLine(chosen.kind, { name: winner.name }, { name: loser.name }, chosen.table, chosen.trait, chosen.values);
+    }
+    return matchupChatText(chosen.kind, { w: winner.name || "this one", l: loser.name || "the other one", ...chosen.values });
+  }
+  // The second beat, most notable first: someone placed, a progress step,
+  // an answer streak, then the session's own story (agreement streaks,
+  // surprises, a performer on a roll, a milestone, the odd cheer).
+  function matchupKicker(session, { tier, winner, placed, placedCount, topDone, doneBefore, doneAfter, targets, streak }) {
+    const agreed = tier === "dependable" || tier === "agree";
+    const surprised = tier === "surprise" || tier === "twist";
+    const brokenAt = surprised && session.agreed >= 4 ? session.agreed : 0;
+    const reunion = agreed && session.puzzled >= 3;
+    session.agreed = agreed ? session.agreed + 1 : surprised ? 0 : session.agreed;
+    session.puzzled = surprised ? session.puzzled + 1 : agreed ? 0 : session.puzzled;
+    session.total += 1;
+    let wins = 0;
+    if (winner) {
+      wins = (session.wins[winner.performer_id] || 0) + 1;
+      session.wins = { ...session.wins, [winner.performer_id]: wins };
+    }
+    const say = (kind, key, values = {}, table = MATCHUP_CHAT) => ({
+      kind,
+      text: table === MATCHUP_CHAT ? matchupChatText(key, values)
+        : rankingLine(key, { name: winner?.name }, { name: "" }, RANKING_KICKERS).replaceAll("{n}", String(values.n ?? "")),
+    });
+    if (doneAfter != null && doneAfter >= 100 && (doneBefore ?? 0) < 100) return say("milestone", "allPlaced", { t: targets });
+    if (placed.length) {
+      session.placedVisit = (session.placedVisit || 0) + placed.length;
+      const values = { p: placed.map((entry) => entry.name).join(" and "), r: placed[0].rank, k: placedCount, t: targets, v: session.placedVisit, n: topDone };
+      if (topDone) return say("milestone", "topPlaced", values);
+      if (session.placedVisit === placed.length) return say("placed", "placedFirst", values);
+      if (MATCHUP_PLACED_RUNS.has(session.placedVisit)) return say("placed", "placedRun", values);
+      return say("placed", placed.length > 1 ? "placedTwo" : placed[0].rank > 0 ? "placed" : "placedPlain", values);
+    }
+    if (doneAfter != null && doneBefore != null
+      && Math.floor(doneAfter / MATCHUP_CHAT_PROGRESS_STEP) > Math.floor(doneBefore / MATCHUP_CHAT_PROGRESS_STEP)) {
+      return say("progress", "progress", { n: Math.floor(doneAfter / MATCHUP_CHAT_PROGRESS_STEP) * MATCHUP_CHAT_PROGRESS_STEP, t: targets });
+    }
+    if (MATCHUP_CHAT_STREAKS.has(streak)) return say("roll", "answerStreak", { n: streak });
+    if (brokenAt) return say("broken", "broken", { n: brokenAt }, RANKING_KICKERS);
+    if (reunion) return say("reunion", "reunion", {}, RANKING_KICKERS);
+    if (surprised && (session.puzzled === 3 || session.puzzled === 5)) return say("puzzled", "puzzled", { n: session.puzzled }, RANKING_KICKERS);
+    if (agreed && (session.agreed === 3 || (session.agreed >= 5 && session.agreed % 5 === 0))) return say("streak", "streak", { n: session.agreed }, RANKING_KICKERS);
+    if (winner?.name && wins >= 3 && (wins === 3 || wins % 5 === 0)) return say("roll", "roll", { n: wins }, RANKING_KICKERS);
+    if (RANKING_MILESTONES.has(session.total)) return say("milestone", "milestone", { n: session.total }, RANKING_KICKERS);
+    if (session.total >= 4 && Math.random() < 0.12) return say("cheer", "cheer", {}, RANKING_KICKERS);
+    return null;
+  }
+  // Earlier answers per performer, a copy this page updates as you answer.
+  function matchupChatRecord(byPerformer) {
+    const out = {};
+    for (const [id, entry] of Object.entries(byPerformer || {})) out[id] = { won: entry.won.slice(), lost: entry.lost.slice(), even: entry.even.slice() };
+    return out;
+  }
+  function matchupChatNote(session, item, choice) {
+    if (!session.record) return;
+    const entry = (id) => (session.record[id] ||= { won: [], lost: [], even: [] });
+    if (choice === "tie") {
+      entry(item.left.performer_id).even.push(item.right.name);
+      entry(item.right.performer_id).even.push(item.left.name);
+      return;
+    }
+    const [winner, loser] = choice === "left" ? [item.left, item.right] : [item.right, item.left];
+    entry(winner.performer_id).won.push(loser.name);
+    entry(loser.performer_id).lost.push(winner.name);
+  }
+  function matchupChatUnnote(session, item, choice) {
+    if (!session.record) return;
+    const drop = (id, list, name) => {
+      const names = session.record[id]?.[list];
+      const at = names ? names.lastIndexOf(name) : -1;
+      if (at >= 0) names.splice(at, 1);
+    };
+    if (choice === "tie") {
+      drop(item.left.performer_id, "even", item.right.name);
+      drop(item.right.performer_id, "even", item.left.name);
+      return;
+    }
+    const [winner, loser] = choice === "left" ? [item.left, item.right] : [item.right, item.left];
+    drop(winner.performer_id, "won", loser.name);
+    drop(loser.performer_id, "lost", winner.name);
+  }
+  function matchupHello(done, targets) {
+    if (done == null || !targets) return null;
+    const left = targets.length - Math.round((done / 100) * targets.length);
+    const hour = new Date().getHours();
+    if (Math.random() < 0.35) {
+      const time = hour < 5 || hour >= 23 ? "night" : hour < 11 ? "morning" : hour < 17 ? "afternoon" : "evening";
+      return { mood: "👋", line: rankingPick(RANKING_KICKERS, time) };
+    }
+    return { mood: "👋", line: matchupChatText(done >= 100 ? "helloDone" : "hello", { n: Math.floor(done), k: Math.max(1, left), t: targets.length }) };
+  }
+
+  // A message for the chat by the heading: the line, then a second beat,
+  // with the pair's names linked to their pages.
+  function matchupChatSpecs(message, sides = [], href = (id) => `/performers/${id}`) {
+    const linked = (text) => {
+      const links = [];
+      for (const side of sides) {
+        if (!side?.name) continue;
+        let at = text.indexOf(side.name);
+        while (at >= 0) {
+          if (!links.some((link) => at < link.end && at + side.name.length > link.start)) links.push({ start: at, end: at + side.name.length, to: href(side.performer_id) });
+          at = text.indexOf(side.name, at + side.name.length);
+        }
+      }
+      return links.sort((x, y) => x.start - y.start);
+    };
+    return [
+      { text: message.line, mood: message.mood, links: linked(message.line) },
+      message.kicker && { text: message.kicker.text, mood: MATCHUP_CHAT_KICKER_MOODS[message.kicker.kind] || "✨", links: linked(message.kicker.text) },
+    ].filter(Boolean);
+  }
+  const MATCHUP_CHAT_KICKER_MOODS = { placed: "✅", progress: "📈", milestone: "🎉", roll: "🔥", streak: "😎", broken: "😅", puzzled: "🧐", reunion: "🤝", cheer: "💙" };
+
+  // Curator's row right above the cards, where your eyes are while you
+  // pick: the line, then the second beat dropping in under it. The row's
+  // height is held, so the cards never move. Typing is quick here; the next
+  // pair is only a moment away.
+  const MATCHUP_CHAT_PACE = 0.45;
+  function MatchupRowChat({ message, hidden, onDismiss, children }) {
+    const [shown, setShown] = React.useState(1);
+    React.useEffect(() => { setShown(1); }, [message?.id]);
+    const specs = hidden ? [] : (message?.specs || []);
+    return React.createElement(
+      "div",
+      { className: "curator-matchup-row" },
+      React.createElement(
+        "div",
+        { className: `curator-matchup-row-chat${hidden ? " is-hidden" : ""}` },
+        specs.length > 0 && React.createElement("span", { key: `m${message.id}`, className: "curator-ranking-mood curator-page-chat-mood", "aria-hidden": "true" }, specs[0].mood),
+        specs.length > 0 && React.createElement("span", { className: "curator-ranking-sr", role: "status" }, specs.map((spec) => spec.text).join(" ")),
+        specs.slice(0, shown).map((spec, index) => React.createElement(RankingBubble, {
+          key: `l${message.id}-${index}`, text: spec.text, links: spec.links, delay: index ? 120 : 0, pace: MATCHUP_CHAT_PACE,
+          className: index ? "curator-ranking-kicker curator-matchup-row-second" : "curator-matchup-row-first",
+          onDone: () => setShown((count) => Math.max(count, index + 2)),
+        })),
+        specs.length > 0 && React.createElement("button", {
+          type: "button", className: "curator-matchup-row-chat-close", onClick: onDismiss,
+          "aria-label": "Hide Curator's comments",
+          title: "Hide Curator's comments for this visit. To turn them off for good: Settings › Plugins › Stash Curator.",
+        }, "×")
+      ),
+      children
+    );
+  }
+
+  // The matchup page, for performers or (a pilot) tags: `kind` says which.
+  // Stash's own performer ratings, live: id -> rating100 (null: unrated).
+  async function stashPerformerRatings(ids) {
+    const out = {};
+    for (let i = 0; i < ids.length; i += 500) {
+      const data = await stashQuery("query ($ids: [ID!]) { findPerformers(ids: $ids, filter: { per_page: -1 }) { performers { id rating100 } } }", { ids: ids.slice(i, i + 500) });
+      for (const performer of data.findPerformers.performers) out[String(performer.id)] = performer.rating100 ?? null;
+    }
+    return out;
+  }
+  // Set ratings in Stash, a batch per request; `onProgress(done)`.
+  async function setStashPerformerRatings(items, onProgress) {
+    for (let i = 0; i < items.length; i += 40) {
+      const batch = items.slice(i, i + 40);
+      const fields = batch.map((item, k) => `m${k}: performerUpdate(input: { id: ${JSON.stringify(String(item.id))}, rating100: ${item.rating100 == null ? "null" : Math.round(item.rating100)} }) { id }`);
+      await stashQuery(`mutation { ${fields.join(" ")} }`, {});
+      onProgress(Math.min(items.length, i + batch.length));
+    }
+  }
+
+  // Curate -> Your ladder: every performer on your matchup ladder, in order,
+  // to browse, filter and sort; place anyone again; and write the order to
+  // Stash ratings (and put the old ones back).
+  const LADDER_PAGE_FILTERS = [
+    { value: "all", label: "Everyone" },
+    { value: "answered", label: "Answered about" },
+    { value: "favourites", label: "Favourites" },
+    { value: "rated", label: "Rated by you" },
+    { value: "curator", label: "Rated by Curator" },
+  ];
+  const LADDER_PAGE_SORTS = [
+    { value: "ladder", label: "Ladder" },
+    { value: "name", label: "Name" },
+    { value: "rating", label: "Your rating" },
+    { value: "scenes", label: "Scenes" },
+    { value: "answers", label: "Answers" },
+  ];
+  function PerformerLadderPage({ active = true, onBack = null, onPlace = null }) {
+    const routerHistory = useHistory();
+    const routeLocation = useLocation();
+    const pageRef = React.useRef(null);
+    const [data, setData] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [query, setQuery] = React.useState("");
+    const [filter, setFilter] = React.useState("all");
+    const [sort, setSort] = React.useState("ladder");
+    const [shown, setShown] = React.useState(150);
+    const [panel, setPanelState] = React.useState(null); // "write" | "restore"
+    const setPanel = (next) => setPanelState((current) => {
+      const value = typeof next === "function" ? next(current) : next;
+      panelRef.current = value;
+      return value;
+    });
+    const [scope, setScope] = React.useState("answered");
+    const [keepOwn, setKeepOwn] = React.useState(true);
+    const [plan, setPlan] = React.useState(null);
+    const [progress, setProgress] = React.useState(null);
+    const [note, setNote] = React.useState("");
+    const load = React.useCallback(() => operation({ operation: "get_performer_ladder" })
+      .then((result) => { setData(result); setError(""); }, (failure) => setError(failure.message)), []);
+    // Fresh each time the tab opens: answers since change the order.
+    React.useEffect(() => { if (active) load(); }, [load, active]);
+    // Keys: / searches, W opens Write, Esc closes a panel (or goes back to
+    // the matchups, as M does).
+    const panelRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        if (!pageRef.current?.offsetParent) return;
+        const typed = event.key;
+        const action = typed === "/" ? () => pageRef.current.querySelector(".curator-ladder-page-tools input")?.focus()
+          : typed === "w" || typed === "W" ? () => setPanel((current) => (current === "write" ? null : "write"))
+            : typed === "Escape" ? () => { if (panelRef.current) setPanel(null); else onBack?.(); }
+              : (typed === "m" || typed === "M") && onBack ? onBack : null;
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [active, onBack]);
+    useCuratorActivity("performer-ladder", data === null && !error, "Loading your ladder…");
+    const ladder = data?.ladder || [];
+    const writes = data?.rating_writes || [];
+    const answered = ladder.filter((rung) => Number(rung.answers) > 0);
+    // The plan needs Stash's live ratings: looked up when the panel opens
+    // or an option changes.
+    React.useEffect(() => {
+      if (panel !== "write" && panel !== "restore") return undefined;
+      let current = true;
+      setPlan(null);
+      const ids = panel === "write" ? (scope === "answered" ? answered : ladder).map((rung) => rung.performer_id) : writes.map((write) => write.performer_id);
+      stashPerformerRatings(ids).then((live) => {
+        if (!current) return;
+        setPlan(panel === "write"
+          ? { for: "write", live, items: ladderRatingPlan(scope === "answered" ? answered : ladder, live, keepOwn) }
+          : { for: "restore", live, ...ratingRestorePlan(writes, live) });
+      }, (failure) => current && setError(failure.message));
+      return () => { current = false; };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [panel, scope, keepOwn, data]);
+    async function write() {
+      const items = plan.items;
+      setProgress({ done: 0, total: items.length });
+      try {
+        await operation({ operation: "record_rating_writes", items: items.map((item) => ({ performer_id: item.performer_id, current_rating100: item.current, written_rating100: item.next })) });
+        await setStashPerformerRatings(items.map((item) => ({ id: item.performer_id, rating100: item.next })), (done) => setProgress({ done, total: items.length }));
+        setNote(`Wrote ${items.length} ${items.length === 1 ? "rating" : "ratings"} to Stash. Restore puts the earlier ones back.`);
+        setPanel(null);
+      } catch (failure) {
+        setError(`${failure.message} Ratings written so far stay recorded, so Restore can still put them back.`);
+      } finally {
+        setProgress(null);
+        load();
+      }
+    }
+    async function restore() {
+      const items = plan.restore;
+      setProgress({ done: 0, total: items.length });
+      try {
+        await setStashPerformerRatings(items.map((item) => ({ id: item.performer_id, rating100: item.original_rating100 })), (done) => setProgress({ done, total: items.length }));
+        await operation({
+          operation: "clear_rating_writes",
+          items: [
+            ...items.map((item) => ({ performer_id: item.performer_id, rating100: item.original_rating100 })),
+            ...plan.changed.map((item) => ({ performer_id: item.performer_id, rating100: plan.live[item.performer_id] ?? null })),
+          ],
+        });
+        setNote(`Put back ${items.length} earlier ${items.length === 1 ? "rating" : "ratings"}${plan.changed.length ? `; ${plan.changed.length} changed in Stash since ${plan.changed.length === 1 ? "was" : "were"} left as ${plan.changed.length === 1 ? "it was" : "they were"}` : ""}.`);
+        setPanel(null);
+      } catch (failure) {
+        setError(failure.message);
+      } finally {
+        setProgress(null);
+        load();
+      }
+    }
+    if (data === null) return error ? React.createElement("div", { className: "alert alert-warning" }, error) : null;
+    const text = query.trim().toLowerCase();
+    const keep = {
+      all: () => true, answered: (rung) => Number(rung.answers) > 0, favourites: (rung) => !!rung.favorite,
+      rated: (rung) => rung.rating100 != null, curator: (rung) => rung.curator_rating100 != null,
+    }[filter];
+    const rows = ladder.map((rung, at) => ({ rung, at })).filter(({ rung }) => keep(rung) && (!text || (rung.name || "").toLowerCase().includes(text)));
+    const by = {
+      ladder: (a, b) => a.at - b.at,
+      name: (a, b) => (a.rung.name || "").localeCompare(b.rung.name || ""),
+      rating: (a, b) => (b.rung.rating100 ?? -1) - (a.rung.rating100 ?? -1) || a.at - b.at,
+      scenes: (a, b) => (Number(b.rung.library_scenes) || 0) - (Number(a.rung.library_scenes) || 0) || a.at - b.at,
+      answers: (a, b) => (Number(b.rung.answers) || 0) - (Number(a.rung.answers) || 0) || a.at - b.at,
+    }[sort];
+    rows.sort(by);
+    const chips = (options, value, onChange) => React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
+      options.map((option) => React.createElement("button", {
+        key: option.value, type: "button", role: "radio", "aria-checked": value === option.value,
+        className: `curator-setup-chip${value === option.value ? " is-active" : ""}`, onClick: () => onChange(option.value),
+      }, option.label)));
+    const placeHref = (rung) => `?view=curate&section=performers&place=${encodeURIComponent(rung.performer_id)}&label=${encodeURIComponent(rung.name || "")}`;
+    // The plan for the open panel only (a write plan lingers a moment after
+    // switching to Restore).
+    const shownPlan = plan && plan.for === panel ? plan : null;
+    const writePanel = panel === "write" && React.createElement("section", { className: "curator-mode-setup is-write", "aria-label": "Write to Stash ratings" },
+      React.createElement("header", null, React.createElement("h3", null, "Write your ladder to Stash ratings"),
+        React.createElement(Button, { size: "sm", variant: "link", onClick: () => setPanel(null) }, "Close")),
+      React.createElement("p", { className: "curator-mode-setup-lead" },
+        `Your #1 gets ${LADDER_RATING_TOP} (5 stars), the last ${LADDER_RATING_BOTTOM} (1 star), evenly by place. Curator remembers every rating it replaces, so Restore can put them back, and it keeps reading your own ratings from before, so these don't feed back into your recommendations.`),
+      React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Who"),
+        chips([{ value: "answered", label: `Answered about (${answered.length})` }, { value: "ladder", label: `Whole ladder (${ladder.length})` }], scope, setScope)),
+      React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Existing ratings"),
+        chips([{ value: true, label: "Keep them (only fill unrated)" }, { value: false, label: "Replace them" }], keepOwn, setKeepOwn)),
+      !shownPlan && React.createElement("p", { className: "curator-mode-setup-lead" }, "Reading the ratings in Stash…"),
+      shownPlan && React.createElement(React.Fragment, null,
+        React.createElement("p", { className: "curator-mode-setup-lead", role: "status" },
+          shownPlan.items.length
+            ? `${shownPlan.items.length} ${shownPlan.items.length === 1 ? "rating" : "ratings"} to write: ${shownPlan.items.filter((item) => item.current == null).length} unrated now, ${shownPlan.items.filter((item) => item.current != null).length} replacing a rating.`
+            : "Nothing to write: Stash already has these ratings."),
+        shownPlan.items.length > 0 && React.createElement("ol", { className: "curator-rating-plan" },
+          shownPlan.items.slice(0, 8).map((item) => React.createElement("li", { key: item.performer_id },
+            React.createElement("span", null, `#${item.rank} ${item.name}`),
+            React.createElement("small", null, `${item.current == null ? "unrated" : item.current} → ${item.next}`))),
+          shownPlan.items.length > 8 && React.createElement("li", { className: "is-more" }, `…and ${shownPlan.items.length - 8} more`))),
+      React.createElement("div", { className: "curator-mode-setup-actions" },
+        progress && React.createElement("small", { role: "status" }, `Writing ${progress.done} of ${progress.total}…`),
+        React.createElement(Button, { size: "sm", variant: "primary", disabled: !shownPlan || !shownPlan.items.length || !!progress, onClick: write },
+          shownPlan?.items.length ? `Write ${shownPlan.items.length} ${shownPlan.items.length === 1 ? "rating" : "ratings"}` : "Write")));
+    const restorePanel = panel === "restore" && React.createElement("section", { className: "curator-mode-setup is-restore", "aria-label": "Restore ratings" },
+      React.createElement("header", null, React.createElement("h3", null, "Put back the earlier ratings"),
+        React.createElement(Button, { size: "sm", variant: "link", onClick: () => setPanel(null) }, "Close")),
+      !shownPlan && React.createElement("p", { className: "curator-mode-setup-lead" }, "Reading the ratings in Stash…"),
+      shownPlan && React.createElement("p", { className: "curator-mode-setup-lead", role: "status" },
+        `${shownPlan.restore.length} ${shownPlan.restore.length === 1 ? "performer goes" : "performers go"} back to the rating they had before (or to unrated).`,
+        shownPlan.changed.length ? ` ${shownPlan.changed.length === 1 ? "1 was" : `${shownPlan.changed.length} were`} changed in Stash since Curator wrote ${shownPlan.changed.length === 1 ? "it" : "them"} and ${shownPlan.changed.length === 1 ? "stays" : "stay"} as ${shownPlan.changed.length === 1 ? "it is" : "they are"}.` : ""),
+      React.createElement("div", { className: "curator-mode-setup-actions" },
+        progress && React.createElement("small", { role: "status" }, `Restoring ${progress.done} of ${progress.total}…`),
+        React.createElement(Button, { size: "sm", variant: "primary", disabled: !shownPlan || (!shownPlan.restore.length && !shownPlan.changed.length) || !!progress, onClick: restore },
+          shownPlan ? `Restore ${shownPlan.restore.length}` : "Restore")));
+    return React.createElement("div", { className: "curator-ladder-page", ref: pageRef },
+      error && React.createElement("div", { className: "alert alert-warning", role: "status" }, error),
+      note && React.createElement("div", { className: "curator-matchup-run is-done", role: "status" }, React.createElement("span", null, "✓ ", note),
+        React.createElement("a", { href: "/performers?sortby=rating&sortdir=desc", className: "btn btn-link btn-sm" }, "Open in Stash")),
+      React.createElement("div", { className: "curator-ladder-page-head" },
+        React.createElement("div", null,
+          React.createElement("strong", null, `${ladder.length} performers`),
+          React.createElement("small", null, ` · ${answered.length} answered about${writes.length ? ` · ${writes.length} rated by Curator` : ""}`)),
+        React.createElement("span", { className: "curator-matchup-spacer" }),
+        writes.length > 0 && React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => setPanel(panel === "restore" ? null : "restore") }, "Restore earlier ratings…"),
+        React.createElement(Button, { size: "sm", variant: "primary", disabled: !ladder.length, onClick: () => setPanel(panel === "write" ? null : "write") }, "Write to Stash ratings…")),
+      writePanel, restorePanel,
+      React.createElement("div", { className: "curator-ladder-page-tools" },
+        React.createElement("input", { className: "form-control form-control-sm", type: "search", placeholder: "Find a performer…", value: query, onChange: (event) => { setQuery(event.target.value); setShown(150); } }),
+        chips(LADDER_PAGE_FILTERS, filter, (value) => { setFilter(value); setShown(150); }),
+        React.createElement("label", { className: "curator-matchup-pool" }, React.createElement("span", null, "Sort"),
+          React.createElement("select", { className: "form-control form-control-sm", value: sort, onChange: (event) => setSort(event.target.value) },
+            LADDER_PAGE_SORTS.map((option) => React.createElement("option", { key: option.value, value: option.value }, option.label))))),
+      !ladder.length && React.createElement("div", { className: "alert alert-info" }, "Your ladder is empty: answer a few performer matchups first."),
+      React.createElement("ol", { className: "curator-ladder-list" },
+        rows.slice(0, shown).map(({ rung, at }) => React.createElement("li", { key: rung.performer_id, className: rung.disagrees ? `is-stash-${rung.disagrees}` : "" },
+          React.createElement("span", { className: "curator-ladder-list-rank" }, `#${at + 1}`),
+          React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+          React.createElement("span", { className: "curator-ladder-list-name" },
+            React.createElement("a", { href: `/performers/${rung.performer_id}` }, rung.name),
+            React.createElement("small", null, [
+              `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
+              `${Number(rung.library_scenes) || 0} scenes`,
+            ].join(" · "))),
+          React.createElement("span", { className: "curator-ladder-list-marks" },
+            rung.favorite && React.createElement("span", { title: "Favourite in Stash" }, "♥"),
+            rung.rating100 != null && React.createElement("span", { title: "Your rating in Stash" }, `★${rung.rating100}`),
+            rung.curator_rating100 != null && React.createElement("span", { className: "is-curator", title: "Rating Curator wrote from your ladder" }, `Curator ★${rung.curator_rating100}`)),
+          React.createElement("a", {
+            className: "btn btn-sm btn-outline-secondary", href: placeHref(rung), title: `Climb with ${rung.name}: a few picks to check their rung`,
+            onClick: (event) => {
+              event.preventDefault();
+              if (onPlace) onPlace({ id: rung.performer_id, name: rung.name });
+              else routerHistory.push({ pathname: routeLocation.pathname, search: placeHref(rung) });
+            },
+          }, "Climb")))),
+      rows.length > shown && React.createElement(Button, { size: "sm", variant: "link", onClick: () => setShown(shown + 150) }, `Show more (${rows.length - shown} left)`));
+  }
+
+  // Tag matchups' Ladder tab. By group: each group of tags (StashDB
+  // category) in its own order, which is what your related picks decide,
+  // with where the "not for me" line crosses it. All: the one order the
+  // line cuts (groups sit against each other by viewing and by the bridge
+  // pairs). Don't care: tags taken off, to bring back.
+  function tagGroupName(rung) {
+    const category = rung.category || "";
+    return category ? category.split("/").pop() : "Other";
+  }
+  function tagLadderGroups(ladder) {
+    const groups = new Map();
+    ladder.forEach((rung, at) => {
+      const name = tagGroupName(rung);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push({ rung, at });
+    });
+    return [...groups.entries()].map(([name, rows]) => ({ name, rows }));
+  }
+  function TagLadderPage({ active, ladder, skipped, onLadder, onSkip, onBack }) {
+    const [view, setView] = React.useState("groups");
+    const [query, setQuery] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const pageRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        if (!pageRef.current?.offsetParent) return;
+        const typed = event.key;
+        const action = typed === "/" ? () => pageRef.current.querySelector(".curator-ladder-page-tools input")?.focus()
+          : typed === "Escape" || typed === "m" || typed === "M" ? onBack : null;
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [active, onBack]);
+    async function act(run) {
+      setBusy(true);
+      setError("");
+      try { await run(); } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    }
+    const setLine = (rung) => act(async () => {
+      const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: rung.performer_id });
+      if (result.ladder) onLadder(result.ladder);
+    });
+    const setSkip = (id, skip) => act(async () => onSkip(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip })));
+    const text = query.trim().toLowerCase();
+    const matches = (rung) => !text || String(rung.name || "").toLowerCase().includes(text);
+    const lineAt = ladder.findIndex((rung) => rung.line_after);
+    const row = ({ rung, at }, rankInGroup) => React.createElement("li", {
+      key: rung.performer_id,
+      className: rung.below_line ? (tagLineUnsure(rung) ? "is-below is-unsure" : "is-below") : "",
+    },
+    React.createElement("span", { className: "curator-ladder-list-rank" }, `#${rankInGroup ?? at + 1}`),
+    React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+    React.createElement("span", { className: "curator-ladder-list-name" },
+      React.createElement("strong", null, rung.name),
+      React.createElement("small", null, [
+        `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
+        rankInGroup != null ? `#${at + 1} overall` : tagGroupName(rung),
+        rung.below_line ? (tagLineUnsure(rung) ? "below your line, not sure yet" : "not for me") : "",
+      ].filter(Boolean).join(" · "))),
+    React.createElement("span", { className: "curator-ladder-list-marks" }),
+    React.createElement("span", { className: "curator-tag-ladder-actions" },
+      !rung.line_after && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setLine(rung), title: `Move your "not for me" line to right below ${rung.name}` }, "Line below"),
+      React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => setSkip(rung.performer_id, true), title: `I don't care about ${rung.name}: take it off the ladder` }, "Don't care")));
+    const lineMark = (key, label) => React.createElement("li", { key, className: "curator-tag-line-mark", "aria-label": label }, label);
+    const views = [
+      { value: "groups", label: "By group" },
+      { value: "all", label: "All" },
+      { value: "skipped", label: `Don't care (${skipped.length})` },
+    ];
+    let body;
+    if (view === "groups") {
+      body = tagLadderGroups(ladder).map((group) => {
+        const rows = group.rows.filter(({ rung }) => matches(rung));
+        if (!rows.length) return null;
+        const items = [];
+        let marked = false;
+        rows.forEach((item, i) => {
+          if (!marked && item.rung.below_line) {
+            marked = true;
+            if (i > 0) items.push(lineMark(`line-${group.name}`, "Not for me below here"));
+          }
+          items.push(row(item, group.rows.indexOf(item) + 1));
+        });
+        return React.createElement("section", { key: group.name, className: "curator-tag-ladder-group" },
+          React.createElement("h4", null, group.name, React.createElement("small", null, ` ${group.rows.length} ${group.rows.length === 1 ? "tag" : "tags"}`)),
+          React.createElement("ol", { className: "curator-ladder-list" }, items));
+      });
+    } else if (view === "all") {
+      const items = [];
+      ladder.forEach((rung, at) => {
+        if (matches(rung)) items.push(row({ rung, at }));
+        if (at === lineAt) items.push(lineMark("line", "Not for me below this line"));
+      });
+      body = React.createElement("ol", { className: "curator-ladder-list" }, items);
+    } else {
+      body = skipped.length
+        ? React.createElement("div", { className: "curator-setup-chips" },
+          [...skipped].filter(matches).sort((a, b) => String(a.name).localeCompare(String(b.name))).map((tag) => React.createElement("button", {
+            key: tag.performer_id, type: "button", className: "curator-setup-chip", disabled: busy,
+            onClick: () => setSkip(tag.performer_id, false), title: `Bring ${tag.name} back to the ladder`,
+          }, `↩ ${tag.name}`)))
+        : React.createElement("p", { className: "curator-mode-setup-lead" }, "No tags taken off. Don't care on a card (Q / E) takes one off.");
+    }
+    return React.createElement("div", { className: "curator-ladder-page", ref: pageRef },
+      error && React.createElement("div", { className: "alert alert-warning", role: "status" }, error),
+      React.createElement("div", { className: "curator-ladder-page-head" },
+        React.createElement("div", null,
+          React.createElement("strong", null, `${ladder.length} tags`),
+          React.createElement("small", null, lineAt >= 0 ? ` · not for me below ${ladder[lineAt].name}` : " · no \"not for me\" line yet")),
+        React.createElement("span", { className: "curator-matchup-spacer" })),
+      React.createElement("p", { className: "curator-mode-setup-lead" }, view === "groups"
+        ? "Each group in the order your picks give it. Groups sit against each other by what you watch and the odd pair across groups; that only matters for which side of your line a tag is on."
+        : view === "all" ? "Every tag in one order, cut by your \"not for me\" line. Line below moves it." : "Each keeps half of what your viewing taught Curator and stays out of matchups."),
+      React.createElement("div", { className: "curator-ladder-page-tools" },
+        React.createElement("input", { className: "form-control form-control-sm", type: "search", placeholder: "Find a tag…", value: query, onChange: (event) => setQuery(event.target.value) }),
+        React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
+          views.map((option) => React.createElement("button", {
+            key: option.value, type: "button", role: "radio", "aria-checked": view === option.value,
+            className: `curator-setup-chip${view === option.value ? " is-active" : ""}`, onClick: () => setView(option.value),
+          }, option.label)))),
+      !ladder.length && view !== "skipped" && React.createElement("div", { className: "alert alert-info" }, "Your tag ladder is empty: answer a few tag matchups first."),
+      body);
+  }
+
+  // Arrow keys in a mode's setup: within a row of options (a radiogroup)
+  // left and right pick the previous or next option; otherwise every arrow
+  // moves the focus through the setup's buttons and boxes, in order.
+  function setupArrow(root, target, key) {
+    const panel = root.querySelector(".curator-mode-setup");
+    if (!panel) return;
+    const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+    const group = target?.closest?.("[role=radiogroup]");
+    if (group && panel.contains(group) && (key === "ArrowLeft" || key === "ArrowRight")) {
+      const radios = [...group.querySelectorAll("[role=radio]")];
+      const next = radios[(radios.indexOf(target) + step + radios.length) % radios.length];
+      next?.focus();
+      next?.click();
+      return;
+    }
+    const items = [...panel.querySelectorAll("button:not([disabled]), input, a[href]")].filter((node) => node.offsetParent);
+    const at = items.indexOf(target);
+    const next = at < 0 ? items[0] : items[Math.max(0, Math.min(items.length - 1, at + step))];
+    next?.focus();
+  }
+
+  // Performer matchups has two tabs: the matchups, and the whole ladder
+  // (?tab=ladder; an old section=ladder link lands there too). The matchups
+  // stay mounted while the ladder shows, so a run in progress waits.
+  function Matchups({ kind }) {
+    const routeLocation = useLocation();
+    const routerHistory = useHistory();
+    const route = new URLSearchParams(routeLocation.search);
+    const tabbed = true;
+    const [tagData, setTagData] = React.useState(null);
+    const tab = route.get("tab") === "ladder" || (kind.place && route.get("section") === "ladder") ? "ladder" : "play";
+    const [ladderSeen, setLadderSeen] = React.useState(tab === "ladder");
+    React.useEffect(() => { if (tab === "ladder") setLadderSeen(true); }, [tab]);
+    const control = React.useRef(null);
+    const setTab = (next) => {
+      const params = new URLSearchParams(routeLocation.search);
+      if (next === "ladder") params.set("tab", "ladder"); else params.delete("tab");
+      if (params.get("section") === "ladder") params.set("section", "performers");
+      routerHistory.replace({ pathname: routeLocation.pathname, search: params.toString() });
+    };
+    const tabButton = (value, label, key) => React.createElement("button", {
+      type: "button", role: "tab", "aria-selected": tab === value, "aria-keyshortcuts": key,
+      className: `curator-matchup-tab${tab === value ? " is-active" : ""}`, onClick: () => setTab(value), title: `${label} (${key})`,
+    }, label);
+    return React.createElement(MatchupKindContext.Provider, { value: kind },
+      tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": kind.place ? "Performer matchups" : "Tag matchups" },
+        tabButton("play", "🆚 Matchups", "M"), tabButton("ladder", "🪜 Ladder", "L")),
+      React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "play" },
+        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: () => setTab("ladder"), onLadderData: kind.place ? null : setTagData })),
+      tabbed && ladderSeen && React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "ladder" },
+        kind.place
+          ? React.createElement(PerformerLadderPage, {
+            active: tab === "ladder",
+            onBack: () => setTab("play"),
+            onPlace: (performer) => { setTab("play"); control.current?.place(performer); },
+          })
+          : React.createElement(TagLadderPage, {
+            active: tab === "ladder", ladder: tagData?.ladder || [], skipped: tagData?.skipped || [],
+            onLadder: (next) => control.current?.setLadder(next), onSkip: (result) => control.current?.applySkip(result),
+            onBack: () => setTab("play"),
+          })));
+  }
+  function MatchupPage({ kind, controlRef = null, onShowLadder = null, onLadderData = null }) {
+    const [items, setItems] = React.useState(null);
+    const [index, setIndex] = React.useState(0);
+    const [ladder, setLadder] = React.useState([]);
+    const [confidence, setConfidence] = React.useState(null);
+    const [skipped, setSkipped] = React.useState([]);
+    const [ignoredNote, setIgnoredNote] = React.useState(null);
+    const [lineNote, setLineNote] = React.useState(null);
+    const lastAdded = React.useRef([]);
+    const [targets, setTargets] = React.useState(null);
+    const targetsRef = React.useRef(null);
+    targetsRef.current = targets;
+    const [streak, setStreak] = React.useState(0);
+    const [streakEnded, setStreakEnded] = React.useState(0);
+    const [sparks, setSparks] = React.useState([]);
+    const [glow, setGlow] = React.useState(() => new Set());
+    // Curator's chat by the heading says a word on each answer, unless
+    // page comments are off.
+    // null until the setting is read: the phone row is held meanwhile.
+    const [chatHidden, setChatHidden] = React.useState(null);
+    const chatSession = React.useRef(null);
+    const [rowChat, setRowChat] = React.useState(null);
+    const say = (message, sides) => {
+      const specs = matchupChatSpecs(message, sides, kind.href);
+      setRowChat((current) => ({ id: (current?.id || 0) + 1, specs }));
+    };
+    React.useEffect(() => {
+      let active = true;
+      const session = matchupChatSession();
+      session.tags = kind === MATCHUP_KINDS.tags;
+      chatSession.current = session;
+      if (!kind.chat) { setChatHidden(true); return undefined; }
+      getPluginSettings().then((settings) => {
+        if (!active) return;
+        if (settings.hidePageComments === true) { setChatHidden(true); return; }
+        setChatHidden(false);
+        // Optional flavour, loaded once per visit: earlier answers for
+        // records and rematches, plays for facts, traits for taste lines.
+        matchupAnswersByPerformer(kind).then((byPerformer) => { session.record = matchupChatRecord(byPerformer); });
+        // Plays and traits are about performers; tags go without them.
+        if (session.tags) return;
+        const affinities = loadPerformerAffinities().then((result) => result.affinities);
+        affinities.catch(() => {});
+        stashQuery(RANKING_PLAYS_QUERY, {}).then((data) => { session.plays = rankingPlays(data.findScenes.scenes); }).catch(() => {});
+        Promise.all([stashQuery(RANKING_TRAITS_QUERY, {}), affinities])
+          .then(([data, values]) => { session.taste = rankingTaste(data.findPerformers.performers, values); })
+          .catch(() => {});
+      }, () => active && setChatHidden(false));
+      return () => { active = false; };
+    }, []);
+    const [filling, setFilling] = React.useState(false);
+    const [justPlaced, setJustPlaced] = React.useState(() => new Set());
+    const cellNodes = React.useRef({});
+    const streakRef = React.useRef(null);
+    const cellRef = React.useCallback((id, node) => { if (node) cellNodes.current[id] = node; else delete cellNodes.current[id]; }, []);
+    const [phase, setPhase] = React.useState("ask");
+    const [outcome, setOutcome] = React.useState(null);
+    const [chip, setChip] = React.useState(null);
+    const [prevRanks, setPrevRanks] = React.useState(null);
+    const [cardShown, setCardShown] = React.useState(false);
+    const [flyers, setFlyers] = React.useState([]);
+    const [history, setHistory] = React.useState([]);
+    const [answered, setAnswered] = React.useState(0);
+    const [exhausted, setExhausted] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const [answersKey, setAnswersKey] = React.useState(0);
+    const routeLocation = useLocation();
+    const routerHistory = useHistory();
+    // ?focus=<id>&label=<name> (from a Match up link): the first fetch asks
+    // for that one, as the Match up box does, and says so when it has no pair.
+    const focusAsked = React.useRef(null);
+    if (focusAsked.current === null) {
+      const route = new URLSearchParams(routeLocation.search);
+      const id = route.get("focus") || "";
+      focusAsked.current = id ? { id, name: route.get("label") || kind.fallbackName(id) } : false;
+      if (id) matchupFocus = id;
+    }
+    // ?place=<id>&label=<name> (from the ladder page): start placing them
+    // once the page has its first pairs.
+    const placeAsked = React.useRef(null);
+    if (placeAsked.current === null) {
+      const route = new URLSearchParams(routeLocation.search);
+      const id = kind.place ? route.get("place") || "" : "";
+      placeAsked.current = id ? { id, name: route.get("label") || kind.fallbackName(id) } : false;
+    }
+    const [focusNote, setFocusNote] = React.useState("");
+    React.useEffect(() => setFocusNote(""), [index]);
+    // A placement run in progress (see placementRun), mirrored in a ref for
+    // the fetch; the runs before each answer, for Undo; the last result.
+    const [run, setRunState] = React.useState(null);
+    const runRef = React.useRef(null);
+    const setRun = (next) => { runRef.current = next; setRunState(next); };
+    const runHistory = React.useRef([]);
+    // The page's modes and how to open one, for the keyboard.
+    const modesRef = React.useRef(null);
+    const startQuickRef = React.useRef(() => {});
+    const againRef = React.useRef(null);
+    const [runNote, setRunNote] = React.useState("");
+    const ladderRef = React.useRef([]);
+    // Placement steps by performer and opponents: the two possible next
+    // steps are fetched while you look at the pair, so a pick never waits.
+    const placeCache = React.useRef(new Map());
+    const placeStep = (id, opponents, rotation) => {
+      const key = `${id}|${rotation}|${opponents.join(",")}`;
+      if (!placeCache.current.has(key)) {
+        const request = kind.place(id, opponents, rotation);
+        request.catch(() => placeCache.current.delete(key));
+        placeCache.current.set(key, request);
+      }
+      return placeCache.current.get(key);
+    };
+    // Placed this visit: not offered again by "Check them".
+    const checked = React.useRef(new Set());
+    // The "Who" filter: every mode, and Curator's own pairs, ask only about
+    // these performers. Remembered per browser.
+    const [pool, setPoolState] = React.useState(() => (kind.place ? storedMatchupPool() : MATCHUP_POOL_ALL));
+    // The Stash side of the filter (tags, studio), once looked up; null
+    // while there is none, "loading" meanwhile.
+    const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolNarrowed(pool) ? "loading" : null));
+    const poolSet = React.useMemo(() => (poolExtra === "loading" ? null : matchupPool(ladder, pool.base, poolExtra)), [ladder, pool, poolExtra]);
+    const poolRef = React.useRef(null);
+    poolRef.current = poolSet;
+    // Tag matchups: any pair, related pairs only, or a round within one
+    // group (a category or a parent tag's children). Remembered per browser.
+    const [tagMode, setTagModeState] = React.useState(() => {
+      try { return { pairing: "related", group: null, ...JSON.parse(localStorage.getItem(TAG_PAIRING_KEY) || "{}") }; } catch (_) { return { pairing: "related", group: null }; }
+    });
+    const tagModeRef = React.useRef(tagMode);
+    tagModeRef.current = tagMode;
+    const [tagGroups, setTagGroups] = React.useState([]);
+    // A quick round (60 seconds of Curator's own pairs), and refs for keys.
+    const quick = useQuickRound(kind.activity);
+    const quickRef = React.useRef(quick);
+    quickRef.current = quick;
+    React.useEffect(() => { if (cardShown) quick.shown(); }, [cardShown]);
+    const quickDryRef = React.useRef(false);
+    // The next pairs load while you look at this one (the next one, or two in
+    // a quick round): stills and portraits at once, clips three at a time in
+    // the background, so a card is complete as it lands and its clips start
+    // from the browser's cache (or at least a warm NAS) instead of cold.
+    const preloaded = React.useRef(new Set());
+    const clipQueue = React.useRef({ waiting: [], running: 0, abort: new AbortController() });
+    React.useEffect(() => () => clipQueue.current.abort.abort(), []);
+    const pumpClips = () => {
+      const queue = clipQueue.current;
+      while (queue.running < MATCHUP_CLIP_PREFETCH && queue.waiting.length) {
+        const url = queue.waiting.shift();
+        queue.running += 1;
+        fetch(url, { signal: queue.abort.signal, priority: "low" })
+          .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(String(response.status)))))
+          .then((blob) => keepMatchupClip(url, blob))
+          .catch(() => preloaded.current.delete(url))
+          .finally(() => { queue.running -= 1; pumpClips(); });
+      }
+    };
+    React.useEffect(() => {
+      const ahead = quickRef.current.active() ? 2 : 1;
+      for (const item of (items || []).slice(index + 1, index + 1 + ahead)) {
+        for (const side of [item.left, item.right]) {
+          const stills = [kind.portrait(side.performer_id), ...(side.examples || []).map(matchupClipStill)];
+          for (const url of stills) {
+            if (!url || preloaded.current.has(url)) continue;
+            preloaded.current.add(url);
+            const image = new Image();
+            image.decoding = "async";
+            image.src = url;
+          }
+          for (const url of (side.examples || []).map(matchupClipVideo)) {
+            if (!url || preloaded.current.has(url)) continue;
+            preloaded.current.add(url);
+            clipQueue.current.waiting.push(url);
+          }
+        }
+      }
+      pumpClips();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items, index, quick.round?.startedAt]);
+    // A mode being set up (place, crown, faces, stash, who): shown where
+    // the cards are until it starts or is closed.
+    const [setup, setSetupState] = React.useState(null);
+    const setupRef = React.useRef(null);
+    const setSetup = (value) => { setupRef.current = value; setSetupState(value); };
+    // A finished run's celebration: held until the pair has gone home, then
+    // shown in place of the cards before the next climb starts.
+    const [celebration, setCelebration] = React.useState(null);
+    const celebrationRef = React.useRef(null);
+    celebrationRef.current = celebration;
+    const pendingCelebration = React.useRef(null);
+    React.useEffect(() => {
+      const route = new URLSearchParams(routeLocation.search);
+      if (!route.has("focus") && !route.has("place")) return;
+      route.delete("focus");
+      route.delete("place");
+      route.delete("label");
+      routerHistory.replace({ pathname: routeLocation.pathname, search: route.toString() });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const [clipSize, setClipSize] = React.useState(storedTagClipSize);
+    const [ladderPrefs, setLadderPrefs] = React.useState(() => {
+      // Tag stills are scene frames, so tag rungs show their names by default.
+      const named = kind === MATCHUP_KINDS.tags;
+      try { return { mode: "window", named, ...JSON.parse(localStorage.getItem(matchupLadderKey(kind)) || "{}") }; } catch (_) { return { mode: "window", named }; }
+    });
+    // Performers already shown in this visit are not asked again until the
+    // next visit; answered ones come back later only if still uncertain.
+    const handled = React.useRef(new Set());
+    // Answers not yet in a model build. When the page goes away (another
+    // section, another page, a hidden tab) one background update applies
+    // them; nothing on this page waits for it.
+    const unapplied = React.useRef(0);
+    React.useEffect(() => {
+      const apply = () => {
+        if (!kind.appliesToModel || unapplied.current <= 0) return;
+        unapplied.current = 0;
+        runTask("Apply recent Curator feedback").catch(() => {});
+      };
+      const onHide = () => { if (document.visibilityState === "hidden") apply(); };
+      document.addEventListener("visibilitychange", onHide);
+      window.addEventListener("pagehide", apply);
+      return () => {
+        document.removeEventListener("visibilitychange", onHide);
+        window.removeEventListener("pagehide", apply);
+        apply();
+      };
+    }, []);
+    const fetching = React.useRef(false);
+    const timers = React.useRef([]);
+    const itemsRef = React.useRef(items);
+    const indexRef = React.useRef(index);
+    const rootRef = React.useRef(null);
+    const railRef = React.useRef(null);
+    const railScrollRef = React.useRef(null);
+    const stripRef = React.useRef(null);
+    const stripScrollRef = React.useRef(null);
+    const portraitRefs = { left: React.useRef(null), right: React.useRef(null) };
+    const [railReach, setRailReach] = React.useState(LADDER_GEOMETRY.rail.reach);
+    React.useEffect(() => {
+      const node = railScrollRef.current;
+      if (!node || typeof ResizeObserver === "undefined") return undefined;
+      const observer = new ResizeObserver(() => setRailReach(fittedReach(node.clientHeight)));
+      observer.observe(node);
+      return () => observer.disconnect();
+    });
+    itemsRef.current = items;
+    indexRef.current = index;
+    ladderRef.current = ladder;
+    useCuratorActivity(kind.activity, items === null && !error, "Finding useful matchups…");
+    React.useEffect(() => () => timers.current.forEach(clearTimeout), []);
+    const later = (ms, fn) => { timers.current.push(setTimeout(fn, ms)); };
+
+    const pair = items ? items[index] : null;
+    const greeted = React.useRef(false);
+    React.useEffect(() => {
+      if (greeted.current || chatHidden !== false || !targets) return;
+      greeted.current = true;
+      const hello = matchupHello(matchupRankingDone(targets, ladder), targets);
+      if (hello) say(hello);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [targets, chatHidden]);
+    const pairIds = pair ? [pair.left.performer_id, pair.right.performer_id] : [];
+    const pairKey = pairIds.join("-");
+    // In a run the climber stays put between pairs; only the opponent comes
+    // and goes.
+    const steadyId = run && run.type !== "bracket" && pair?.placement && pairIds.includes(run.id) ? run.id : null;
+    const shownLadder = React.useMemo(() => ladderWithPair(ladder, pair), [ladder, pair]);
+
+    function chooseClipSize(value) {
+      setClipSize(value);
+      try { localStorage.setItem(TAG_CLIP_SIZE_KEY, value); } catch (_) { /* Storage may be unavailable. */ }
+    }
+    function chooseLadder(change) {
+      setLadderPrefs((current) => {
+        const next = { ...current, ...change };
+        try { localStorage.setItem(matchupLadderKey(kind), JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+        return next;
+      });
+    }
+
+    // A run is done: say where they landed, then start the next queued one.
+    const finishRun = (done, unavailable = false, ladderNow = ladderRef.current) => {
+      checked.current.add(done.id);
+      const [following, ...rest] = done.queue;
+      const next = following ? { performer: following, rest, queueTotal: done.queueTotal, queueIndex: done.queueIndex + 1, queueLabel: done.queueLabel } : null;
+      if (unavailable) {
+        // Nothing to celebrate: say why and go straight on.
+        setRunNote(done.type === "crown"
+          ? `No challenger could be matched with ${done.name} right now: they need scenes of their own.`
+          : `No matchup for ${done.name} right now: they need scenes without the performers on your ladder.`);
+        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex, queueLabel: next.queueLabel }) : null);
+        return;
+      }
+      const summary = placementSummary(done, ladderNow);
+      const crown = done.type === "crown" ? crownSummary(done) : done.type === "bracket" ? bracketSummary(done) : null;
+      pendingCelebration.current = {
+        id: done.id, name: done.name, start: done.type === "bracket" ? summary.now : done.start, now: summary.now, text: crown ? crown.text : summary.text, headline: crown?.headline,
+        detail: crown?.detail || "", bracket: done.type === "bracket" ? done : null, mode: done.type || "place", picks: done.picks,
+        checked: done.queueTotal ? `${done.queueIndex} of ${done.queueTotal} checked` : "", next,
+      };
+      // Nothing was asked (a bracket your earlier answers decided): there is
+      // no pair to wait for, so the result shows now.
+      if (done.picks === 0) { setCelebration(pendingCelebration.current); pendingCelebration.current = null; }
+      setRun(null);
+    };
+    // The run's next pair in place of anything queued after the current one;
+    // false when no run is left to ask about.
+    const topUpRun = async (fresh, ladderNow) => {
+      const current = itemsRef.current || [];
+      const at = indexRef.current + (fresh === "next" ? 1 : 0);
+      if (fresh !== "replace" && current[at]?.placement) return true;
+      const kept = current.slice(0, at);
+      while (runRef.current) {
+        const active = runRef.current;
+        const opponents = runOpponents(active);
+        let result = null;
+        try {
+          result = opponents.length ? await placeStep(active.id, opponents, active.picks) : null;
+        } catch (failure) {
+          if (runRef.current === active) throw failure;
+        }
+        if (runRef.current !== active) continue; // stopped or undone meanwhile
+        let step = result?.items?.[0];
+        if (step) {
+          // Keep the steady card on its side (a new champion stays where
+          // they won).
+          const shown = current[indexRef.current];
+          const was = shown?.left.performer_id === active.id ? "left" : shown?.right.performer_id === active.id ? "right" : null;
+          if (was && step[was].performer_id !== active.id) step = { ...step, left: step.right, right: step.left };
+          setItems([...kept, step]);
+          setExhausted(false);
+          return true;
+        }
+        const without = opponents.length ? runWithout(active) : null;
+        if (without) { setRun(without); continue; }
+        finishRun(active, active.picks === 0 && active.type !== "bracket", ladderNow || ladderRef.current);
+      }
+      return false;
+    };
+    const topUp = React.useCallback(async (fresh = false, ladderNow = null) => {
+      if (fetching.current) return null;
+      fetching.current = true;
+      setError("");
+      try {
+        if (runRef.current && await topUpRun(fresh, ladderNow)) return null;
+        // "replace" swaps out the pair on screen too (asking about a tag).
+        const kept = (itemsRef.current || []).slice(0, fresh === "replace" ? indexRef.current : fresh ? indexRef.current + 1 : undefined);
+        if (fresh === "next" && (itemsRef.current || []).length > indexRef.current + 1) return null;
+        const exclude = new Set(handled.current);
+        for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
+        if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
+        const quickNow = kind.place && quickRef.current?.active();
+        const only = quickNow ? familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current) : poolRef.current;
+        // A quick round past Curator's own pairs asks for none of those again.
+        const dry = kind.place && quickRef.current?.active() && quickDryRef.current;
+        const result = dry ? { items: [] } : await kind.get([...exclude], only ? [...only] : null, tagPairingArgs(tagModeRef.current));
+        let added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
+        // A quick round never runs dry: past Curator's own pairs it asks
+        // close neighbours on your ladder, two at a time so one is ready.
+        if (!added.length && kind.place && quickRef.current?.active()) {
+          quickDryRef.current = true;
+          const queued = new Set(kept.map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
+          for (let n = 0; n < 2; n += 1) {
+            const step = await quickNeighbourPair(queued);
+            if (!step) break;
+            queued.add(crownPairKey(step.left.performer_id, step.right.performer_id));
+            added.push(step);
+          }
+        }
+        lastAdded.current = added;
+        const asked = focusAsked.current;
+        if (asked) {
+          focusAsked.current = false;
+          const first = added[0];
+          if (!first || ![first.left.performer_id, first.right.performer_id].map(String).includes(asked.id)) setFocusNote(kind.noPair(asked.name));
+        }
+        setItems([...kept, ...added]);
+        setExhausted(added.length === 0);
+        if (result.ladder) setLadder(result.ladder);
+        if (result.confidence) setConfidence(result.confidence);
+        if (result.skipped) setSkipped(result.skipped);
+        if (result.groups) setTagGroups(result.groups);
+        // Best liked first, fixed for the visit: boxes stay put while you
+        // answer (the ladder shows the movement) and re-sort next time.
+        if (result.ranking_targets) setTargets((current) => current || result.ranking_targets.slice().sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)));
+        return result.ladder || null;
+      } catch (failure) {
+        setItems((current) => current || []);
+        setError(failure.message);
+        return null;
+      } finally {
+        fetching.current = false;
+      }
+    }, []);
+    React.useEffect(() => {
+      if (items === null || !placeAsked.current) return;
+      const asked = placeAsked.current;
+      placeAsked.current = false;
+      startPlacement(asked);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items]);
+    // In a quick round, a pair used up still asks once more per answer (the
+    // round falls back to ladder neighbours), never in a loop.
+    const quickAskedAt = React.useRef("");
+    React.useEffect(() => {
+      if (run && items?.[index]?.placement) return;
+      if (items === null || run || (!exhausted && !error && items.length - index <= MATCHUP_TOP_UP_AT)) { topUp(); return; }
+      // Keep two pairs ready ahead; ask once per state so none found can't loop.
+      const ahead = `${index}:${items.length}`;
+      if (quick.round && exhausted && items.length - index <= 2 && quickAskedAt.current !== ahead) {
+        quickAskedAt.current = ahead;
+        topUp();
+      }
+    }, [items, index, exhausted, error, topUp, run, quick.round?.startedAt]);
+    // A failed fetch or answer (say, while a model build swaps the published
+    // model) is retried shortly rather than ending the session; the next
+    // top-up runs once the error clears.
+    React.useEffect(() => {
+      if (!error) return undefined;
+      const timer = setTimeout(() => setError(""), 5000);
+      return () => clearTimeout(timer);
+    }, [error]);
+
+    React.useEffect(() => {
+      const shown = items?.[index];
+      const active = runRef.current;
+      if (!shown?.placement || !active) return;
+      const opponent = shown.left.performer_id === active.id ? shown.right.performer_id : shown.left.performer_id;
+      for (const result of ["won", "lost"]) {
+        const after = runAfter(active, opponent, result);
+        const opponents = runOpponents(after);
+        if (opponents.length) placeStep(after.id, opponents, after.picks).catch(() => {});
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items, index]);
+
+    // Where a performer's ladder portrait sits, relative to the page, in
+    // whichever ladder is showing (the rail, or the strip on a phone).
+    function ladderSpot(id, rungs, ids) {
+      const root = rootRef.current;
+      if (!root) return null;
+      const origin = root.getBoundingClientRect();
+      for (const [axis, track] of [["rail", railRef.current], ["strip", stripRef.current]]) {
+        if (!track) continue;
+        const box = track.getBoundingClientRect();
+        if (!box.width || !box.height) continue;
+        const layout = ladderLayout(rungs, ids, axis, ladderPrefs.mode, axis === "rail" ? railReach : undefined);
+        if (layout.pos[id] == null) return null;
+        const p = LADDER_GEOMETRY[axis].portrait;
+        return axis === "rail"
+          ? { x: box.left - origin.left + p.x, y: box.top - origin.top + layout.pos[id] + p.y, w: p.w, h: p.h }
+          : { x: box.left - origin.left + layout.pos[id] + p.x, y: box.top - origin.top + p.y, w: p.w, h: p.h };
+      }
+      return null;
+    }
+    // The card's portrait, or on a phone (where it is hidden) the one on
+    // the Pick button.
+    function cardFace(side) {
+      const node = portraitRefs[side].current;
+      if (node?.getBoundingClientRect().width) return node;
+      return node?.closest(".curator-matchup-side")?.querySelector(".curator-matchup-pick-face") || null;
+    }
+    function cardSpot(side) {
+      const root = rootRef.current;
+      const node = cardFace(side);
+      if (!root || !node) return null;
+      const origin = root.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      return box.width ? { x: box.left - origin.left, y: box.top - origin.top, w: box.width, h: box.height } : null;
+    }
+    // Bring both of the pair's rungs into view: centred on the two when they
+    // fit together, else from the higher one. Instant, so flights measure
+    // the ladder where it ends up.
+    function scrollLadderTo(rungs, ids) {
+      for (const [axis, scroller] of [["rail", railScrollRef.current], ["strip", stripScrollRef.current]]) {
+        if (!scroller || !scroller.clientWidth) continue;
+        const layout = ladderLayout(rungs, ids, axis, ladderPrefs.mode, axis === "rail" ? railReach : undefined);
+        const unit = LADDER_GEOMETRY[axis].unit;
+        const spots = ids.map((id) => layout.pos[id]).filter((at) => at != null);
+        if (!spots.length) continue;
+        const start = Math.min(...spots);
+        const end = Math.max(...spots) + unit;
+        const view = axis === "rail" ? scroller.clientHeight : scroller.clientWidth;
+        const target = end - start <= view ? (start + end - view) / 2 : start - unit / 2;
+        if (axis === "rail") scroller.scrollTop = Math.max(0, target);
+        else scroller.scrollLeft = Math.max(0, target);
+      }
+    }
+    // Portraits travel between rungs and cards: start, then (after a frame)
+    // the destination, which the CSS transition animates.
+    function fly(ids, from, to, done) {
+      if (matchupReducedMotion() || from.some((spot) => !spot) || to.some((spot) => !spot)) { done(); return; }
+      // Each flyer keeps its starting size and moves by transform only, so
+      // the flight never makes the page lay out again (playing clips make
+      // that stutter).
+      const ms = quickRef.current.active() ? QUICK_FLY_MS : MATCHUP_FLY_MS;
+      setFlyers(ids.map((id, i) => ({ id, ...from[i], bw: from[i].w, bh: from[i].h, ms })));
+      requestAnimationFrame(() => requestAnimationFrame(() => setFlyers(ids.map((id, i) => ({ id, ...to[i], bw: from[i].w, bh: from[i].h, ms })))));
+      later(ms + 40, () => { setFlyers([]); done(); });
+    }
+
+    // Sparks: from a portrait into that performer's progress cell (or the
+    // streak badge when they aren't one of the top performers). The cell
+    // glows and the bar lights up as they land.
+    function spotOf(node) {
+      const root = rootRef.current;
+      if (!root || !node) return null;
+      const origin = root.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      return box.width ? { x: box.left - origin.left + box.width / 2, y: box.top - origin.top + box.height / 2 } : null;
+    }
+    function launchSparks(sides) {
+      if (matchupReducedMotion()) return;
+      const fresh = [];
+      const landing = new Set();
+      for (const side of sides) {
+        // A phone's cards hide the still: the sparks leave from the button's.
+        const portrait = cardFace(side.key);
+        const from = spotOf(portrait) || spotOf(portraitRefs[side.key].current?.closest(".curator-matchup-side"));
+        const cell = cellNodes.current[side.performer_id];
+        const to = spotOf(cell || streakRef.current);
+        if (!from || !to) continue;
+        if (cell) landing.add(side.performer_id);
+        for (let i = 0; i < 32; i += 1) {
+          fresh.push({
+            key: `${Date.now()}-${side.key}-${i}`,
+            from: { x: from.x + (Math.random() - 0.5) * 70, y: from.y + (Math.random() - 0.5) * 90 },
+            to: { x: to.x + (Math.random() - 0.5) * 4, y: to.y + (Math.random() - 0.5) * 4 },
+            duration: 480 + Math.random() * 420,
+            delay: Math.random() * 240,
+            hue: cell ? 200 + Math.random() * 30 : 25 + Math.random() * 20,
+            flying: false,
+          });
+        }
+      }
+      if (!fresh.length) return;
+      setSparks((current) => current.concat(fresh));
+      requestAnimationFrame(() => requestAnimationFrame(() => setSparks((current) => current.map((spark) => fresh.includes(spark) ? { ...spark, flying: true } : spark))));
+      later(650, () => {
+        setGlow(new Set(landing));
+        setFilling(true);
+      });
+      later(1300, () => {
+        const done = new Set(fresh.map((spark) => spark.key));
+        setSparks((current) => current.filter((spark) => !done.has(spark.key)));
+        setGlow(new Set());
+        setFilling(false);
+      });
+    }
+
+    // A new pair lifts out of the ladder into the cards.
+    React.useLayoutEffect(() => {
+      if (!pair) return;
+      setCardShown(false);
+      scrollLadderTo(shownLadder, pairIds);
+      const sides = ["left", "right"].filter((side) => pair[side].performer_id !== steadyId);
+      const ids = sides.map((side) => pair[side].performer_id);
+      fly(ids, ids.map((id) => ladderSpot(id, shownLadder, pairIds)), sides.map((side) => cardSpot(side)), () => setCardShown(true));
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pairKey]);
+
+    function advance(item) {
+      if (pendingCelebration.current) {
+        setCelebration(pendingCelebration.current);
+        pendingCelebration.current = null;
+      }
+      handled.current.add(item.left.performer_id);
+      handled.current.add(item.right.performer_id);
+      setOutcome(null);
+      setChip(null);
+      setPrevRanks(null);
+      setPhase("ask");
+      setIndex((current) => current + 1);
+    }
+    // Send the pair back to the ladder (as it now stands), then move on.
+    function sendHome(item, rungs, then) {
+      const all = [item.left.performer_id, item.right.performer_id];
+      // A climber whose run goes on stays on the card.
+      const stay = runRef.current && runRef.current.type !== "bracket" && item.placement ? runRef.current.id : null;
+      const sides = ["left", "right"].filter((side) => item[side].performer_id !== stay);
+      const ids = sides.map((side) => item[side].performer_id);
+      scrollLadderTo(rungs, all);
+      setCardShown(false);
+      fly(ids, sides.map((side) => cardSpot(side)), ids.map((id) => ladderSpot(id, rungs, all)), () => {
+        then();
+      });
+    }
+
+    async function pick(choice) {
+      if (celebrationRef.current) { continueAfterCelebration(); return; }
+      if (setupRef.current || quickRef.current.result || !pair || phase !== "ask" || !cardShown || startingRun()) return;
+      setIgnoredNote(null);
+      setLineNote(null);
+      const item = pair;
+      const before = shownLadder;
+      setPhase("picked");
+      setOutcome(choice === "tie" ? { tie: true } : {
+        winner: choice === "left" ? item.left.performer_id : item.right.performer_id,
+        loser: choice === "left" ? item.right.performer_id : item.left.performer_id,
+      });
+      let result;
+      try {
+        result = await kind.submit(item.left.performer_id, item.right.performer_id, choice);
+      } catch (failure) {
+        setError(failure.message);
+        setPhase("ask");
+        setOutcome(null);
+        return;
+      }
+      clearSlateCache();
+      forgetMatchupAnswers();
+      quickRef.current.answer({ decisive: choice !== "tie" });
+      const active = runRef.current;
+      let runChip = null;
+      if (item.placement && active && [item.left.performer_id, item.right.performer_id].includes(active.id)) {
+        const placedLeft = item.left.performer_id === active.id;
+        const opponent = placedLeft ? item.right : item.left;
+        const verdict = choice === "tie" ? "tie" : (choice === "left") === placedLeft ? "won" : "lost";
+        runHistory.current.push(active);
+        setRun(runAfter(active, opponent.performer_id, verdict));
+        const championSide = placedLeft ? "left" : "right";
+        runChip = active.type === "bracket"
+          ? { side: verdict === "lost" ? (championSide === "left" ? "right" : "left") : championSide, tone: "up", text: verdict === "tie" ? "→ through (higher on your ladder)" : "→ through to the next round" }
+          : active.type === "crown"
+          ? verdict === "lost"
+            ? { side: championSide === "left" ? "right" : "left", tone: "up", text: "👑 takes the crown!" }
+            : { side: championSide, tone: verdict === "won" ? "up" : "even", text: verdict === "won" ? "👑 keeps the crown" : "👑 holds on a tie" }
+          : {
+            side: championSide,
+            tone: verdict === "won" ? "up" : "even",
+            text: verdict === "won" ? `↑ above ${opponent.name}` : verdict === "lost" ? `↓ below ${opponent.name}` : `= level with ${opponent.name}`,
+          };
+        // The next step (prefetched) goes in behind this pair now, so the
+        // cards move straight on.
+        topUp("next", result.ladder || null);
+      } else {
+        setRunNote("");
+      }
+      const after = ladderWithPair(result.ladder || before, null);
+      const rankOf = (rungs, id) => rungs.findIndex((rung) => rung.performer_id === id);
+      const answersOf = (rungs, id) => Number((rungs.find((rung) => rung.performer_id === id) || {}).answers) || 0;
+      const targetIds = new Set((targets || []).map((target) => target.performer_id));
+      // A box that fills with this answer (one viewing already settled was full).
+      const settledIds = new Set((targets || []).filter((target) => (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING).map((target) => target.performer_id));
+      const placedSides = [item.left, item.right].filter((side) => targetIds.has(side.performer_id) && !settledIds.has(side.performer_id)
+        && answersOf(before, side.performer_id) < MATCHUP_PLACED_ANSWERS
+        && answersOf(after, side.performer_id) >= MATCHUP_PLACED_ANSWERS);
+      const placed = placedSides.map((side) => side.name);
+      const isPlaced = (rungs, target) => settledIds.has(target.performer_id) || answersOf(rungs, target.performer_id) >= MATCHUP_PLACED_ANSWERS;
+      const placedCount = (targets || []).filter((target) => isPlaced(after, target)).length;
+      // A run of your best liked (the boxes' order) completed by this answer
+      const topDone = placedSides.length ? MATCHUP_TOP_RUNS.find((n) => (targets || []).length > n
+        && targets.slice(0, n).every((target) => isPlaced(after, target))
+        && !targets.slice(0, n).every((target) => isPlaced(before, target))) || null : null;
+      if (placedSides.length) {
+        const ids = new Set(placedSides.map((side) => side.performer_id));
+        later(700, () => setJustPlaced(ids));
+        later(2600, () => setJustPlaced(new Set()));
+      }
+      const placedNote = placed.length ? " · placed ✓" : "";
+      setStreak((count) => count + 1);
+      setStreakEnded(0);
+      launchSparks([{ key: "left", performer_id: item.left.performer_id }, { key: "right", performer_id: item.right.performer_id }]);
+      const ranks = {};
+      before.forEach((rung, i) => { ranks[rung.performer_id] = i; });
+      if (choice === "tie") {
+        const moved = [item.left, item.right].some((side) => rankOf(before, side.performer_id) !== rankOf(after, side.performer_id));
+        setChip({ side: "left", tone: "even", text: (moved ? "↔ moving closer" : "↔ already close") + placedNote });
+      } else {
+        const side = choice === "left" ? item.left : item.right;
+        const other = choice === "left" ? item.right : item.left;
+        const from = rankOf(before, side.performer_id);
+        const to = rankOf(after, side.performer_id);
+        // Expected = the ladder already had the pick above the other: it
+        // confirms the order. A surprise is what moves the ladder.
+        const otherRank = rankOf(before, other.performer_id);
+        const expected = from >= 0 && otherRank >= 0 && from < otherRank;
+        const climb = to >= 0 && to < from ? `#${from + 1} → #${to + 1}` : "moves up";
+        setChip(expected
+          ? { side: choice, tone: "up", text: `✓ as expected${placedNote}` }
+          : { side: choice, tone: "surprise", text: `${climb}${placedNote}` });
+      }
+      if (runChip) setChip(runChip);
+      const session = chatSession.current;
+      if (session && chatHidden === false) {
+        const verdict = matchupVerdict(session, { choice, item, before, after });
+        session.recent = [verdict.kind, ...session.recent].slice(0, 2);
+        const undoState = { agreed: session.agreed, puzzled: session.puzzled, total: session.total, wins: session.wins, item, choice, tier: verdict.tier };
+        const winner = choice === "tie" ? null : choice === "left" ? item.left : item.right;
+        const kicker = matchupKicker(session, {
+          tier: verdict.tier, winner, targets: (targets || []).length, streak: streak + 1,
+          placed: placedSides.map((side) => ({ name: side.name, rank: rankOf(after, side.performer_id) + 1 })), placedCount, topDone,
+          doneBefore: matchupRankingDone(targets, before), doneAfter: matchupRankingDone(targets, after),
+        });
+        matchupChatNote(session, item, choice);
+        session.undo = (session.undo || []).concat([undoState]).slice(-20);
+        say({ mood: RANKING_MOODS[verdict.tier] || "🙂", line: verdict.text, kicker }, [item.left, item.right]);
+      }
+      setHistory((current) => current.concat([item]));
+      setAnswered((count) => count + 1);
+      unapplied.current += 1;
+      setAnswersKey((key) => key + 1);
+      const quickPace = quickRef.current.active();
+      later(quickPace ? QUICK_SETTLE_MS : MATCHUP_SETTLE_MS, () => {
+        setPrevRanks(ranks);
+        setLadder(result.ladder || ladder);
+        if (result.confidence) setConfidence(result.confidence);
+        setPhase("leaving");
+        later(quickPace ? 80 : 300, () => sendHome(item, after, () => advance(item)));
+      });
+    }
+
+    // Tags only: "doesn't matter to me" takes the tag off the ladder and out
+    // of pairs, then moves on like Skip.
+    async function ignoreTag(which) {
+      if (!pair || phase !== "ask" || !cardShown) return;
+      const item = pair;
+      const tag = item[which];
+      // The card says what happened before the pair leaves: greyed out,
+      // "Doesn't matter to you", and a note below with a way back.
+      setPhase("ignoring");
+      setOutcome({ ignored: tag.performer_id });
+      setChip({ side: which, tone: "ignored", text: "✕ Off your ladder" });
+      let result;
+      try {
+        result = await tagOperation({ operation: "set_tag_matchup_skip", tag_id: tag.performer_id, skip: true });
+      } catch (failure) {
+        setPhase("ask");
+        setOutcome(null);
+        setChip(null);
+        setError(failure.message);
+        return;
+      }
+      if (result.skipped) setSkipped(result.skipped);
+      setIgnoredNote({ id: tag.performer_id, name: tag.name });
+      later(1100, () => {
+        setPhase("leaving");
+        if (result.ladder) setLadder(result.ladder);
+        sendHome(item, shownLadder, () => advance(item));
+      });
+      topUp(true);
+    }
+    // Match up…: wait for the pair on screen to settle, then fetch with
+    // that tag first and put its pair in place of the current one.
+    const phaseRef = React.useRef(phase);
+    phaseRef.current = phase;
+    async function askAbout(tag) {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      matchupFocus = tag.id;
+      lastAdded.current = [];
+      await topUp("replace");
+      matchupFocus = "";
+      const first = lastAdded.current[0];
+      if (!first || ![first.left.performer_id, first.right.performer_id].map(String).includes(tag.id)) {
+        return kind.noPair(tag.name);
+      }
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return "";
+    }
+    // Place a performer: a run of picks against the ladder, replacing the
+    // pair on screen once it has settled. `queue` places more after it.
+    async function startPlacement(performer, queue = [], counts = null) {
+      await settled();
+      const next = placementRun(performer, ladderRef.current, queue);
+      if (!next.order.length) return `Nobody is on your ladder yet to place ${performer.name} against. Answer a few matchups first.`;
+      if (counts) Object.assign(next, counts);
+      else if (queue.length) Object.assign(next, { queueTotal: queue.length + 1, queueIndex: 1 });
+      return beginRun(next);
+    }
+    // A run has started but its first pair isn't up yet: the pair on screen
+    // is from before, so it takes no answers.
+    function startingRun() { return !!runRef.current && !itemsRef.current?.[indexRef.current]?.placement; }
+    // Wait for the pair on screen to settle (no fetch, no answer underway).
+    async function settled() {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+    }
+    // Who has met whom, so crown challengers are new to the champion.
+    // Also: who won each pair last time (for a bracket), newest answer first.
+    const [crownMet, setCrownMet] = React.useState(null);
+    const knownRef = React.useRef({});
+    const answerItemsRef = React.useRef(null);
+    const [answerItems, setAnswerItems] = React.useState(null);
+    async function loadCrownMet() {
+      try {
+        const answers = await kind.list(1000);
+        setAnswerItems(answers.items || []);
+        answerItemsRef.current = answers.items || [];
+        const met = new Set();
+        const known = {};
+        for (const item of answers.items || []) {
+          const key = crownPairKey(item.left.performer_id, item.right.performer_id);
+          if (met.has(key)) continue;
+          met.add(key);
+          if (item.outcome !== "tie") known[key] = item.outcome === "left" ? item.left.performer_id : item.right.performer_id;
+        }
+        knownRef.current = known;
+        setCrownMet(met);
+        return met;
+      } catch (_) {
+        return new Set(); // without the list, anyone may come up
+      }
+    }
+    // The bracket being set up: size, how entrants are drawn, and a seed
+    // for a random draw (so the preview is what starts).
+    const [bracketSetup, setBracketSetup] = React.useState({ size: 16, draw: "top", seed: 1 });
+    // A pair of close ladder neighbours (within the filter), ones that haven't
+    // met first, from a random place on the ladder; null when none can be
+    // shown.
+    async function quickNeighbourPair(skip = new Set()) {
+      if (!answerItemsRef.current) await loadCrownMet();
+      const met = new Set((answerItemsRef.current || []).map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
+      const known = familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current);
+      const rungs = ladderRef.current.filter((rung) => known.has(rung.performer_id));
+      for (let tries = 0; tries < 6 && rungs.length > 1; tries += 1) {
+        const at = Math.floor(Math.random() * rungs.length);
+        const id = rungs[at].performer_id;
+        const fresh = [];
+        const again = [];
+        for (let step = 1; step <= 4; step += 1) {
+          for (const other of [rungs[at - step], rungs[at + step]]) {
+            if (!other || skip.has(crownPairKey(id, other.performer_id))) continue;
+            (met.has(crownPairKey(id, other.performer_id)) ? again : fresh).push(other.performer_id);
+          }
+        }
+        // New pairs first; a rematch of a close one is still a good answer.
+        const opponents = [...fresh, ...again].slice(0, 8);
+        if (!opponents.length) continue;
+        try {
+          const result = await kind.place(id, opponents, Math.floor(Math.random() * 3));
+          if (result.items?.[0]) return result.items[0];
+        } catch (_) { /* try another place */ }
+      }
+      return null;
+    }
+    async function startQuick() {
+      setSetup(null);
+      setCelebration(null);
+      pendingCelebration.current = null;
+      quickDryRef.current = false;
+      quick.start();
+      // Pairs queued before the round may include strangers: start afresh.
+      if (kind.place || runRef.current) {
+        await settled();
+        setRun(null);
+        runHistory.current = [];
+        await topUp("replace");
+        quick.shown();
+      }
+    }
+    startQuickRef.current = startQuick;
+    async function startBracket(entrants) {
+      await settled();
+      await loadCrownMet();
+      const next = bracketRun(entrants, ladderRef.current, knownRef.current);
+      if (!next) { setRunNote("A tournament needs at least two performers on your ladder for this filter."); return ""; }
+      return beginRun(next);
+    }
+    const [crownChampion, setCrownChampion] = React.useState(null);
+    async function startCrown(championId = null) {
+      await settled();
+      const met = await loadCrownMet();
+      const next = crownRun(ladderRef.current, poolRef.current, met, CROWN_CHALLENGERS, championId);
+      if (!next) { setRunNote("Hold the crown needs at least two performers on your ladder for this filter."); return ""; }
+      return beginRun(next);
+    }
+    const faces = kind.place ? newFaces(ladder, poolSet) : [];
+    function startNewFaces() {
+      const [first, ...rest] = faces.map((rung) => ({ id: rung.performer_id, name: rung.name }));
+      if (first) startPlacement(first, rest, { queueTotal: rest.length + 1, queueIndex: 1, queueLabel: "New face" });
+    }
+    async function beginRun(next) {
+      setSetup(null);
+      setCelebration(null);
+      pendingCelebration.current = null;
+      runHistory.current = [];
+      setRunNote("");
+      setRun(next);
+      await topUp("replace");
+      // Without a pair the run already said why, in its note.
+      if (!(itemsRef.current || [])[indexRef.current]?.placement) return "";
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return "";
+    }
+    // After the celebration: the next climb in a queue, or back to matchups.
+    function continueAfterCelebration(stop = false) {
+      const shown = celebrationRef.current;
+      if (!shown) return;
+      setCelebration(null);
+      if (shown.next && !stop) startPlacement(shown.next.performer, shown.next.rest, { queueTotal: shown.next.queueTotal, queueIndex: shown.next.queueIndex, queueLabel: shown.next.queueLabel });
+    }
+    // A queue goes on by itself after a moment, unless you are choosing; a
+    // single run waits for you.
+    const [celebrationHeld, setCelebrationHeld] = React.useState(false);
+    React.useEffect(() => {
+      if (!celebration?.next || celebrationHeld) return undefined;
+      const timer = setTimeout(() => continueAfterCelebration(), 4200);
+      return () => clearTimeout(timer);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [celebration, celebrationHeld]);
+    function placeFromCelebration(performer) {
+      setCelebration(null);
+      return startPlacement(performer);
+    }
+    async function stopPlacement() {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
+      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      setRun(null);
+      runHistory.current = [];
+      await topUp("replace");
+    }
+    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id) && (!poolSet || poolSet.has(rung.performer_id))) : [];
+    // A new filter: look up its tags and studio in Stash, then Curator's own
+    // pairs start over within it.
+    function choosePool(change) {
+      setPoolState((current) => {
+        const next = { ...current, ...change };
+        try { localStorage.setItem(MATCHUP_POOL_KEY, JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+        return next;
+      });
+    }
+    const poolKey = JSON.stringify(pool);
+    const poolStarted = React.useRef(false);
+    React.useEffect(() => {
+      if (!kind.place) return undefined;
+      let current = true;
+      const refetch = async (extra) => {
+        poolRef.current = matchupPool(ladderRef.current, pool.base, extra);
+        // The first filter is the page's own start: nothing to redo.
+        if (!poolStarted.current) { poolStarted.current = true; if (itemsRef.current === null) return; }
+        if (runRef.current) return;
+        await settled();
+        if (current && !runRef.current) topUp("replace");
+      };
+      if (!matchupPoolNarrowed(pool)) { setPoolExtra(null); refetch(null); return () => { current = false; }; }
+      setPoolExtra("loading");
+      matchupPoolExtra(pool).then((extra) => {
+        if (!current) return;
+        setPoolExtra(extra);
+        refetch(extra);
+      }, (failure) => { if (current) { setPoolExtra(null); setError(failure.message); } });
+      return () => { current = false; };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [poolKey]);
+    function checkDisagreements() {
+      const [first, ...rest] = disagreements.map((rung) => ({ id: rung.performer_id, name: rung.name }));
+      if (first) startPlacement(first, rest, { queueTotal: rest.length + 1, queueIndex: 1, queueLabel: "Checking" });
+    }
+
+    function restoreTag(result) {
+      if (result.skipped) setSkipped(result.skipped);
+      if (result.ladder) setLadder(result.ladder);
+      setIgnoredNote((note) => (note && !(result.skipped || []).some((tag) => tag.performer_id === note.id) ? null : note));
+      topUp(true);
+    }
+    // The "not for me" line, moved from a card: "Not for me" hangs it right
+    // above the tag, "Still for me" right below it. Undo puts it back.
+    async function moveLine(afterId, text) {
+      const previous = ladder.find((rung) => rung.line_after)?.performer_id || "";
+      try {
+        const result = await tagOperation({ operation: "set_tag_matchup_line", after_tag_id: afterId });
+        if (result.ladder) setLadder(result.ladder);
+        setLineNote(text ? { text, previous } : null);
+      } catch (failure) {
+        setError(failure.message);
+      }
+    }
+    function cardLine(side) {
+      if (kind !== MATCHUP_KINDS.tags) return { text: null, action: null };
+      const tag = pair[side];
+      const now = shownLadder.findIndex((rung) => rung.performer_id === tag.performer_id);
+      if (now < 0) return { text: null, action: null };
+      const lineAt = shownLadder.findIndex((rung) => rung.line_after);
+      const below = lineAt >= 0 && now > lineAt;
+      const text = lineAt < 0 ? null
+        : below ? (tagLineUnsure(shownLadder[now]) ? { text: "below your line, not sure yet", tone: "unsure" } : { text: "below your line", tone: "below" })
+          : { text: "above your line", tone: "above" };
+      if (below) {
+        const moved = now - lineAt;
+        return {
+          text,
+          action: {
+            label: "Still for me",
+            below: true,
+            title: moved > 1
+              ? `Move your "not for me" line to just below ${tag.name}: it and ${moved - 1} more ${moved === 2 ? "tag" : "tags"} count for you again`
+              : `Move your "not for me" line to just below ${tag.name}: it counts for you again`,
+            run: () => moveLine(tag.performer_id, moved > 1
+              ? `${tag.name} counts for you again, and so ${moved === 2 ? "does the tag" : `do the ${moved - 1} tags`} between your old line and it.`
+              : `${tag.name} counts for you again.`),
+          },
+        };
+      }
+      if (now === 0) return { text, action: null };
+      const moved = lineAt < 0 ? shownLadder.length - now : lineAt - now + 1;
+      return {
+        text,
+        action: {
+          label: "Not for me",
+          title: lineAt < 0
+            ? `Draw your "not for me" line just above ${tag.name}: it and every tag below it will count against a scene`
+            : `Move your "not for me" line up to just above ${tag.name}: it${moved > 1 ? ` and ${moved - 1} more ${moved === 2 ? "tag" : "tags"}` : ""} will count against a scene`,
+          run: () => moveLine(shownLadder[now - 1].performer_id, moved > 1
+            ? `${tag.name} is now not for you, and so ${lineAt < 0 ? "is every tag below it" : moved === 2 ? "is the tag between it and your old line" : `are the ${moved - 1} tags between it and your old line`}.`
+            : `${tag.name} is now not for you.`),
+        },
+      };
+    }
+    async function bringBack(id) {
+      try {
+        restoreTag(await tagOperation({ operation: "set_tag_matchup_skip", tag_id: id, skip: false }));
+      } catch (failure) {
+        setError(failure.message);
+      }
+    }
+
+    // `unsure`: "Don't know" in a quick round: no answer, and the combo
+    // stays, so passing on someone you can't judge is never punished.
+    function skip(unsure = false) {
+      if (celebrationRef.current) { continueAfterCelebration(); return; }
+      if (setupRef.current || quickRef.current.result || !pair || phase !== "ask" || !cardShown || startingRun()) return;
+      if (!unsure) quickRef.current.answer({ decisive: false, counted: false });
+      setStreakEnded(streak);
+      setStreak(0);
+      const item = pair;
+      const active = runRef.current;
+      if (item.placement && active) {
+        const opponent = item.left.performer_id === active.id ? item.right.performer_id : item.left.performer_id;
+        setRun({ ...active, skipped: active.skipped.concat([opponent]) });
+        topUp("next");
+      }
+      if (chatHidden === false && Math.random() < 0.3) say({ mood: "🤷", line: matchupChatText("skip") });
+      setPhase("leaving");
+      sendHome(item, shownLadder, () => advance(item));
+    }
+
+    async function undo() {
+      if (!history.length || phase !== "ask") return;
+      let result;
+      try {
+        result = await kind.undo(null);
+      } catch (failure) {
+        setError(failure.message);
+        return;
+      }
+      forgetMatchupAnswers();
+      setStreak((count) => Math.max(0, count - 1));
+      const session = chatSession.current;
+      const last = session?.undo?.pop();
+      if (last) {
+        Object.assign(session, { agreed: last.agreed, puzzled: last.puzzled, total: last.total, wins: last.wins });
+        matchupChatUnnote(session, last.item, last.choice);
+      }
+      if (chatHidden === false) {
+        const voice = !last || last.choice === "tie" ? "undo" : last.tier === "surprise" || last.tier === "twist" ? "undoSurprise" : last.tier === "unknown" ? "undo" : "undoAgreed";
+        const won = last && last.choice !== "tie" ? (last.choice === "left" ? last.item.left : last.item.right) : null;
+        say({ mood: RANKING_MOODS.undo, line: rankingLine(voice, { name: won?.name }, { name: "" }) }, [won]);
+      }
+      const previous = history[history.length - 1];
+      setHistory((current) => current.slice(0, -1));
+      setAnswered((count) => Math.max(0, count - 1));
+      unapplied.current = Math.max(0, unapplied.current - 1);
+      setAnswersKey((key) => key + 1);
+      if (result.ladder) setLadder(result.ladder);
+      if (result.confidence) setConfidence(result.confidence);
+      if (previous.placement && runHistory.current.length) {
+        setCelebration(null);
+        pendingCelebration.current = null;
+        setRun(runHistory.current.pop());
+        setRunNote("");
+        setItems((current) => [...current.slice(0, indexRef.current), previous]);
+        return;
+      }
+      setItems((current) => [...current.slice(0, indexRef.current), previous, ...current.slice(indexRef.current)]);
+    }
+
+    function removedFromList(result) {
+      forgetMatchupAnswers();
+      if (result && result.ladder) setLadder(result.ladder);
+      if (result && result.confidence) setConfidence(result.confidence);
+      unapplied.current += 1;
+    }
+
+    // Keyboard: ← → pick, ↓ about the same, S skip, U undo. Captured while
+    // this page is open so Stash's own shortcuts don't also fire.
+    // Also: 1-9 pick a mode, W opens Who, / searches, Enter starts a setup
+    // or goes on after a result, Esc closes a setup, a result or a run.
+    const keys = React.useRef(null);
+    keys.current = { pick, skip, undo, ignore: ignoreTag, line: (side) => pair && cardLine(side).action?.run() };
+    if (controlRef) controlRef.current = { place: (performer) => startPlacement(performer), setLadder, applySkip: (result) => restoreTag(result) };
+    // The tag Ladder tab shows this page's ladder.
+    React.useEffect(() => { onLadderData?.({ ladder, skipped }); }, [ladder, skipped]);
+    const showLadderRef = React.useRef(onShowLadder);
+    showLadderRef.current = onShowLadder;
+    React.useEffect(() => {
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        const root = rootRef.current;
+        // Not while another tab of the page shows.
+        if (!root || !root.isConnected || !root.offsetParent) return;
+        const modes = modesRef.current;
+        const panel = setupRef.current;
+        const typed = event.key;
+        let action = null;
+        if (/^[1-9]$/.test(typed) && modes) {
+          const item = modes.list[Number(typed) - 1];
+          if (item && !item.hidden) action = () => modes.open(item.mode);
+        } else if ((typed === "w" || typed === "W") && kind.place) {
+          action = () => modes.open("who");
+        } else if ((typed === "l" || typed === "L") && showLadderRef.current && !panel) {
+          action = () => showLadderRef.current();
+        } else if (panel && /^Arrow/.test(typed)) {
+          // In a setup the arrows move between its choices: within a row of
+          // options they pick the next one, elsewhere they move the focus.
+          action = () => setupArrow(root, target, typed);
+        } else if (kind === MATCHUP_KINDS.tags && !event.shiftKey && (typed === "q" || typed === "Q" || typed === "e" || typed === "E")) {
+          action = () => keys.current.ignore(typed.toLowerCase() === "q" ? "left" : "right");
+        } else if (kind === MATCHUP_KINDS.tags && event.shiftKey && (typed === "ArrowLeft" || typed === "ArrowRight")) {
+          action = () => keys.current.line(typed === "ArrowLeft" ? "left" : "right");
+        } else if (typed === "/") {
+          action = () => {
+            const box = root.querySelector(".curator-mode-setup input, .curator-placement-done input, .curator-curate-actions input");
+            box?.focus();
+          };
+        } else if (quickRef.current.result && (typed === "Enter" || typed === "Escape")) {
+          action = typed === "Enter" ? () => startQuickRef.current() : () => quickRef.current.clear();
+        } else if (typed === "Escape") {
+          if (panel) action = () => setSetup(null);
+          else if (quickRef.current.round) action = () => quickRef.current.stop();
+          else if (celebrationRef.current) action = () => continueAfterCelebration(true);
+          else if (runRef.current) action = () => stopPlacement();
+        } else if (typed === "Enter") {
+          // In a setup Enter always starts (even on one of its chips); a
+          // focused link or other button elsewhere keeps its own Enter.
+          const start = panel && root.querySelector(".curator-mode-setup-actions .btn-primary");
+          const ownButton = target && target.closest?.(".curator-mode-setup") && /^(button|a)$/i.test(target.tagName) && target.getAttribute("role") !== "radio";
+          if (start && target !== start && !ownButton) action = () => start.click();
+          else if (!panel && celebrationRef.current && !(target && /^(button|a)$/i.test(target.tagName))) {
+            action = !celebrationRef.current.next && againRef.current ? againRef.current.run : () => continueAfterCelebration();
+          }
+        }
+        if (!action && typed === "ArrowUp" && quickRef.current.round) action = () => keys.current.skip(true);
+        action ||= { ArrowLeft: () => keys.current.pick("left"), ArrowRight: () => keys.current.pick("right"), ArrowDown: () => keys.current.pick("tie"), s: () => keys.current.skip(), S: () => keys.current.skip(), u: () => keys.current.undo(), U: () => keys.current.undo() }[typed];
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, []);
+
+    const doneSaid = React.useRef(false);
+    React.useEffect(() => {
+      if (pair || !exhausted || !items?.length || answered === 0 || doneSaid.current || chatHidden !== false) return;
+      doneSaid.current = true;
+      say({ mood: "🙌", line: matchupChatText(kind === MATCHUP_KINDS.tags ? "tagDone" : "done", { a: answered }) });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pair, exhausted, items, answered, chatHidden]);
+
+    if (items === null) return null;
+    const busy = phase !== "ask" || !cardShown || startingRun();
+    const sideState = (side) => {
+      if (!outcome) return "";
+      if (outcome.ignored) return outcome.ignored === pair[side].performer_id ? "ignored" : "";
+      if (outcome.tie) return "even";
+      return outcome.winner === pair[side].performer_id ? "won" : "lost";
+    };
+    // The modes, in the progress header: Curator's own pairs, placing one
+    // performer, the crown, new faces and the Stash check, plus the "Who"
+    // filter. The one running is lit; choosing another switches to it.
+    const isTags = kind === MATCHUP_KINDS.tags;
+    const activeMode = setup && setup !== "who" ? setup
+      : quick.round ? "quick"
+      : isTags ? (tagMode.pairing === "group" && tagMode.group ? "group" : tagMode.pairing === "related" ? "related" : "picks")
+        : !run ? "picks" : run.type === "crown" ? "crown" : run.type === "bracket" ? "bracket" : run.queueLabel === "New face" ? "faces" : run.queueLabel === "Checking" ? "stash" : "place";
+    // Tags: a pairing mode applies straight away (the pair on screen is
+    // swapped for one that fits).
+    async function chooseTagMode(next) {
+      setSetup(null);
+      setTagModeState(next);
+      tagModeRef.current = next;
+      try { localStorage.setItem(TAG_PAIRING_KEY, JSON.stringify(next)); } catch (_) { /* Storage may be unavailable. */ }
+      await settled();
+      topUp("replace");
+    }
+    // A mode opens its setup in place of the cards (and of a finished run's
+    // card); Curator's picks goes straight back to Curator's own pairs.
+    function openMode(mode) {
+      if (celebrationRef.current) { setCelebration(null); pendingCelebration.current = null; }
+      if (mode !== "quick" && quick.round) quick.stop();
+      quick.clear();
+      if (mode === "quick") { setSetup(setupRef.current === "quick" ? null : "quick"); return; }
+      if (isTags) {
+        if (mode === "group") { setSetup(setupRef.current === "group" ? null : "group"); return; }
+        chooseTagMode({ pairing: mode === "related" ? "related" : "any", group: null });
+        return;
+      }
+      if (mode === "picks") {
+        setSetup(null);
+        if (runRef.current) stopPlacement();
+        return;
+      }
+      if (setupRef.current === mode) { setSetup(null); return; }
+      if (mode === "crown" || mode === "bracket") { setCrownChampion(null); loadCrownMet(); }
+      setSetup(mode);
+      rootRef.current?.querySelector(".curator-matchup-main")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    // The modes in order: their number is their keyboard shortcut.
+    const modeList = isTags
+      ? [
+        { mode: "related", label: "🔗 Related pairs", title: "Only tags of the same kind: two acts, two body types, two locations (now and then one across groups, where it decides something)." },
+        { mode: "picks", label: "🎲 Any pair", title: "Pairs Curator picks from all tags: the ones whose order would change your recommendations most." },
+        { mode: "group", label: tagMode.pairing === "group" && tagMode.group ? `📂 ${tagMode.group.name}` : "📂 Within a group", title: "A round within one group: a category, or the children of one tag." },
+        { mode: "quick", label: "⚡ Quick round", title: "60 seconds of quick picks. Answer fast and decisively to build a combo; every answer counts like any other." },
+      ]
+      : [
+        { mode: "picks", label: "🎲 Curator's picks", title: "Pairs Curator picks: the answers that would change your recommendations most." },
+        { mode: "place", label: "🧗 Climb", title: "Pick a performer and they climb your ladder: a few picks against the ones above (or below) find their rung." },
+        { mode: "crown", label: "👑 Hold the crown", title: "Your top performer takes on 10 dark horses they haven't met yet, the most dangerous last. Beat them and you take the crown." },
+        { mode: "bracket", label: "🏆 Tournament", title: "8, 16 or 32 performers knock each other out, neighbours on your ladder first, until one is left." },
+        { mode: "quick", label: "⚡ Quick round", title: "60 seconds of quick picks. Answer fast and decisively to build a combo; every answer counts like any other." },
+        { mode: "faces", label: "✨ New faces", title: "A few picks each to place performers you haven't answered about yet.", count: faces.length, hidden: !faces.length },
+        { mode: "stash", label: "★ Check against Stash", title: "Performers far from their Stash rating or favourite on your ladder: a few picks each to find where they belong.", count: disagreements.length, hidden: !disagreements.length },
+      ];
+    const modeChip = ({ mode, label, title, count = null }, index) => React.createElement("button", {
+      key: mode, type: "button", className: `curator-matchup-mode is-${mode}${activeMode === mode ? " is-active" : ""}`,
+      "aria-pressed": activeMode === mode, "aria-keyshortcuts": String(index + 1), onClick: () => openMode(mode), title: `${title} (${index + 1})`,
+    }, label, count != null && React.createElement("span", { className: "curator-matchup-mode-count" }, count),
+    React.createElement("kbd", { className: "curator-matchup-mode-key", "aria-hidden": "true" }, index + 1));
+    // After a tournament or a crown: another round of the same.
+    const againAfter = celebration?.mode === "bracket"
+      ? { label: "🏆 Another tournament", run: () => { if (bracketSetup.draw === "random") setBracketSetup((current) => ({ ...current, seed: current.seed + 7919 })); openMode("bracket"); } }
+      : celebration?.mode === "crown" ? { label: "👑 Another crown", run: () => openMode("crown") }
+        : null;
+    againRef.current = againAfter;
+    const poolText = matchupPoolLabel(pool);
+    const modeBar = React.createElement(
+      "div",
+      { className: "curator-matchup-modes", role: "group", "aria-label": "Matchup modes" },
+      modeList.map((item, index) => !item.hidden && modeChip(item, index)),
+      !isTags && React.createElement("button", {
+        key: "who", type: "button", className: `curator-matchup-mode is-who${setup === "who" ? " is-active" : ""}${poolSet ? " is-narrowed" : ""}`,
+        "aria-pressed": setup === "who", "aria-keyshortcuts": "W", onClick: () => openMode("who"), title: "Who comes up, in every mode (W)",
+      }, "Who: ", React.createElement("strong", null, poolExtra === "loading" ? "…" : poolText), " ▾")
+    );
+    modesRef.current = { list: modeList, open: openMode };
+    // The setup panel for a mode: who it would ask about, and how to start.
+    const inPool = (rung) => !poolSet || poolSet.has(rung.performer_id);
+    const performerButton = (rung, detail, onClick, extra = "") => React.createElement(
+      "button",
+      { key: rung.performer_id, type: "button", className: `curator-setup-performer${extra}`, onClick, title: `${rung.name}${detail ? `: ${detail}` : ""}` },
+      React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+      React.createElement("span", null, React.createElement("strong", null, rung.name), detail && React.createElement("small", null, detail))
+    );
+    const rankOfId = (id) => ladder.findIndex((rung) => rung.performer_id === id);
+    function setupPanel() {
+      const close = React.createElement(Button, { size: "sm", variant: "link", onClick: () => setSetup(null) }, "Close");
+      const panel = (title, lead, body, actions) => React.createElement(
+        "section",
+        { className: `curator-mode-setup is-${setup}`, "aria-label": title },
+        React.createElement("header", null, React.createElement("h3", null, title), close),
+        lead && React.createElement("p", { className: "curator-mode-setup-lead" }, lead),
+        body,
+        actions && React.createElement("div", { className: "curator-mode-setup-actions" }, actions)
+      );
+      const performerSearch = (onAsk, label = null) => React.createElement(MatchupAskBox, { onAsk: (performer) => onAsk({ id: performer.id, name: performer.name }), skipped: [], label });
+      if (setup === "place") {
+        const picked = new Set();
+        const suggestions = climbSuggestions(ladder.filter(inPool), new Set(checked.current), 6)
+          .map((item) => { picked.add(item.performer_id); return { rung: ladder.find((rung) => rung.performer_id === item.performer_id), detail: item.reason }; });
+        for (const rung of faces) if (suggestions.length < 8 && !picked.has(rung.performer_id)) { picked.add(rung.performer_id); suggestions.push({ rung, detail: `New, ${Number(rung.library_scenes) || 0} scenes` }); }
+        // Then the least settled: fewest answers, lowest first.
+        const settledLast = ladder.map((rung, at) => ({ rung, at })).filter(({ rung }) => inPool(rung) && !picked.has(rung.performer_id) && !checked.current.has(rung.performer_id))
+          .sort((a, b) => ((Number(a.rung.answers) || 0) - (Number(b.rung.answers) || 0)) || (b.at - a.at));
+        for (const { rung, at } of settledLast) {
+          if (suggestions.length >= 8) break;
+          const answers = Number(rung.answers) || 0;
+          suggestions.push({ rung, detail: `#${at + 1} · ${answers === 1 ? "1 answer" : `${answers} answers`}` });
+        }
+        return panel("🧗 Climb the ladder", `Pick a climber, or search for anyone in your library${poolSet ? ` (suggestions: ${poolText.toLowerCase()})` : ""}. They take on the ones above them until they lose, and a few picks find their rung.`,
+          React.createElement(React.Fragment, null,
+            suggestions.length > 0 && React.createElement("div", { className: "curator-setup-grid" },
+              suggestions.map(({ rung, detail }) => performerButton(rung, detail, () => startPlacement({ id: rung.performer_id, name: rung.name })))),
+            React.createElement("div", { className: "curator-setup-search" }, performerSearch((performer) => startPlacement(performer)))));
+      }
+      if (setup === "crown") {
+        const preview = crownMet ? crownRun(ladder, poolSet, crownMet, CROWN_CHALLENGERS, crownChampion) : null;
+        const champion = preview ? ladder.find((rung) => rung.performer_id === preview.id) : null;
+        const contenders = ladder.filter(inPool).slice(0, 6).filter((rung) => rung.performer_id !== champion?.performer_id);
+        return panel("👑 Hold the crown", "Your champion takes on dark horses they haven't met yet (favourites, high ratings, lots of scenes, barely ranked), the most dangerous last. Lose once and the challenger takes the crown.",
+          React.createElement(React.Fragment, null,
+            !crownMet && React.createElement("p", { className: "curator-mode-setup-lead" }, "Finding challengers…"),
+            crownMet && !preview && React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough performers on your ladder for ${poolText.toLowerCase()}.`),
+            champion && React.createElement("div", { className: "curator-setup-crown" },
+              performerButton(champion, `👑 #${rankOfId(champion.performer_id) + 1} on your ladder`, () => {}, " is-champion"),
+              React.createElement("div", { className: "curator-setup-challengers" },
+                React.createElement("small", null, `${preview.challengers.length} challengers, the most dangerous last`),
+                React.createElement("div", { className: "curator-setup-faces" },
+                  preview.challengers.map((id) => React.createElement("span", { key: id, title: `${preview.names[id]} · #${rankOfId(id) + 1}` }, React.createElement(MatchupPortrait, { performerId: id })))))),
+            crownMet && React.createElement("div", { className: "curator-setup-other" },
+              React.createElement("small", null, "Or crown someone else:"),
+              React.createElement("div", { className: "curator-setup-chips" },
+                contenders.map((rung) => React.createElement("button", { key: rung.performer_id, type: "button", className: "curator-setup-chip", onClick: () => setCrownChampion(rung.performer_id) }, `#${rankOfId(rung.performer_id) + 1} ${rung.name}`))),
+              performerSearch((performer) => {
+                if (rankOfId(performer.id) < 0) return `${performer.name} isn't on your ladder yet: place them first.`;
+                setCrownChampion(performer.id);
+                return "";
+              }, "Crown someone else"))),
+          preview && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startCrown(preview.id) }, `Start: ${preview.name} defends`));
+      }
+      if (setup === "bracket") {
+        const entrants = bracketEntrants(ladder, poolSet, bracketSetup.size, bracketSetup.draw, bracketSetup.seed);
+        const decided = crownMet ? (() => {
+          const preview = bracketRun(entrants, ladder, knownRef.current);
+          return preview ? preview.earlier : 0;
+        })() : 0;
+        const choice = (field, options) => React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
+          options.map((option) => React.createElement("button", {
+            key: option.value, type: "button", role: "radio", "aria-checked": bracketSetup[field] === option.value,
+            className: `curator-setup-chip${bracketSetup[field] === option.value ? " is-active" : ""}`,
+            onClick: () => setBracketSetup((current) => ({ ...current, [field]: option.value, seed: field === "draw" && option.value === "random" ? Date.now() % 100000 : current.seed })),
+          }, option.label)));
+        return panel("🏆 Tournament", "Performers knock each other out, two at a time, until one is left. Round one pairs neighbours on your ladder, so every match is a close call, and winners meet the winner next to them. Pairs you've answered before are decided by that answer.",
+          React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Size"),
+              choice("size", BRACKET_SIZES.map((size) => ({ value: size, label: `${size}` })))),
+            React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Who's in"),
+              React.createElement("div", { className: "curator-setup-inline" },
+                choice("draw", BRACKET_DRAWS),
+                bracketSetup.draw === "random" && React.createElement("button", { type: "button", className: "curator-setup-chip", onClick: () => setBracketSetup((current) => ({ ...current, seed: current.seed + 7919 })) }, "🔀 Shuffle"))),
+            entrants.length >= 2
+              ? React.createElement("div", { className: "curator-setup-challengers" },
+                React.createElement("small", null, `${entrants.length} performers${poolSet ? ` (${poolText.toLowerCase()})` : ""}${decided ? ` · ${decided} ${decided === 1 ? "match" : "matches"} already decided by earlier answers` : ""}`),
+                React.createElement("div", { className: "curator-setup-faces" },
+                  entrants.map((id) => React.createElement("span", { key: id, title: `#${rankOfId(id) + 1} ${ladder[rankOfId(id)]?.name || ""}` }, React.createElement(MatchupPortrait, { performerId: id })))))
+              : React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough performers on your ladder for ${poolText.toLowerCase()}.`)),
+          entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants) }, `Start: ${entrants.length} performers`));
+      }
+      if (setup === "quick") {
+        return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : "pairs of performers you know: ones you've ranked, favourites, rated ones and your top performers"}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Can't judge one? Don't know (↑) passes without breaking it. Every answer counts like any other.`,
+          null,
+          React.createElement(Button, { size: "sm", variant: "primary", onClick: startQuick }, "Start: 60 seconds"));
+      }
+      if (setup === "group") {
+        const pickGroup = (group) => chooseTagMode({ pairing: "group", group });
+        const current = tagMode.pairing === "group" ? tagMode.group : null;
+        return panel("📂 A round within one group", "Pick a group and every pair comes from it: a kind of tag (Acts, Hair, Locations) or the children of one tag. Groups need at least three tags Curator can ask about.",
+          React.createElement(React.Fragment, null,
+            tagGroups.length > 0
+              ? React.createElement("div", { className: "curator-setup-chips" },
+                tagGroups.slice(0, 24).map((group) => React.createElement("button", {
+                  key: `${group.kind}:${group.id}`, type: "button",
+                  className: `curator-setup-chip${current && current.kind === group.kind && current.id === group.id ? " is-active" : ""}`,
+                  onClick: () => pickGroup({ kind: group.kind, id: group.id, name: group.name }),
+                  title: group.kind === "category" ? `Tags in the ${group.name} category` : `Tags under ${group.name}`,
+                }, group.name, React.createElement("span", { className: "curator-matchup-mode-count" }, group.count))))
+              : React.createElement("p", { className: "curator-mode-setup-lead" }, "No groups with enough tags yet."),
+            React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Children of"),
+              React.createElement(MatchupAskBox, { skipped: [], onAsk: (tag) => { pickGroup({ kind: "parent", id: tag.id, name: tag.name }); return ""; } }))),
+          React.createElement(React.Fragment, null,
+            current && React.createElement(Button, { size: "sm", variant: "link", onClick: () => chooseTagMode({ pairing: "any", group: null }) }, "Any pair"),
+            React.createElement(Button, { size: "sm", variant: "primary", onClick: () => setSetup(null) }, "Done")));
+      }
+      if (setup === "faces" || setup === "stash") {
+        const list = setup === "faces" ? faces : disagreements.slice(0, 12);
+        const start = setup === "faces" ? startNewFaces : checkDisagreements;
+        return panel(setup === "faces" ? "✨ New faces" : "★ Check against Stash",
+          setup === "faces"
+            ? "Performers you haven't answered about yet, most scenes in your library first. A few picks each find their place, one after another."
+            : "Performers whose place on your ladder is far from their Stash rating or favourite. A few picks each find where they belong.",
+          list.length
+            ? React.createElement("div", { className: "curator-setup-grid" },
+              list.map((rung) => performerButton(rung,
+                setup === "faces" ? `${Number(rung.library_scenes) || 0} scenes` : `#${rankOfId(rung.performer_id) + 1} · ${stashMarkText(rung)}`,
+                () => startPlacement({ id: rung.performer_id, name: rung.name }))))
+            : React.createElement("p", { className: "curator-mode-setup-lead" }, `Nobody right now for ${poolText.toLowerCase()}.`),
+          list.length > 0 && React.createElement(Button, { size: "sm", variant: "primary", onClick: start }, `Start: ${list.length === 1 ? list[0].name : `all ${list.length}`}`));
+      }
+      if (setup === "who") {
+        const picked = (field, label, source) => React.createElement("div", { className: "curator-setup-field" },
+          React.createElement("span", null, label),
+          pool[field]
+            ? React.createElement("span", { className: "curator-setup-pill" }, pool[field].name,
+              React.createElement("button", { type: "button", "aria-label": `Clear ${label}`, onClick: () => choosePool({ [field]: null }) }, "×"))
+            : React.createElement(MatchupAskBox, { source, skipped: [], onAsk: (item) => { choosePool({ [field]: { id: item.id, name: item.name } }); return ""; } }));
+        const count = poolSet ? poolSet.size : ladder.length;
+        return panel("Who comes up", "In every mode, and in Curator's own pairs. All of these must match.",
+          React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": "Performers" },
+              MATCHUP_POOLS.map((option) => React.createElement("button", {
+                key: option.value, type: "button", role: "radio", "aria-checked": pool.base === option.value,
+                className: `curator-setup-chip${pool.base === option.value ? " is-active" : ""}`, onClick: () => choosePool({ base: option.value }),
+              }, option.label))),
+            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": "Gender" },
+              MATCHUP_GENDERS.map((option) => React.createElement("button", {
+                key: option.label, type: "button", role: "radio", "aria-checked": (pool.gender || null) === option.value,
+                className: `curator-setup-chip${(pool.gender || null) === option.value ? " is-active" : ""}`, onClick: () => choosePool({ gender: option.value }),
+              }, option.label))),
+            picked("performerTag", "Performer tag", STASH_PICKERS.tag),
+            picked("sceneTag", "In scenes tagged", STASH_PICKERS.tag),
+            picked("studio", "In scenes from", STASH_PICKERS.studio),
+            React.createElement("p", { className: "curator-mode-setup-lead", role: "status" },
+              poolExtra === "loading" ? "Looking them up in Stash…" : `${count} of the ${ladder.length} performers on your ladder match.`)),
+          React.createElement(React.Fragment, null,
+            (pool.base !== "all" || matchupPoolNarrowed(pool)) && React.createElement(Button, { size: "sm", variant: "link", onClick: () => choosePool(MATCHUP_POOL_ALL) }, "Everyone"),
+            React.createElement(Button, { size: "sm", variant: "primary", onClick: () => setSetup(null) }, "Done")));
+      }
+      return null;
+    }
+    const rankLabel = (side) => {
+      const id = pair[side].performer_id;
+      const now = shownLadder.findIndex((rung) => rung.performer_id === id);
+      const before = prevRanks ? prevRanks[id] : null;
+      if (before != null && now >= 0 && before !== now) return { text: `#${before + 1} → #${now + 1}`, tone: now < before ? "up" : "down" };
+      return now >= 0 ? { text: `#${now + 1} on your ladder`, tone: "" } : { text: "", tone: "" };
+    };
+    return React.createElement(
+      "div",
+      { className: `curator-tag-questions curator-matchups${kind === MATCHUP_KINDS.tags ? " is-tags" : ""}`, ref: rootRef },
+      error && React.createElement("div", { className: "alert alert-warning curator-matchup-error", role: "status" }, `${error} Trying again shortly.`),
+      !error && items.length === 0 && !run && !celebration && !setup && React.createElement("div", { className: "alert alert-info" },
+        poolSet ? `No matchups for ${poolText.toLowerCase()} right now. Try another mode, or widen Who.`
+          : isTags && tagMode.pairing === "group" && tagMode.group ? `No pairs left within ${tagMode.group.name} right now. Pick another group, or go back to any pair.`
+            : isTags && tagMode.pairing === "related" ? "No related pairs left right now. Try a group, or go back to any pair." : kind.none),
+      targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
+        done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
+        ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced, modes: modeBar,
+      })),
+      !targets && modeBar && React.createElement("div", { className: "curator-matchup-status is-modes-only" }, modeBar),
+      React.createElement(
+        "div",
+        { className: "curator-matchup-layout" },
+        React.createElement(
+          "div",
+          { className: "curator-matchup-main" },
+          // Always there (its height is fixed): coming and going with the
+          // pair would move whatever is below it.
+          React.createElement(MatchupRowChat, { message: rowChat, hidden: chatHidden === true, onDismiss: () => setChatHidden(true) },
+            React.createElement(
+              "div",
+              { className: "btn-group btn-group-sm curator-tag-clip-size", role: "group", "aria-label": "Clip size" },
+              TAG_CLIP_SIZES.map((size) => React.createElement(Button, {
+                key: size.value, size: "sm", variant: clipSize === size.value ? "primary" : "secondary",
+                "aria-pressed": clipSize === size.value, title: size.title, "aria-label": size.title,
+                onClick: () => chooseClipSize(size.value),
+              }, size.label))
+            )),
+          quick.round && React.createElement(QuickRoundBar, { quick }),
+          run && React.createElement(
+            "div",
+            { className: `curator-matchup-run is-heat-${Math.min(run.streak || 0, 4)}`, role: "status" },
+            // Two fixed rows, so the bar never changes height mid-run (on a
+            // phone a wrapping line pushed the cards down after each pick).
+            run.type === "bracket"
+              ? React.createElement("span", { className: "curator-run-main" },
+                `🏆 Tournament of ${run.size} · `, React.createElement("strong", null, bracketRoundName(run.rounds[run.rounds.length - 1].length * 2)))
+              : run.type === "crown"
+              ? React.createElement("span", { className: "curator-run-main" },
+                "Hold the crown · 👑 ", React.createElement("strong", null, run.name))
+              : React.createElement("span", { className: "curator-run-main" },
+                run.queueTotal ? `${run.queueLabel || "Checking"} ${run.queueIndex} of ${run.queueTotal} · ` : "",
+                "Climbing ", React.createElement("strong", null, run.name)),
+            run.type === "bracket"
+              ? React.createElement("span", { className: "curator-run-detail" },
+                (() => {
+                  const round = run.rounds[run.rounds.length - 1];
+                  const open = round.findIndex((match) => !match.winner);
+                  return `match ${open < 0 ? round.length : open + 1} of ${round.length} · pick ${run.picks + 1}`;
+                })(),
+                run.earlier > 0 && ` · ${run.earlier} decided earlier`,
+                run.streak >= 2 && " · ",
+                run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`))
+              : run.type === "crown"
+              ? React.createElement("span", { className: "curator-run-detail" },
+                `challenger ${Math.min(run.total, run.total - run.challengers.length + 1)} of ${run.total}`,
+                run.streak >= 2 && " · ",
+                run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
+                run.champions.length > 1 && React.createElement("span", { className: "curator-placement-jump" }, ` · crown changed ${run.champions.length - 1}×`))
+              : React.createElement("span", { className: "curator-run-detail" },
+                React.createElement(PlacementProgress, { run, ladder: shownLadder }),
+                ` · pick ${run.picks + 1}`,
+                run.streak >= 2 && " · ",
+                run.streak >= 2 && React.createElement("span", { key: run.streak, className: "curator-placement-streak" }, `🔥×${run.streak}`),
+                run.mode === "up" && run.picks > 0 && React.createElement("span", { className: "curator-placement-jump" }, ` · next: ${2 ** run.step} up`)),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: stopPlacement }, "Stop")
+          ),
+          runNote && React.createElement(
+            "div",
+            { className: "curator-matchup-run is-done", role: "status" },
+            React.createElement("span", null, "✓ ", runNote),
+            React.createElement(Button, { size: "sm", variant: "link", onClick: () => setRunNote("") }, "OK")
+          ),
+          setup && setupPanel(),
+          !setup && quick.result && React.createElement(QuickRoundResult, { quick, onAgain: startQuick, what: quick.result.answers === 1 ? "answer" : "answers" }),
+          !setup && !quick.result && celebration && React.createElement(PlacementCelebration, {
+            celebration, held: celebrationHeld, onHold: setCelebrationHeld,
+            suggestions: climbSuggestions(ladder, new Set([...checked.current, celebration.id])),
+            onPlace: placeFromCelebration, again: againAfter,
+            onContinue: () => continueAfterCelebration(), onStop: () => continueAfterCelebration(true),
+          }),
+          pair && !celebration && !setup && !quick.result && React.createElement(
+            "section",
+            { key: steadyId ? `run-${run.type === "crown" ? "crown" : steadyId}` : pairKey, className: "curator-tag-question curator-matchup-question", "aria-label": `${pair.left.name} or ${pair.right.name}: ${kind.question}` },
+            React.createElement("h3", { className: "curator-matchup-ask" }, kind.heading(pair)),
+            React.createElement(
+              "div",
+              { className: `curator-matchup-sides${phase === "leaving" ? " is-leaving" : ""}${cardShown ? " is-landed" : ""}${steadyId ? " has-steady" : ""}` },
+              ["left", "right"].flatMap((side, i) => {
+                const rank = rankLabel(side);
+                const line = cardLine(side);
+                const node = React.createElement(MatchupSide, {
+                  key: side,
+                  heat: steadyId && pair[side].performer_id === steadyId ? Math.min(run.streak || 0, 4) : 0,
+                  steady: !!steadyId && pair[side].performer_id === steadyId,
+                  side: pair[side],
+                  other: pair[side === "left" ? "right" : "left"],
+                  costar: !!pair.context_scene_id,
+                  state: sideState(side),
+                  chip: chip && chip.side === side ? chip : null,
+                  portraitRef: portraitRefs[side],
+                  showPortrait: cardShown || (!!steadyId && pair[side].performer_id === steadyId),
+                  rankText: rank.text,
+                  rankTone: rank.tone,
+                  lineText: line.text,
+                  lineAction: line.action,
+                  clipSize,
+                  keyHint: side === "left" ? "←" : "→",
+                  disabled: busy,
+                  onPick: () => pick(side),
+                  onIgnore: kind === MATCHUP_KINDS.tags ? () => ignoreTag(side) : null,
+                });
+                return i === 0 ? [node, React.createElement("span", {
+                  key: "vs", className: `curator-matchup-vs${pair.bridge ? " is-bridge" : ""}`,
+                  title: pair.bridge ? "Across groups: this one sets how the groups sit against each other, or which side of your line a tag is on" : undefined,
+                }, "vs", pair.bridge && React.createElement("small", null, "across groups"))] : [node];
+              })
+            ),
+            React.createElement(
+              "div",
+              { className: "curator-curate-actions" },
+              React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, onClick: () => pick("tie"), title: "Saved as a tie: you like both about the same" }, "Both the same ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "↓")),
+              React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => skip(), title: "Next pair. Nothing is saved." }, "Skip ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "S")),
+              quick.round && React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: busy, onClick: () => skip(true), title: "Can't judge one of them: next pair. Nothing is saved, and your combo stays." }, "🤷 Don't know ",
+                React.createElement("kbd", { className: "curator-matchup-key" }, "↑")),
+              React.createElement(MatchupAskBox, { onAsk: kind.place ? (performer) => startPlacement({ id: performer.id, name: performer.name }) : askAbout, skipped: kind === MATCHUP_KINDS.tags ? skipped : [] }),
+              React.createElement("span", { className: "curator-matchup-spacer" }),
+              React.createElement(Button, { size: "sm", variant: "link", disabled: !history.length || busy, onClick: undo },
+                history.length ? `Undo (${history.length})` : "Undo", " ", React.createElement("kbd", { className: "curator-matchup-key" }, "U"))
+            )
+          ),
+          run?.type === "bracket" && !celebration && !setup && React.createElement("section", { className: "curator-bracket-live", "aria-label": "Tournament so far" },
+            React.createElement(BracketView, { run, compact: true, current: bracketOpen(run) })),
+          focusNote && React.createElement("div", { className: "curator-matchup-ignored-note", role: "status" }, React.createElement("span", null, focusNote)),
+          ignoredNote && React.createElement(
+            "div",
+            { className: "curator-matchup-ignored-note", role: "status" },
+            React.createElement("span", null, React.createElement("strong", null, ignoredNote.name), " is off your ladder and won't come up in matchups. From the next model update it counts half as much as your viewing alone would make it. Your earlier picks with it are kept, in case you change your mind."),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => bringBack(ignoredNote.id) }, "Bring it back")
+          ),
+          lineNote && React.createElement(
+            "div",
+            { className: "curator-matchup-ignored-note is-line", role: "status" },
+            React.createElement("span", null, lineNote.text, " From the next model update, tags below your line count against a scene, more so as your picks confirm they belong there."),
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => moveLine(lineNote.previous, null) }, "Undo")
+          ),
+          !pair && !exhausted && !error && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" }, "Finding more matchups…"),
+          !pair && exhausted && items.length > 0 && React.createElement("p", { className: "curator-tag-question-done", "aria-live": "polite" },
+            answered > 0 ? "That's every useful matchup for now. Your answers are saved." : "That's every useful matchup for now."),
+          React.createElement(MatchupAnswerList, { refreshKey: answersKey, onRemoved: removedFromList })
+        ),
+        shownLadder.length > 0 && React.createElement(MatchupLadder, {
+          ladder: shownLadder,
+          // While a result shows, the ladder centres on who was placed; with
+          // no pair on screen it shows the top.
+          pairIds: celebration ? [celebration.id] : pairIds.length && !setup ? pairIds : [shownLadder[0].performer_id],
+          placingId: run?.id || null,
+          celebrateId: celebration?.id || null,
+          runOpen: run ? runOpenIds(run) : poolSet,
+          onPlace: kind.place ? (rung) => startPlacement({ id: rung.performer_id, name: rung.name }) : null,
+          onShowAll: onShowLadder,
+          outcome,
+          mode: ladderPrefs.mode,
+          reach: railReach,
+          onMode: (mode) => chooseLadder({ mode }),
+          named: ladderPrefs.named,
+          onNamed: (named) => chooseLadder({ named }),
+          railRef, railScrollRef, stripRef, stripScrollRef,
+        })
+      ),
+      sparks.map((spark) => React.createElement("span", {
+        key: spark.key,
+        className: "curator-matchup-spark",
+        "aria-hidden": "true",
+        style: {
+          left: `${spark.flying ? spark.to.x : spark.from.x}px`,
+          top: `${spark.flying ? spark.to.y : spark.from.y}px`,
+          transitionDuration: `${spark.duration}ms`,
+          transitionDelay: `${spark.delay}ms`,
+          animationDuration: `${spark.duration + 120}ms`,
+          animationDelay: `${spark.delay}ms`,
+          "--hue": spark.hue,
+        },
+      })),
+      flyers.map((flyer) => React.createElement(
+        "span",
+        {
+          key: flyer.id, className: "curator-ladder-flyer", "aria-hidden": "true",
+          style: { width: `${flyer.bw}px`, height: `${flyer.bh}px`, transitionDuration: `${flyer.ms || MATCHUP_FLY_MS}ms`, transform: `translate(${flyer.x}px, ${flyer.y}px) scale(${flyer.w / flyer.bw}, ${flyer.h / flyer.bh})` },
+        },
+        kind.portrait(flyer.id) && React.createElement("img", { src: kind.portrait(flyer.id), alt: "", draggable: false })
+      ))
     );
   }
 
@@ -3529,8 +7782,8 @@
   }
 
   // The scenes a Find view has shown and the user left alone, for a batch
-  // Not now. Scrolling down selects ("sees") a card once its centre moves
-  // above the middle of the viewport, so the selection visibly follows the
+  // Not interested. Scrolling down selects ("sees") a card once its centre
+  // moves above the middle of the viewport, so the selection visibly follows the
   // scroll; reaching the end of a paged list selects the rest of what was
   // shown. A card stops counting when it unmounts (page change or refetch);
   // with endless scrolling cards stay mounted, so everything scrolled past
@@ -3703,15 +7956,15 @@
     return React.createElement("div", { ref: setEndElement, className: "curator-sweep-end" }, Boolean(count > 0 || last || error) && React.createElement("div", { className: "curator-sweep-bar", role: "region", "aria-label": "Hide seen scenes", style: lift ? { bottom: `calc(${lift}px + 0.75rem)` } : undefined },
       count > 0 && React.createElement(Button, {
         size: "sm", variant: "secondary", disabled: busy, onClick: onSweep,
-        title: `Mark the ${count} scene${count === 1 ? "" : "s"} you scrolled past, outlined with dashes, as Not now (hidden from Find for 30 days). Cards with a solid outline are kept: shortlisted, sent to Whisparr, or restored.`,
-      }, React.createElement(FontAwesomeIcon, { icon: faClock }), ` Not now · ${count} seen`),
+        title: `Mark the ${count} scene${count === 1 ? "" : "s"} you scrolled past, outlined with dashes, as Not interested (hidden from Find). Cards with a solid outline are kept: shortlisted, sent to Whisparr, or restored.`,
+      }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), ` Hide ${count} seen`),
       last && React.createElement("small", { role: "status" }, `${last.length} hidden`),
       last && React.createElement(Button, { size: "sm", variant: "link", disabled: busy, onClick: onUndo }, "Undo"),
       error && React.createElement("small", { className: "text-danger", role: "status" }, error)
     ));
   }
 
-  // Not interested / Not now in a Find view. Dismissed scenes stay as stubs
+  // Not interested in a Find view. Dismissed scenes stay as stubs
   // until the next fetch (the backend then leaves them out); Not interested
   // offers the reason follow-up beside the dismissed card.
   function useExternalDismissals(gender) {
@@ -3763,7 +8016,7 @@
     // Undo returns the swept scenes to undecided, so a later sweep may take them.
     const sweepBar = (paged) => React.createElement(SweepSeenBar, {
       sweep, dismissals, paged, last: lastSweep, busy: sweepBusy, error: sweepError,
-      onSweep: () => runSweep(sweep.candidates(dismissals), "not_now"),
+      onSweep: () => runSweep(sweep.candidates(dismissals), "not_interested"),
       onUndo: () => runSweep(lastSweep, null),
     });
     function toggleSweep() {
@@ -3773,7 +8026,7 @@
     }
     const sweepToggle = () => React.createElement(Button, {
       size: "sm", variant: sweepOn ? "primary" : "secondary", "aria-pressed": sweepOn, onClick: toggleSweep,
-      title: sweepOn ? "Scroll to select is on: scenes you scroll past are outlined for a batch Not now. Click to turn it off." : "Turn on scroll to select: outline scenes as you scroll past them, then hide them all with one Not now.",
+      title: sweepOn ? "Scroll to select is on: scenes you scroll past are outlined for a batch Not interested. Click to turn it off." : "Turn on scroll to select: outline scenes as you scroll past them, then hide them all as Not interested.",
     }, React.createElement(FontAwesomeIcon, { icon: faBroom }), " Sweep");
     // Off: cards get no sweep, which also clears their marks.
     return { dismissals, dismiss, followUpFor, sweep: sweepOn ? sweep : undefined, sweepBar: (paged) => sweepOn ? sweepBar(paged) : null, sweepToggle };
@@ -4180,11 +8433,261 @@
     return React.createElement(TasteSummary, { onOpenSentiment });
   }
 
+  // Same tags: pairs of tags that mostly sit on the same scenes (or are
+  // named alike), which the user can have Curator count as one. Stash's own
+  // tags never change; a group only changes how the model counts them.
+  function tagGroupScenes(count) {
+    return `${count.toLocaleString()} scene${count === 1 ? "" : "s"}`;
+  }
+
+  // Why a pair is suggested, strongest reason first, in plain words.
+  function tagGroupWhy(item) {
+    const reasons = item.reasons || (item.same_name ? ["name"] : []);
+    const smaller = item.left.scenes <= item.right.scenes ? item.left : item.right;
+    const bigger = smaller === item.left ? item.right : item.left;
+    const parts = [];
+    if (reasons.includes("stashdb")) {
+      parts.push(item.stashdb_name ? `StashDB counts both as ${item.stashdb_name}` : "StashDB counts both as one tag");
+    }
+    if (reasons.includes("name")) parts.push("same name apart from wording");
+    if (reasons.includes("nested") && !reasons.includes("overlap")) {
+      parts.push(`${Math.round(item.contained * 100)}% of ${smaller.name} scenes are also tagged ${bigger.name}`);
+    } else if (item.both === 0) {
+      parts.push("never on the same scene, so likely from different taggers");
+    } else if (item.overlap < 0.1) {
+      parts.push(`only ${tagGroupScenes(item.both)} ${item.both === 1 ? "has" : "have"} both, so likely from different taggers`);
+    } else {
+      parts.push(`${Math.round(item.overlap * 100)}% of scenes with either tag have both`);
+    }
+    if (item.relation === "right_under_left") parts.push(`${item.right.name} sits under ${item.left.name} in Stash`);
+    if (item.relation === "left_under_right") parts.push(`${item.left.name} sits under ${item.right.name} in Stash`);
+    return parts.join(" · ");
+  }
+
+  function tagGroupNarrower(item) {
+    return (item.reasons || []).length === 1 && item.reasons[0] === "nested";
+  }
+
+  function TagGroups() {
+    const [data, setData] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [busy, setBusy] = React.useState("");
+    const [note, setNote] = React.useState(null);
+    const [filter, setFilter] = React.useState("");
+    const [pick, setPick] = React.useState({ first: "", second: "" });
+    const listId = "curator-tag-group-tags";
+    useCuratorActivity("tag-groups", data === null && !error, "Looking for tags that mean the same…");
+
+    React.useEffect(() => {
+      operation({ operation: "get_tag_groups" })
+        .then(setData)
+        .catch((err) => setError(String((err && err.message) || err)));
+    }, []);
+
+    const run = async (key, request, nextNote) => {
+      setBusy(key);
+      setError("");
+      try {
+        setData(await operation(request));
+        setNote(nextNote);
+        return true;
+      } catch (err) {
+        setError(String((err && err.message) || err));
+        return false;
+      } finally {
+        setBusy("");
+      }
+    };
+
+    const merge = (item) => run(`merge:${item.left.tag_id}:${item.right.tag_id}`,
+      { operation: "set_tag_group", tag_ids: [item.left.tag_id, item.right.tag_id] },
+      {
+        text: `${item.left.name} and ${item.right.name} now count as one tag. Recommendations follow after the next model update.`,
+        undo: { operation: "split_tag_group", tag_id: item.left.tag_id, remember: false },
+      });
+    const apart = (item) => run(`apart:${item.left.tag_id}:${item.right.tag_id}`,
+      { operation: "not_same_tags", left_tag_id: item.left.tag_id, right_tag_id: item.right.tag_id },
+      {
+        text: `Keeping ${item.left.name} and ${item.right.name} apart.`,
+        undo: { operation: "not_same_tags", left_tag_id: item.left.tag_id, right_tag_id: item.right.tag_id, undo: true },
+      });
+    const split = (group) => run(`split:${group.tag_id}`,
+      { operation: "split_tag_group", tag_id: group.tag_id },
+      {
+        text: `${group.members.map((member) => member.name).join(" and ")} count separately again.`,
+        undo: { operation: "set_tag_group", tag_ids: group.members.map((member) => member.tag_id) },
+      });
+
+    if (data === null) {
+      return error
+        ? React.createElement("div", { className: "alert alert-danger" }, error)
+        : React.createElement("p", { className: "curator-insight-hint" }, "Looking for tags that mean the same…");
+    }
+    const suggestions = data.suggestions || [];
+    const likely = suggestions.filter((item) => !tagGroupNarrower(item));
+    const narrower = suggestions.filter(tagGroupNarrower);
+    const groups = [...(data.groups || [])].sort((x, y) => y.scenes - x.scenes);
+    const tags = data.tags || [];
+    const byName = new Map(tags.map((tag) => [tag.name.toLowerCase(), tag]));
+    const groupOf = new Map();
+    for (const group of groups) for (const member of group.members) groupOf.set(member.tag_id, group);
+    const first = byName.get(pick.first.trim().toLowerCase());
+    const second = byName.get(pick.second.trim().toLowerCase());
+    const sameGroup = first && second && groupOf.get(first.tag_id) && groupOf.get(first.tag_id) === groupOf.get(second.tag_id);
+    const canPick = first && second && first.tag_id !== second.tag_id && !sameGroup;
+    const pickHint = !pick.first.trim() || !pick.second.trim() ? ""
+      : !first || !second ? `No tag called ${!first ? pick.first.trim() : pick.second.trim()} on your scenes.`
+        : first.tag_id === second.tag_id ? "Pick two different tags."
+          : sameGroup ? `${first.name} and ${second.name} already count as one.`
+            : groupOf.get(first.tag_id) || groupOf.get(second.tag_id)
+              ? `Adds to the group shown as ${(groupOf.get(first.tag_id) || groupOf.get(second.tag_id)).members[0].name}.`
+              : "";
+    const submitPick = async (event) => {
+      event.preventDefault();
+      if (!canPick) return;
+      const ok = await run(`pick:${first.tag_id}:${second.tag_id}`,
+        { operation: "set_tag_group", tag_ids: [first.tag_id, second.tag_id] },
+        {
+          text: `${first.name} and ${second.name} now count as one tag. Recommendations follow after the next model update.`,
+          undo: groupOf.get(first.tag_id) || groupOf.get(second.tag_id)
+            ? null
+            : { operation: "split_tag_group", tag_id: first.tag_id, remember: false },
+        });
+      if (ok) setPick({ first: "", second: "" });
+    };
+    const needle = filter.trim().toLowerCase();
+    const shownGroups = needle
+      ? groups.filter((group) => group.members.some((member) => member.name.toLowerCase().includes(needle)))
+      : groups;
+
+    const heading = (text, count) => React.createElement("h3", null, text,
+      count > 0 && React.createElement("span", { className: "curator-tag-group-heading-count" }, count));
+    const names = (members, withCounts) => React.createElement(
+      "div",
+      { className: "curator-tag-group-names" },
+      members.map((member, index) => React.createElement(
+        React.Fragment,
+        { key: member.tag_id },
+        React.createElement(
+          "span",
+          { className: "curator-tag-group-member" },
+          index > 0 && React.createElement("span", { className: "curator-tag-group-and", "aria-hidden": "true" }, "="),
+          React.createElement("strong", null, member.name),
+          withCounts && React.createElement("span", { className: "curator-tag-group-count" }, tagGroupScenes(member.scenes))
+        )
+      ))
+    );
+    const suggestionList = (items) => React.createElement(
+      "ul",
+      { className: "curator-tag-group-list" },
+      items.map((item) => React.createElement(
+        "li",
+        { key: `${item.left.tag_id}:${item.right.tag_id}`, className: "curator-tag-group-row" },
+        names([item.left, item.right], true),
+        React.createElement("div", { className: "curator-tag-group-why" }, tagGroupWhy(item)),
+        React.createElement(
+          "div",
+          { className: "curator-tag-group-actions" },
+          React.createElement(Button, {
+            variant: "primary", size: "sm", disabled: Boolean(busy),
+            onClick: () => merge(item),
+          }, React.createElement(FontAwesomeIcon, { icon: faClone }), " Treat as one"),
+          React.createElement(Button, {
+            variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+            onClick: () => apart(item),
+          }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), " Not the same")
+        )
+      ))
+    );
+    const tagInput = (field, label) => React.createElement("input", {
+      type: "text",
+      className: "form-control form-control-sm",
+      list: listId,
+      placeholder: label,
+      "aria-label": label,
+      value: pick[field],
+      onChange: (event) => setPick({ ...pick, [field]: event.target.value }),
+    });
+
+    return React.createElement(
+      "div",
+      { className: "curator-tag-groups" },
+      React.createElement("p", { className: "curator-insight-hint" },
+        "Tags in a group count as one tag for your taste, viewing patterns and answers. Stash's tags stay as they are."),
+      error && React.createElement("div", { className: "alert alert-danger" }, error),
+      note && React.createElement(
+        "div",
+        { className: "curator-tag-groups-note", role: "status" },
+        React.createElement("span", null, note.text),
+        note.undo && React.createElement(Button, {
+          variant: "link", size: "sm", disabled: Boolean(busy),
+          onClick: () => run("undo", note.undo, null),
+        }, "Undo")
+      ),
+      heading("Look like the same tag", likely.length),
+      likely.length === 0
+        ? React.createElement("p", { className: "curator-insight-hint" }, "No more pairs look alike.")
+        : suggestionList(likely),
+      narrower.length > 0 && heading("Maybe a narrower kind", narrower.length),
+      narrower.length > 0 && React.createElement("p", { className: "curator-insight-hint" },
+        "One name adds a detail to the other. Treat them as one if the detail doesn't matter to you."),
+      narrower.length > 0 && suggestionList(narrower),
+      heading("Group tags yourself", 0),
+      React.createElement(
+        "form",
+        { className: "curator-tag-group-pick", onSubmit: submitPick },
+        tagInput("first", "A tag"),
+        React.createElement("span", { className: "curator-tag-group-and", "aria-hidden": "true" }, "="),
+        tagInput("second", "Same as"),
+        React.createElement(Button, {
+          type: "submit", variant: "primary", size: "sm", disabled: Boolean(busy) || !canPick,
+        }, React.createElement(FontAwesomeIcon, { icon: faClone }), " Treat as one"),
+        React.createElement("datalist", { id: listId },
+          tags.map((tag) => React.createElement("option", { key: tag.tag_id, value: tag.name }, tagGroupScenes(tag.scenes))))
+      ),
+      pickHint && React.createElement("p", { className: "curator-insight-hint curator-tag-group-pick-hint" }, pickHint),
+      groups.length > 0 && heading("Counted as one", groups.length),
+      groups.length > 8 && React.createElement("input", {
+        type: "search",
+        className: "form-control form-control-sm curator-tag-group-filter",
+        placeholder: "Find a group",
+        "aria-label": "Find a group",
+        value: filter,
+        onChange: (event) => setFilter(event.target.value),
+      }),
+      groups.length > 0 && shownGroups.length === 0 && React.createElement("p", { className: "curator-insight-hint" }, `No group has a tag matching ${filter.trim()}.`),
+      shownGroups.length > 0 && React.createElement(
+        "ul",
+        { className: "curator-tag-group-tiles" },
+        shownGroups.map((group) => React.createElement(
+          "li",
+          { key: group.tag_id, className: "curator-tag-group-tile" },
+          React.createElement(
+            "div",
+            { className: "curator-tag-group-tile-body" },
+            names(group.members, false),
+            React.createElement("div", { className: "curator-tag-group-why" },
+              `${tagGroupScenes(group.scenes)} · shown as ${group.members[0].name}`)
+          ),
+          React.createElement(Button, {
+            variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+            className: "curator-tag-group-split",
+            title: "Count separately", "aria-label": `Count ${group.members.map((member) => member.name).join(" and ")} separately`,
+            onClick: () => split(group),
+          }, React.createElement(FontAwesomeIcon, { icon: faRotateLeft }))
+        ))
+      )
+    );
+  }
+
   function CuratePanel({ section, onSelectSection, sentimentQuery }) {
     const active = CURATE_SECTIONS.find((item) => item.value === section) || CURATE_SECTIONS[0];
     const chatFeed = React.useMemo(() => pageChatCurateFeed(active.value), [active.value]);
     const bodies = {
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
+      performers: () => React.createElement(Matchups, { kind: MATCHUP_KINDS.performers }),
+      "tag-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.tags }),
+      same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
       progress: () => React.createElement(CurateProgress, { onFixTag: (tagId) => onSelectSection("sentiment", { sentTag: tagId }) }),
@@ -4280,7 +8783,6 @@
       { className: "curator-prune-actions" },
       onRestore && React.createElement(Button, { size: "sm", variant: "secondary", disabled: dismissBusy, title: "Show this scene in Find again", onClick: onRestore }, React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), " Show again"),
       kind === "scene" && onDismiss && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", disabled: dismissBusy, title: "Not interested: hide this scene from Find", "aria-label": "Not interested", onClick: () => onDismiss("not_interested") }, React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
-      kind === "scene" && onDismiss && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", disabled: dismissBusy, title: "Not now: hide this scene from Find for 30 days", "aria-label": "Not now", onClick: () => onDismiss("not_now") }, React.createElement(FontAwesomeIcon, { icon: faClock })),
       onShortlist && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: item.shortlisted ? "primary" : "secondary", title: item.shortlisted ? "Remove from shortlist" : "Add to shortlist", "aria-label": item.shortlisted ? "Remove from shortlist" : "Add to shortlist", onClick: () => onShortlist(item, kind) }, React.createElement(FontAwesomeIcon, { icon: faList })),
       kind === "scene" && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: tagsActive ? "primary" : "secondary", disabled: !tagsAvailable || tagLoading, title: "Rate tags", "aria-label": "Rate tags", onClick: onRateTags }, React.createElement(FontAwesomeIcon, { icon: faTag })),
       kind === "performer" && onShowScenes && React.createElement(Button, { className: "curator-icon-action", size: "sm", variant: "secondary", title: "Show this performer's scenes", "aria-label": "Show this performer's scenes", onClick: () => onShowScenes(item) }, React.createElement(FontAwesomeIcon, { icon: faFilm })),
@@ -4419,31 +8921,29 @@
     };
   }
 
-  // Find's actions on a Sleek card. On hover the top row holds 👎 Not
-  // interested and Shortlist; Not now and Whisparr, the common ones, get the
-  // quick row (labelled buttons along the bottom on desktop, a column on the
+  // Find's actions on a Sleek card. On hover the top row holds Shortlist;
+  // 👎 Not interested and Whisparr, the common ones, get the quick row
+  // (labelled buttons along the bottom on desktop, a column on the
   // right edge on touch screens). The sheet shows them all with labels.
-  const FIND_SLEEK_TOP = ["no", "list"];
-  const FIND_SLEEK_QUICK = ["later", "whisparr", "restore"];
+  const FIND_SLEEK_TOP = ["list"];
+  const FIND_SLEEK_QUICK = ["no", "whisparr", "restore"];
   function ExternalSleekActions({ item, labels = false, quick = false, only = null, busy, hidden, onDismiss, onShortlist, whisparr, inWhisparr = false, whisparrEnabled, onWhisparr }) {
     const sent = whisparr?.status === "sent" || whisparr?.status === "already_exists";
     // Sent in an earlier session: lit like a fresh send, but still clickable
     // in case Whisparr dropped it.
     const whisparrLabel = !whisparrEnabled ? "Whisparr requires the StashDB endpoint and configured Whisparr credentials" : sent ? "Sent to Whisparr" : inWhisparr ? "In Whisparr: send again if it isn't there" : "Send to Whisparr";
     const logo = () => React.createElement("span", { className: "curator-whisparr-logo", "aria-hidden": "true" }, React.createElement("span", { className: "curator-whisparr-fallback" }, "W"), React.createElement("img", { src: WHISPARR_LOGO, alt: "", onError: (event) => event.currentTarget.remove() }));
-    const cross = () => React.createElement("span", { "aria-hidden": "true" }, "✕");
     const specs = hidden
       ? [onDismiss && ["restore", { disabled: busy, title: "Show this scene in Find again", onClick: () => onDismiss(null) }, () => React.createElement(FontAwesomeIcon, { icon: faEyeSlash }), "Show again"]]
       : [
         onDismiss && ["no", { disabled: busy, title: "Not interested: hide this scene from Find", onClick: () => onDismiss("not_interested") }, () => React.createElement(FontAwesomeIcon, { icon: faThumbsDown }), "Not interested"],
-        onDismiss && ["later", { disabled: busy, title: "Not now: hide this scene from Find for 30 days", onClick: () => onDismiss("not_now") }, cross, "Not now"],
       ];
     specs.push(
       onShortlist && ["list", { className: item.shortlisted ? "is-on" : undefined, "aria-pressed": Boolean(item.shortlisted), onClick: onShortlist }, () => React.createElement(FontAwesomeIcon, { icon: faList }), item.shortlisted ? "Shortlisted" : "Shortlist"],
       onWhisparr && ["whisparr", { className: `curator-whisparr-action${whisparr?.status === "adding" ? " is-sending" : sent || inWhisparr ? " is-on" : ""}`, disabled: !whisparrEnabled || whisparr?.status === "adding" || sent, title: whisparrLabel, onClick: onWhisparr }, logo, sent || inWhisparr ? "In Whisparr" : "Whisparr", sent || inWhisparr ? "✓ Sent" : null],
     );
     const shown = specs.filter((spec) => spec && (!only || only.includes(spec[0]))).map(([key, props, icon, label, short]) => React.createElement(Button, { key, variant: "link", size: "sm", title: label, "aria-label": label, ...props },
-      labels && key === "later" ? null : icon(),
+      icon(),
       labels ? ` ${label}` : quick ? React.createElement("span", { className: "is-label" }, short || label) : null));
     if (labels) return React.createElement("div", { className: "curator-sleek-sheet-actions" }, shown);
     return React.createElement(React.Fragment, null, shown);
@@ -4511,7 +9011,7 @@
         }, React.createElement(libraries.Bootstrap.Popover, { id: `curator-dismiss-${item.id}`, className: "curator-dismiss-popover curator-page" }, followUp)),
         React.createElement("div", { className: "card-section" },
           React.createElement("h5", { className: "card-section-title" }, title),
-          React.createElement("small", null, stubKind === "not_now" ? "Hidden from Find for 30 days." : "Not interested · hidden from Find.")
+          React.createElement("small", null, "Not interested · hidden from Find.")
         ),
         React.createElement("div", { className: "curator-external-dismissed-actions" },
           React.createElement(Button, { size: "sm", variant: "link", disabled: dismissBusy, onClick: () => dismiss(null) }, "Undo"),
@@ -4590,7 +9090,7 @@
       const score = appealKnown
         ? { text: formatAppealValue((Number(item.appeal) * 2) - 1), fraction: Number(item.appeal), title: `Appeal ${formatSigned((Number(item.appeal) * 2) - 1)}` }
         : { text: Number(item.score || 0).toFixed(2), fraction: Number(item.score || 0), title: `${item.similarity === undefined ? "Match" : "Similarity"} ${Number(item.score || 0).toFixed(2)}` };
-      const status = hiddenKind ? sleekBadge("is-hidden", "Hidden", hiddenKind === "not_now" ? "You marked this Not now" : "You marked this Not interested")
+      const status = hiddenKind ? sleekBadge("is-hidden", "Hidden", "You marked this Not interested")
         : inWhisparr ? sleekBadge("is-whisparr", "In Whisparr", "Sent to Whisparr")
         : payload.curator_local ? sleekBadge("is-local", "In library", "Already in your local library")
         : payload.curator_local_match?.type === "phash" ? sleekBadge("is-local", "Likely local", "A local scene has the same exact PHash.")
@@ -4636,7 +9136,7 @@
       { ref: setCardElement, className: `curator-card curator-compact-card curator-external-card curator-external-${kind} grid-card ${kind}-card${payload.curator_local ? " curator-external-local" : ""}${hiddenKind ? " curator-external-hidden" : ""}`, onMouseEnter: kind === "scene" ? () => announcePageChatHover(item.id) : undefined, onMouseLeave: kind === "scene" ? () => announcePageChatHover(null) : undefined },
       item.sources?.includes("wildcard") && React.createElement("span", { className: "curator-wildcard-badge", title: "Popularity wildcard: selected outside preference-derived seeds." }, "Wildcard"),
       payload.curator_local && React.createElement("span", { className: "curator-local-badge", title: "Already in your local library" }, "In library"),
-      hiddenKind && React.createElement("span", { className: "curator-hidden-badge", title: hiddenKind === "not_now" ? "You marked this Not now" : "You marked this Not interested" }, hiddenKind === "not_now" ? "Hidden · Not now" : "Hidden · Not interested"),
+      hiddenKind && React.createElement("span", { className: "curator-hidden-badge", title: "You marked this Not interested" }, "Hidden · Not interested"),
       payload.curator_local_match?.type === "phash" && React.createElement("span", { className: "curator-phash-badge", title: "A local scene has the same exact PHash. This is strong matching evidence, not guaranteed identity." }, "Likely local · exact PHash"),
       React.createElement("div", { className: `curator-external-thumbnail thumbnail-section ${kind === "scene" ? "video-section" : ""}` }, React.createElement("a", { className: `${kind}-card-link`, href, target: "_blank", rel: "noreferrer" }, image && React.createElement("img", { ...imageProps, className: `${kind}-card-image`, loading: "lazy", alt: "" })), kind === "scene" && !stickyScene && payload.studio?.name && React.createElement("span", { className: "curator-external-studio-overlay" }, payload.studio.name), inWhisparr && React.createElement(WhisparrBadge, { fresh: whisparr?.status === "sent" })),
       React.createElement("div", { className: "card-section" },
@@ -4673,8 +9173,10 @@
   const DECK_WHISPARR_DELAY_MS = 3000;
   const DECK_PREFETCH = 3;
   const DECK_TAGS = 6;
-  const DECK_LABELS = { not_interested: "Not interested", not_now: "Not now", skip: "Skip", shortlist: "Shortlist", whisparr: "Whisparr" };
-  const DECK_EXIT = { not_interested: "left", not_now: "left", skip: "up", shortlist: "right", whisparr: "right" };
+  // Both left actions save Not interested; holding also asks what put you off.
+  const DECK_LABELS = { not_interested: "Not interested", not_interested_why: "Say why", skip: "Skip", shortlist: "Shortlist", whisparr: "Whisparr" };
+  const DECK_EXIT = { not_interested: "left", not_interested_why: "left", skip: "up", shortlist: "right", whisparr: "right" };
+  const deckDismisses = (action) => action === "not_interested" || action === "not_interested_why";
   function deckThreshold(width) {
     return Math.max(DECK_SWIPE_MIN_PX, width * DECK_SWIPE_FRACTION);
   }
@@ -4692,7 +9194,7 @@
   }
   // Holding only upgrades right to Whisparr when Whisparr is configured.
   function deckAction(zone, strong, whisparrEnabled) {
-    if (zone === "left") return strong ? "not_interested" : "not_now";
+    if (zone === "left") return strong ? "not_interested_why" : "not_interested";
     if (zone === "right") return strong && whisparrEnabled ? "whisparr" : "shortlist";
     if (zone === "up") return "skip";
     return null;
@@ -4839,10 +9341,10 @@
     async function perform(action, target) {
       setError("");
       try {
-        if (action === "not_now" || action === "not_interested") {
-          await operation({ operation: "update_external_dismissal", external_id: target.id, kind: action });
+        if (deckDismisses(action)) {
+          await operation({ operation: "update_external_dismissal", external_id: target.id, kind: "not_interested" });
           clearEndlessCache();
-          patch(target.id, { dismissed: action });
+          patch(target.id, { dismissed: "not_interested" });
         } else if (action === "shortlist" && !target.shortlisted) {
           await operation({ operation: "update_shortlist", entity_type: "scene", external_id: target.id, selected: true });
           clearEndlessCache();
@@ -4863,7 +9365,7 @@
       setHistory((current) => [...current, { index, action, item, added: action === "shortlist" && !item.shortlisted }]);
       perform(action, item);
       setTimeout(() => {
-        if (action === "not_interested") setFollowUp(item);
+        if (action === "not_interested_why") setFollowUp(item);
         setLeaving(null);
         setExpanded(false);
         setIndex((value) => value + 1);
@@ -4879,7 +9381,7 @@
       setError("");
       const { item: target } = entry;
       try {
-        if (entry.action === "not_now" || entry.action === "not_interested") {
+        if (deckDismisses(entry.action)) {
           await operation({ operation: "update_external_dismissal", external_id: target.id, kind: null });
           clearEndlessCache();
           patch(target.id, { dismissed: null });
@@ -5037,8 +9539,11 @@
       },
     };
 
-    const counts = history.reduce((total, entry) => ({ ...total, [entry.action]: (total[entry.action] || 0) + 1 }), {});
-    const summary = ["whisparr", "shortlist", "not_now", "not_interested", "skip"]
+    const counts = history.reduce((total, entry) => {
+      const action = deckDismisses(entry.action) ? "not_interested" : entry.action;
+      return { ...total, [action]: (total[action] || 0) + 1 };
+    }, {});
+    const summary = ["whisparr", "shortlist", "not_interested", "skip"]
       .filter((action) => counts[action]).map((action) => `${counts[action]} ${action === "whisparr" ? "to Whisparr" : DECK_LABELS[action].toLowerCase()}`);
     let hint = null, style;
     if (drag) {
@@ -5054,8 +9559,8 @@
     }
     const exhausted = !item && !loading && !paging.current.hasMore;
     const shortcuts = window.matchMedia?.("(hover: hover) and (pointer: fine)").matches
-      ? "← Not now (hold: Not interested) · → Shortlist (hold: Whisparr) · ↑ or Space Skip · Backspace Undo"
-      : "Swipe ← Not now, hold for Not interested · → Shortlist, hold for Whisparr · ↑ Skip";
+      ? "← Not interested (hold: say why) · → Shortlist (hold: Whisparr) · ↑ or Space Skip · Backspace Undo"
+      : "Swipe ← Not interested, hold to say why · → Shortlist, hold for Whisparr · ↑ Skip";
     const button = (action, icon, extra = {}) => React.createElement(Button, {
       className: `curator-deck-action curator-deck-action-${action}`, variant: "secondary", title: DECK_LABELS[action], "aria-label": DECK_LABELS[action],
       disabled: !item || Boolean(leaving) || Boolean(followUp), onClick: () => act(action), ...extra,
@@ -5083,7 +9588,6 @@
       React.createElement("div", { className: "curator-deck-actions" },
         React.createElement(Button, { className: "curator-deck-action curator-deck-action-undo", variant: "secondary", title: "Undo", "aria-label": "Undo", disabled: !last || Boolean(leaving), onClick: undo }, React.createElement(FontAwesomeIcon, { icon: faRotateLeft })),
         button("not_interested", React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
-        button("not_now", React.createElement(FontAwesomeIcon, { icon: faClock })),
         button("skip", React.createElement(FontAwesomeIcon, { icon: faForward })),
         button("shortlist", React.createElement(FontAwesomeIcon, { icon: faList })),
         onWhisparr && button("whisparr", React.createElement("span", { className: "curator-whisparr-logo", "aria-hidden": "true" }, React.createElement("span", { className: "curator-whisparr-fallback" }, "W"), React.createElement("img", { src: WHISPARR_LOGO, alt: "", onError: (event) => event.currentTarget.remove() })), {
@@ -6428,7 +10932,7 @@
     );
   }
 
-  // StashDB scenes hidden from Find with Not interested or an unexpired Not now.
+  // StashDB scenes hidden from Find with Not interested.
   function ExternalDismissalHistory() {
     const [page, setPage] = useUrlPage("page_hidden");
     const [data, setData] = React.useState(null);
@@ -6469,14 +10973,12 @@
         data.items.map((item) => React.createElement(
           "div",
           { key: item.id, className: "curator-record-row curator-feedback-row" },
-          React.createElement("span", { className: "curator-record-icon" }, React.createElement(FontAwesomeIcon, { icon: item.kind === "not_now" ? faClock : faThumbsDown })),
+          React.createElement("span", { className: "curator-record-icon" }, React.createElement(FontAwesomeIcon, { icon: faThumbsDown })),
           React.createElement(
             "div",
             { className: "curator-record-main" },
             React.createElement("div", { className: "curator-record-title" }, React.createElement("a", { href: stashboxEntityURL(item.payload || {}, "scenes", item.id), target: "_blank", rel: "noreferrer" }, item.payload?.title || item.id)),
-            React.createElement("div", { className: "curator-record-meta" }, item.kind === "not_now"
-              ? `Not Now · until ${new Date(item.expires_at_ms).toLocaleDateString()}`
-              : `Not Interested · ${new Date(item.created_at_ms).toLocaleString()}`)
+            React.createElement("div", { className: "curator-record-meta" }, `Not Interested · ${new Date(item.created_at_ms).toLocaleString()}`)
           ),
           React.createElement("div", { className: "curator-feedback-correction" }, React.createElement(Button, { size: "sm", variant: "link", onClick: () => undo(item) }, "Undo"))
         ))
@@ -7572,7 +12074,7 @@
         (variant === "hunt" || (sceneGated && showScene)) && React.createElement(FilterTokens, { kind: "studio", label: "Studios", searchBoth: remoteTags, values: studios, onChange: onStudiosChange, excluded: excludeStudios || [], onExcludedChange: onExcludeStudiosChange }),
         rankingOnly && sceneGated && showScene && React.createElement(Button, { size: "sm", variant: favoriteOnly ? "primary" : "secondary", ...favoriteExtra, onClick: onToggleFavorite }, React.createElement(FontAwesomeIcon, { icon: faHeart }), " Favorites"),
         rankingOnly && showScene && React.createElement(Button, { size: "sm", variant: hidePhashMatches ? "primary" : "secondary", "aria-pressed": hidePhashMatches, title: "Hide remote scenes when a local file has the same exact PHash", onClick: onToggleHidePhash }, "Hide exact PHash matches"),
-        onToggleHideDismissed && showScene && React.createElement(Button, { size: "sm", variant: hideDismissed ? "primary" : "secondary", "aria-pressed": hideDismissed, title: "Hide StashDB scenes you marked Not interested or Not now. Turn off to see them and show them again.", onClick: onToggleHideDismissed }, "Hide dismissed scenes"),
+        onToggleHideDismissed && showScene && React.createElement(Button, { size: "sm", variant: hideDismissed ? "primary" : "secondary", "aria-pressed": hideDismissed, title: "Hide StashDB scenes you marked Not interested. Turn off to see them and show them again.", onClick: onToggleHideDismissed }, "Hide dismissed scenes"),
         onToggleHideWhisparr && showScene && React.createElement(Button, { size: "sm", variant: hideWhisparr ? "primary" : "secondary", "aria-pressed": hideWhisparr, title: "Hide StashDB scenes Curator already sent to Whisparr. A scene you send now stays until the results reload.", onClick: onToggleHideWhisparr }, "Hide sent to Whisparr"),
         sceneGated && React.createElement("label", { className: "curator-toolbar-select", title: "Limit results by performer gender" }, React.createElement(FontAwesomeIcon, { icon: faVenus }), React.createElement("select", { value: gender, onChange: onGenderChange, "aria-label": genderAriaLabel }, React.createElement("option", { value: "FEMALE" }, "Female"), React.createElement("option", { value: "MALE" }, "Male"), React.createElement("option", { value: "TRANSGENDER_FEMALE" }, "Trans female"), React.createElement("option", { value: "TRANSGENDER_MALE" }, "Trans male"), React.createElement("option", { value: "" }, "All genders"))),
         rankingOnly && sceneGated && showScene && React.createElement("label", { className: "curator-match-filter" }, React.createElement("span", null, `Minimum match ${minimum.toFixed(2)}`), React.createElement("input", { type: "range", className: "curator-range", min: minimumMin, max: "0.8", step: "0.05", value: minimum, onChange: onMinimumChange })),
@@ -9608,7 +14110,7 @@
       React.createElement(
         "ul",
         null,
-        React.createElement("li", null, React.createElement(FontAwesomeIcon, { icon: health.sidecar_ready ? faCheckCircle : faWrench }), ` Sidecar and migrations: ${health.sidecar_ready ? `ready (schema ${health.database_schema})` : "needs attention"}`),
+        React.createElement("li", null, React.createElement(FontAwesomeIcon, { icon: health.sidecar_ready ? faCheckCircle : faWrench }), ` Sidecar and migrations: ${health.sidecar_ready ? `ready (schema ${health.database_schema})` : "needs attention"}${health.database_schema_ahead ? `. A newer Curator updated this data; this version knows schema ${health.database_schema_latest}, and features added since stay off until you update.` : ""}`),
         React.createElement("li", null, React.createElement(FontAwesomeIcon, { icon: health.sync_ready ? faCheckCircle : faClock }), ` Library sync: ${health.sync_ready ? "complete" : activeJob ? "running" : "not started"}`),
         React.createElement("li", null, React.createElement(FontAwesomeIcon, { icon: health.ready ? faCheckCircle : faClock }), ` Recommendation model: ${health.model_rebuilding ? "building" : "not built"}`),
         React.createElement("li", null, React.createElement(FontAwesomeIcon, { icon: health.stashdb_available ? faCheckCircle : faGlobe }), ` Stash-box: ${health.stashdb_available ? "available" : "optional — not configured"}`)
@@ -11229,7 +15731,7 @@
     const curateSection = lane === "curate"
       ? (CURATE_SECTIONS.some((item) => item.value === route.get("section"))
         ? route.get("section")
-        : CURATE_SECTIONS[0].value)
+        : route.get("section") === "stream" ? "questions" : route.get("section") === "ladder" ? "performers" : CURATE_SECTIONS[0].value)
       : null;
     const [slate, setSlate] = React.useState(null);
     const [lastSyncAtMs, setLastSyncAtMs] = React.useState(null);
@@ -12510,11 +17012,11 @@
     return { byId, lean };
   }
   // A trait voice replaces the plain verdict about half the time it applies.
-  function rankingTraitVoice(taste, tier, winner, loser) {
+  function rankingTraitVoice(taste, tier, winner, loser, always = false) {
     const won = taste?.byId.get(String(winner.id));
     const lost = taste?.byId.get(String(loser.id));
     const lean = won && taste.lean.get(won.gender);
-    if (!lost || !lean || Math.random() < 0.5) return null;
+    if (!lost || !lean || (!always && Math.random() < 0.5)) return null;
     const only = (a, b, traits) => [...traits].filter((trait) => a.traits.get(trait) === true && b.traits.get(trait) === false);
     const choose = (voice, traits) => traits.length ? { voice, trait: traits[Math.floor(Math.random() * traits.length)] } : null;
     if (tier === "dependable" || tier === "agree") return choose("traitWin", only(won, lost, lean.liked));
@@ -12564,8 +17066,8 @@
   // pick I saw coming, the loser's plays or long absence for a surprise.
   const RANKING_FACT_SHARE = 0.4;
   const RANKING_FACT_PLAYS = 5;
-  function rankingFactVoice(plays, tier, winner, loser, now = Date.now(), taste = null) {
-    if (!plays || Math.random() >= RANKING_FACT_SHARE) return null;
+  function rankingFactVoice(plays, tier, winner, loser, now = Date.now(), taste = null, always = false) {
+    if (!plays || (!always && Math.random() >= RANKING_FACT_SHARE)) return null;
     const none = { plays: 0, scenes: 0, os: 0, last: 0, studios: new Map(), played: new Set() };
     const w = plays.get(String(winner.id)) || none;
     const l = plays.get(String(loser.id)) || none;
@@ -12602,7 +17104,7 @@
     const weight = (voice) => (voice === "factUnwatched" ? 0.4 : 1);
     let roll = Math.random() * options.reduce((sum, voice) => sum + weight(voice), 0);
     const voice = options.find((option) => (roll -= weight(option)) < 0) || options[options.length - 1];
-    if (voice === "factUnwatched" && options.length === 1 && Math.random() >= 0.4) return null;
+    if (!always && voice === "factUnwatched" && options.length === 1 && Math.random() >= 0.4) return null;
     return { voice, values, trait: null };
   }
   function rankingVerdict(affinities, winner, loser, taste = null, plays = null) {
@@ -12919,7 +17421,7 @@
   const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   // One chat message: a typing indicator, then the text typed out.
   // `links` are { start, end, to } ranges of `text` that open a Stash page.
-  function RankingBubble({ text, links = null, delay, onDone, className = "", instant: shown = false }) {
+  function RankingBubble({ text, links = null, delay, onDone, className = "", instant: shown = false, pace = 1 }) {
     const instant = shown || reducedMotion();
     const [typed, setTyped] = React.useState(instant ? text.length : -1);
     React.useEffect(() => {
@@ -12927,11 +17429,11 @@
       let timer = setTimeout(function tick() {
         setTyped((count) => {
           const next = count + 1;
-          if (next < text.length) timer = setTimeout(tick, 18 + Math.random() * 30);
+          if (next < text.length) timer = setTimeout(tick, (18 + Math.random() * 30) * pace);
           else onDone?.();
           return next;
         });
-      }, delay + Math.min(600, 150 + text.length * 8));
+      }, delay + Math.min(600, 150 + text.length * 8) * pace);
       return () => clearTimeout(timer);
     }, []);
     if (typed < 0) return React.createElement("span", { className: "curator-ranking-bubble curator-ranking-typing", "aria-hidden": "true" },
@@ -15955,6 +20457,220 @@
   const CHAT_VOICES = {
     classic: {},
     friend: {
+      matchup: {
+        hello: [
+          "Ranking {n}% done. Let's fill a few more boxes.",
+          "{k} of your top {t} still need a spot on your ladder. Let's go.",
+          "Back for more? Your ladder is {n}% there.",
+          "{k} boxes to fill. I'm ready when you are.",
+          "Let's see how well I know you. {n}% of your ladder is sorted.",
+          "Your top {t}, {n}% placed. Shall we?",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. Anything now just sharpens the order.",
+          "Every box is full! Extra matchups still fine-tune the ladder.",
+        ],
+        climb: [
+          "{w} jumps from #{a} to #{b}. Didn't see that coming.",
+          "Up you go, {w}: #{a} to #{b}.",
+          "{w} was down at #{a}. Now #{b}. Noted!",
+          "Big move: {w} climbs to #{b}.",
+          "From #{a} to #{b}. {w} has been underrated.",
+        ],
+        overtake: [
+          "{w} moves above {l} on your ladder.",
+          "Ooh, {w} passes {l}. I had them the other way round.",
+          "{l} was ahead on my list. Not any more.",
+          "Swapping those two. {w} goes above {l}.",
+          "So {w} beats {l}. Reordering my notes.",
+        ],
+        gapAgree: [
+          "I had {w} at #{a} and {l} at #{b}, so that fits.",
+          "#{a} over #{b}. That matches your ladder.",
+          "{w} sits {g} places above {l} on your ladder. Confirmed.",
+          "{w} at #{a}, {l} down at #{b}. Same order as yours.",
+        ],
+        gapSurprise: [
+          "I had {l} {g} places above {w}. Not any more.",
+          "{w} was #{a}, {l} #{b}. You see it the other way, noted.",
+          "#{a} beats #{b}. My ladder had those two backwards.",
+          "{l} was {g} places ahead of {w} on my ladder. Fixing that.",
+        ],
+        impactUp: [
+          "{w} is in {n} of your top picks. Those get a nudge up.",
+          "That lifts {n} of your top picks with {w} in them.",
+          "{n} of your For You picks feature {w}. They'll rise a little at the next update.",
+          "Good news for {n} of your top picks: they have {w} in them.",
+        ],
+        impactDown: [
+          "{l} is in {n} of your top picks. They'll slip a little.",
+          "{n} of your top picks lean on {l}. Easing those down a touch.",
+          "That cools {n} of your top picks with {l} in them.",
+        ],
+        holds: [
+          "{w} holds #{b}. Rightly so, apparently.",
+          "#{b} stays {w}'s.",
+          "{w} defends #{b}.",
+          "Still #{b} for {w}. Solid.",
+        ],
+        favWin: [
+          "{w}: a favourite you rarely watch, and still the pick.",
+          "So the favourite star on {w} wasn't for nothing.",
+          "You starred {w} for a reason, clearly.",
+          "{w} doesn't need the plays. Favourite for a reason.",
+        ],
+        favLose: [
+          "Favourite or not, {l} loses this one.",
+          "{l} has the favourite star, but {w} has your vote.",
+          "Hm, a favourite that doesn't win. {l} drops a bit.",
+          "The star on {l} counted for less than I thought.",
+        ],
+        tagNewcomer: [
+          "I barely knew {w}: {n} scenes in your library, hardly any watched. Good to hear from you on it.",
+          "{w} tags {n} scenes here, and this answer is most of what I know about it.",
+        ],
+        tagReach: [
+          "{w} turns up in {n} of your top picks, so that one's worth knowing.",
+          "{n} of your top picks have {w} in them. Good to have that settled.",
+        ],
+        tagConfirmsBelow: [
+          "Yep, {l} stays under your “not for me” line.",
+          "That fits: {l} is below your line, and it stays there.",
+        ],
+        tagDropsBelow: [
+          "{l} slips under your “not for me” line now.",
+          "Okay, {l} goes below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} makes it back above your “not for me” line.",
+          "Oh, {w} is above your line again.",
+        ],
+        tagDone: [
+          "That's everything useful for now. {a} answers this visit, thank you!",
+          "All done for now: {a} answers this visit.",
+        ],
+        newcomer: [
+          "I barely knew {w}: {n} scenes in your library, hardly any watched. Good first impression.",
+          "{w} has {n} scenes here and almost no plays, so this answer is most of what I know.",
+          "{n} {w} scenes in your library, barely touched. Now I know you like them.",
+          "First real data on {w}, and {n} of their scenes are waiting in your library.",
+        ],
+        costar: [
+          "They share scenes, and {w} is why you'd press play.",
+          "Same scenes, but {w} is the draw for you.",
+          "Co-stars, yet clearly {w}'s scenes to you.",
+          "When they're together, it's {w} you're watching. Noted.",
+        ],
+        recordClean: [
+          "{w} is {n} for {n} in your matchups.",
+          "Unbeaten: {w}, {n} wins and counting.",
+          "{n}–0 for {w}. Nobody's touching them.",
+        ],
+        recordTurn: [
+          "{w} is {n}–{m} in your matchups now.",
+          "Another win for {w}: {n} wins, {m} losses so far.",
+          "{w}'s record: {n} up, {m} down.",
+        ],
+        recordSlide: [
+          "That's {n} losses for {l}. Sliding down your ladder.",
+          "{l} is 0 for {n}. Tough crowd.",
+          "{n} matchups, {n} losses for {l}. I'm getting the message.",
+        ],
+        revenge: [
+          "Revenge! {l} won the last time these two met.",
+          "{w} gets one back on {l}.",
+          "Last time it went to {l}. Today, {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Consistent!",
+          "Same as last time: {w}. You're sure about this one.",
+        ],
+        tieFar: [
+          "Close in your book, #{a} and #{b} on mine. Moving them together.",
+          "Same level for you? I had them {g} places apart. Fixing that.",
+          "Noted: {w} and {l} belong closer than #{a} and #{b}.",
+          "{g} places apart on my ladder, level in yours. Adjusting.",
+        ],
+        tieNear: [
+          "Agreed, they're neighbours on your ladder too.",
+          "Same here: #{a} and #{b}. Basically level.",
+          "No argument. I had them side by side already.",
+          "Level, and my ladder agrees.",
+        ],
+        tieMoved: [
+          "#{a} and #{b}, about the same for you. Pulling them a little closer.",
+          "Even it is. {w} and {l} were {g} places apart; that narrows.",
+          "Hard to split, so #{a} and #{b} move toward each other.",
+        ],
+        tieCostar: [
+          "Two co-stars, one level. Fair enough.",
+          "Can't split a scene partnership? Understood.",
+        ],
+        skip: [
+          "Skipped. Some calls are just hard.",
+          "No pressure. Next!",
+          "Fair enough. Moving on.",
+          "Pass. I'll ask about them another time.",
+          "Not feeling either? That's fine.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit, thank you!",
+          "Out of useful questions. {a} answers today. Lovely work.",
+          "My notebook is full for now: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "Five answers on {p}. Placed ✓",
+          "{p} is locked in at #{r} ✓",
+          "Box filled: {p}, #{r} on your ladder ✓",
+          "{p} is placed ✓ That's {k} of your top {t}.",
+          "{p} earns a spot: #{r} ✓",
+          "Placed! {p} settles in at #{r} ✓",
+          "{k} of {t} placed. {p} is the newest ✓",
+          "One more box full: {p} ✓",
+        ],
+        placedPlain: [
+          "Five answers on {p}. Placed ✓",
+          "{p}'s box is full ✓",
+          "{p} is placed ✓ That's {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two boxes at once: {p} ✓✓",
+          "Double placement! {p} ✓✓",
+          "{p}, both placed ✓✓ That's {k} of {t}.",
+        ],
+        placedFirst: [
+          "First box of the visit: {p} ✓",
+          "And we're off! {p} is placed ✓",
+          "First one today: {p}, locked in ✓",
+        ],
+        placedRun: [
+          "{v} boxes filled this visit ✓ {p} makes it {v}.",
+          "That's {v} placed today! {p} ✓",
+          "{p} ✓ {v} boxes this visit. On a roll.",
+          "{v} placements this visit. {p} is the latest ✓",
+        ],
+        topPlaced: [
+          "Your top {n} are all placed! 🏆",
+          "{p} completes your top {n}! 🏆",
+          "Every one of your top {n} has a spot ✓ 🏆",
+        ],
+        progress: [
+          "Ranking {n}% done!",
+          "{n}%! Your ladder is taking shape.",
+          "And that's {n}%.",
+          "{n}% of your top {t} sorted. Keep going!",
+        ],
+        allPlaced: [
+          "That's all {t} placed! 🎉",
+          "Every box full. Your ladder is done! 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row! You're on fire.",
+          "{n} straight answers. Love it.",
+          "{n} without a skip. My notebook thanks you.",
+          "{n} in a row. Don't stop now!",
+        ],
+      },
       page: {
         first: [
           "Hi, I'm Curator. I'll leave a note here now and then.",
@@ -17228,6 +21944,174 @@
       },
     },
     clerk: {
+      matchup: {
+        hello: [
+          "Ranking file: {n}% complete.",
+          "{k} of your top {t} awaiting placement.",
+          "Open items: {k} boxes.",
+          "Status: top {t}, {n}% placed.",
+        ],
+        helloDone: [
+          "All {t} placed. Further entries refine the order.",
+          "File complete. Additional matchups adjust the ordering.",
+        ],
+        climb: [
+          "{w} reclassified: #{a} to #{b}.",
+          "Entry amended. {w} moves up to #{b} from #{a}.",
+          "{w}, #{a} → #{b}. Recorded.",
+        ],
+        overtake: [
+          "{w} now filed above {l}.",
+          "Order amended: {w} ahead of {l}.",
+          "{l} moved below {w}. Recorded.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. Consistent with the ladder.",
+          "{g}-place gap confirmed in {w}'s favour.",
+          "#{a} over #{b}. No change required.",
+        ],
+        gapSurprise: [
+          "{l} was filed {g} places above {w}. Correcting.",
+          "#{a} over #{b}. Ladder entry reversed.",
+          "Discrepancy noted: {w} #{a}, {l} #{b}. Amending.",
+        ],
+        impactUp: [
+          "{w} appears in {n} of your top picks. Adjusted upward.",
+          "{n} top picks with {w} marked for a small rise.",
+        ],
+        impactDown: [
+          "{l} appears in {n} of your top picks. Adjusted downward.",
+          "{n} top picks with {l} marked for a small drop.",
+        ],
+        holds: [
+          "{w} retains #{b}.",
+          "#{b}: {w}, unchanged.",
+        ],
+        favWin: [
+          "Favourite status for {w}: supported.",
+          "{w}, favourite, wins. Consistent.",
+        ],
+        favLose: [
+          "Favourite {l} outvoted by {w}. Noted.",
+          "{l} is starred, but the vote goes to {w}. Recorded.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes on file, little other data. First entry made.",
+          "New data on {w}. It tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w}: present in {n} of your top picks. Recorded.",
+          "Noted. {w} appears in {n} top picks.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains below the “not for me” line. Confirmed.",
+          "Entry consistent: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} moved below the “not for me” line.",
+          "Line updated: {l} is now below it.",
+        ],
+        tagRisesAbove: [
+          "{w} moved above the “not for me” line.",
+          "Line updated: {w} is above it again.",
+        ],
+        tagDone: [
+          "No further questions on file. {a} answers this visit.",
+          "Queue empty. {a} answers recorded this visit.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes on file, little other data. First entry made.",
+          "New data on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Shared scenes. Preference recorded: {w}.",
+          "Co-stars. {w} logged as the draw.",
+        ],
+        recordClean: [
+          "{w}: {n} wins, 0 losses.",
+          "Record for {w}: {n}–0.",
+        ],
+        recordTurn: [
+          "{w}: {n} wins, {m} losses.",
+          "Record updated. {w}, {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0 wins, {n} losses.",
+          "Record for {l}: 0–{n}.",
+        ],
+        revenge: [
+          "Prior result reversed: {w} over {l}.",
+          "{l} won the previous entry. This one goes to {w}.",
+        ],
+        again: [
+          "{w} over {l}, second entry. Consistent.",
+          "Repeat result: {w}.",
+        ],
+        tieFar: [
+          "Tie filed. #{a} and #{b}, {g} places apart, moved closer.",
+          "{w} and {l} rated level. Previously #{a} and #{b}.",
+        ],
+        tieNear: [
+          "Tie filed. #{a} and #{b} already adjacent.",
+          "Level. Consistent with #{a} and #{b}.",
+        ],
+        tieMoved: [
+          "Tie filed. #{a} and #{b} moved closer.",
+          "{w} and {l}: gap of {g} reduced.",
+        ],
+        tieCostar: [
+          "Co-stars, tie recorded.",
+          "Shared scenes, no preference. Filed.",
+        ],
+        skip: [
+          "Skipped. No entry.",
+          "Pass recorded.",
+          "Deferred.",
+        ],
+        done: [
+          "No further questions on file. {a} answers this visit.",
+          "Queue empty. {a} answers recorded; picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} placed at #{r} ✓",
+          "Five answers on {p}. Filed ✓",
+          "{p} placed ✓ {k} of {t} complete.",
+          "Box closed: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} placed ✓",
+          "Five answers on {p}. Filed ✓",
+          "{p} placed ✓ {k} of {t} complete.",
+        ],
+        placedTwo: [
+          "Two boxes closed: {p} ✓✓",
+          "{p} placed ✓✓ {k} of {t} complete.",
+        ],
+        placedFirst: [
+          "First placement of the visit: {p} ✓",
+          "Opening entry: {p}, placed ✓",
+        ],
+        placedRun: [
+          "Placements this visit: {v}. Latest, {p} ✓",
+          "{p} ✓ Visit total: {v}.",
+        ],
+        topPlaced: [
+          "Top {n}: all placed 🏆",
+          "{p} completes the top {n} 🏆",
+        ],
+        progress: [
+          "Ranking: {n}% complete.",
+          "{n}% of top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. File complete 🎉",
+          "Every box closed 🎉",
+        ],
+        answerStreak: [
+          "{n} consecutive answers.",
+          "{n} answers, no skips. Efficient.",
+        ],
+      },
       page: {
         first: [
           "I'm Curator. I'll leave a note here when there's something worth saying.",
@@ -18487,6 +23371,174 @@
       },
     },
     connoisseur: {
+      matchup: {
+        hello: [
+          "Your ladder is {n}% composed. Shall we refine it?",
+          "{k} of your top {t} still await their place.",
+          "{k} boxes left. A pleasant task.",
+          "Your top {t}, {n}% arranged.",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. From here we merely polish.",
+          "Every box is filled. What remains is nuance.",
+        ],
+        climb: [
+          "{w}, from #{a} to #{b}. An overdue reappraisal.",
+          "{w} ascends to #{b}. Discerning.",
+          "A rise from #{a} to #{b} for {w}. Interesting.",
+        ],
+        overtake: [
+          "{w} now ranks above {l}. A refined distinction.",
+          "{w} over {l}. Not the obvious call, and all the better.",
+          "{l} yields to {w} on your ladder.",
+        ],
+        gapAgree: [
+          "{w} at #{a}, {l} at #{b}. Your taste is consistent.",
+          "{g} places between them, and you confirm it.",
+          "#{a} over #{b}. Just as your ladder had it.",
+        ],
+        gapSurprise: [
+          "{l} stood {g} places above {w}. A revision, then.",
+          "#{a} over #{b}. You see what the ladder missed.",
+          "{w} at #{a}, {l} at #{b}, and yet. Revising.",
+        ],
+        impactUp: [
+          "{w} graces {n} of your top picks. They rise a touch.",
+          "{n} of your top picks feature {w}. A little lift for them.",
+        ],
+        impactDown: [
+          "{l} features in {n} of your top picks. They ease down a touch.",
+          "{n} of your top picks lean on {l}. Tempering them slightly.",
+        ],
+        holds: [
+          "{w} keeps #{b}. Deservedly.",
+          "#{b} remains {w}'s.",
+        ],
+        favWin: [
+          "{w} lives up to the favourite star.",
+          "A favourite who earns it: {w}.",
+        ],
+        favLose: [
+          "Even a favourite yields: {w} over {l}.",
+          "The star on {l} wasn't enough against {w}.",
+        ],
+        tagNewcomer: [
+          "{w} is a fresh discovery: {n} scenes in your library, little else to go on.",
+          "A first real impression of {w}, across {n} scenes in your collection.",
+        ],
+        tagReach: [
+          "{w} graces {n} of your top picks. A telling preference.",
+          "{n} of your top picks feature {w}. Worth knowing.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains beneath your “not for me” line, as it should.",
+          "Consistent taste: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} falls beneath your “not for me” line.",
+          "{l} now rests below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} rises above your “not for me” line once more.",
+          "A reprieve: {w} is above your line again.",
+        ],
+        tagDone: [
+          "That's every worthwhile question for now. {a} answers this visit.",
+          "Nothing more to ask for now. {a} answers this visit.",
+        ],
+        newcomer: [
+          "{w} is a fresh discovery: {n} scenes in your library, little else to go on.",
+          "First real impression of {w}, with {n} of their scenes in your collection.",
+        ],
+        costar: [
+          "Shared scenes, and {w} is the reason to watch.",
+          "Same scenes; your eye is on {w}.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Impeccable.",
+          "{n} wins without a loss for {w}.",
+        ],
+        recordTurn: [
+          "{w} stands at {n}–{m} now.",
+          "{w}: {n} wins against {m} losses.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. Not to your taste, it seems.",
+          "{n} matchups, no wins for {l}.",
+        ],
+        revenge: [
+          "{w} answers their earlier loss to {l}.",
+          "Last time {l}; this time {w}. Taste evolves.",
+        ],
+        again: [
+          "{w} over {l} once more. Consistent.",
+          "{w} again. A settled preference.",
+        ],
+        tieFar: [
+          "Level, yet #{a} and #{b} on the ladder. Drawing them together.",
+          "{w} and {l}, {g} places apart until now. Closer, then.",
+        ],
+        tieNear: [
+          "Level, as #{a} and #{b} suggested.",
+          "Evenly matched, and already side by side.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} draw a little nearer.",
+          "{w} and {l}, {g} places apart. Narrowing that.",
+        ],
+        tieCostar: [
+          "Co-stars of equal appeal. Fitting.",
+          "A partnership you can't split. Understood.",
+        ],
+        skip: [
+          "Skipped. Some comparisons resist judgement.",
+          "Passed. Another time.",
+          "No verdict. Quite all right.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit. Splendid.",
+          "My questions are exhausted. {a} answers; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} takes their place at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+          "A box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two placed at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "The first placement of the visit: {p} ✓",
+          "{p} opens the visit, placed ✓",
+        ],
+        placedRun: [
+          "{v} placed this visit. Most recently {p} ✓",
+          "{p} ✓ {v} this visit. A fine pace.",
+        ],
+        topPlaced: [
+          "Your top {n}, all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "Your ladder is {n}% composed.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. A finished collection 🎉",
+          "Every box filled 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Decisive.",
+          "{n} answers without a pause.",
+        ],
+      },
       page: {
         first: [
           "Good day. I'm Curator, and I'll offer the occasional recommendation from the cellar.",
@@ -19746,6 +24798,174 @@
       },
     },
     wit: {
+      matchup: {
+        hello: [
+          "{n}% done. The ladder awaits your wisdom.",
+          "{k} of your top {t} still have no spot. Let's fix that.",
+          "{k} empty boxes, and they won't fill themselves.",
+          "Top {t}, {n}% sorted. The rest are queueing.",
+        ],
+        helloDone: [
+          "Your top {t} are all placed. Now we're just fussing, happily.",
+          "Every box full. Further matchups are pure fine-tuning.",
+        ],
+        climb: [
+          "{w} takes the stairs two at a time: #{a} to #{b}.",
+          "From #{a} to #{b}. {w} has entered the chat.",
+          "{w} jumps to #{b}. The ladder blinks.",
+        ],
+        overtake: [
+          "{w} overtakes {l}. Mind the gap.",
+          "{w} slips past {l}. Smooth.",
+          "{l} has been overtaken. By {w}, specifically.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. The ladder nods along.",
+          "{g} places apart, and you agree. Tidy.",
+          "#{a} beats #{b}. As foretold by the ladder.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead. Was.",
+          "#{a} over #{b}. The ladder takes notes.",
+          "{w} at #{a}, beating #{b}. Plot twist.",
+        ],
+        impactUp: [
+          "{w} is in {n} of your top picks. They get a small promotion.",
+          "{n} top picks with {w} just got a bit more confident.",
+        ],
+        impactDown: [
+          "{l} is in {n} of your top picks. They'll shuffle down a step.",
+          "{n} top picks with {l} lose a little swagger.",
+        ],
+        holds: [
+          "{w} keeps #{b}. No vacancies.",
+          "#{b} stays with {w}. Comfortable there.",
+        ],
+        favWin: [
+          "{w}'s favourite star: still earning its keep.",
+          "{w} wins. The star was not decorative.",
+        ],
+        favLose: [
+          "{l} has a star; {w} has the win.",
+          "The favourite star on {l} didn't help much against {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library and a mystery until now.",
+          "Fresh intel on {w}, which tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} shows up in {n} of your top picks. Busy tag.",
+          "{n} of your top picks carry {w}. It gets around.",
+        ],
+        tagConfirmsBelow: [
+          "{l} stays on the wrong side of your “not for me” line.",
+          "{l}, still below the line. No appeal.",
+        ],
+        tagDropsBelow: [
+          "{l} slides under your “not for me” line.",
+          "And {l} is now below the line. Mind the gap.",
+        ],
+        tagRisesAbove: [
+          "{w} climbs back over your “not for me” line.",
+          "Comeback: {w} is above the line again.",
+        ],
+        tagDone: [
+          "That's all the good questions, for now. {a} answers this visit.",
+          "Out of questions. {a} answers this visit, nicely done.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library and a mystery until now.",
+          "Fresh intel on {w}, and {n} of their scenes are sitting in your library.",
+        ],
+        costar: [
+          "Same scenes, but {w} gets the credit.",
+          "Co-stars, and {w} steals the scene.",
+        ],
+        recordClean: [
+          "{w}: {n} and 0. Undefeated.",
+          "{n} wins, zero losses. {w} is on a tear.",
+        ],
+        recordTurn: [
+          "{w} goes to {n}–{m}.",
+          "{w}: {n} wins, {m} losses. Respectable.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. Rough run.",
+          "{n} matchups, {n} losses for {l}. The pattern is showing.",
+        ],
+        revenge: [
+          "{w} settles the score with {l}.",
+          "Rematch: {w}. Last time it was {l}.",
+        ],
+        again: [
+          "{w} over {l}, again. Consistent.",
+          "{w} again. Some things don't change.",
+        ],
+        tieFar: [
+          "A tie, though #{a} and #{b} beg to differ. Moving them closer.",
+          "{w} and {l}: {g} places apart, apparently equal. Adjusting.",
+        ],
+        tieNear: [
+          "A tie. #{a} and #{b} were already chums.",
+          "Level, and the ladder had them side by side.",
+        ],
+        tieMoved: [
+          "Draw. #{a} and #{b} edge closer.",
+          "{w} and {l} were {g} apart. Less so now.",
+        ],
+        tieCostar: [
+          "A co-star tie. Diplomatic.",
+          "Two co-stars, no favourites. Very fair.",
+        ],
+        skip: [
+          "Skipped. Wise, possibly.",
+          "Pass. They'll be back.",
+          "Not this one. Next!",
+        ],
+        done: [
+          "I'm out of questions. {a} answers this visit. Splendid work.",
+          "That's the lot: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} has a home at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} down.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} down.",
+        ],
+        placedTwo: [
+          "Two for one: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First box of the visit: {p} ✓",
+          "{p} breaks the ice, placed ✓",
+        ],
+        placedRun: [
+          "{v} boxes this visit. {p} joins the club ✓",
+          "{p} ✓ That's {v} this visit. Who's counting? Me.",
+        ],
+        topPlaced: [
+          "Your top {n}: all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "{n}% done. Look at you go.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed! 🎉",
+          "Every box full. Take a bow 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Unstoppable.",
+          "{n} without a skip. Impressive.",
+        ],
+      },
       page: {
         first: [
           "Hello. I'm Curator. I'll make the occasional remark. You've been warned.",
@@ -21005,6 +26225,174 @@
       },
     },
     minimalist: {
+      matchup: {
+        hello: [
+          "{n}% done.",
+          "{k} of {t} left.",
+          "{k} to go.",
+          "Top {t}: {n}%.",
+        ],
+        helloDone: [
+          "All {t} placed.",
+          "All placed. Refining.",
+        ],
+        climb: [
+          "{w}: #{a} → #{b}.",
+          "{w} up to #{b}.",
+          "{w}, #{a} to #{b}.",
+        ],
+        overtake: [
+          "{w} above {l}.",
+          "{w} passes {l}.",
+          "{w} over {l}. Swapped.",
+        ],
+        gapAgree: [
+          "#{a} over #{b}. Expected.",
+          "{w} over {l}. As ranked.",
+          "{g} apart. Confirmed.",
+        ],
+        gapSurprise: [
+          "#{a} over #{b}. Reversed.",
+          "{l} was {g} ahead. Not now.",
+          "{w} over {l}. Flipped.",
+        ],
+        impactUp: [
+          "{n} top picks with {w}: up.",
+          "{w}: {n} picks rise.",
+        ],
+        impactDown: [
+          "{n} top picks with {l}: down.",
+          "{l}: {n} picks ease.",
+        ],
+        holds: [
+          "{w} holds #{b}.",
+          "#{b}: {w}.",
+        ],
+        favWin: [
+          "{w}. Favourite confirmed.",
+          "Starred, and wins: {w}.",
+        ],
+        favLose: [
+          "{l}, starred, loses.",
+          "{w} over favourite {l}.",
+        ],
+        tagNewcomer: [
+          "{w}: first signal. {n} scenes here.",
+          "New on {w}. {n} scenes.",
+        ],
+        tagReach: [
+          "{w}: {n} top picks.",
+          "In {n} top picks: {w}.",
+        ],
+        tagConfirmsBelow: [
+          "{l}: still below the line.",
+          "{l} stays below.",
+        ],
+        tagDropsBelow: [
+          "{l}: below the line now.",
+          "{l} drops below.",
+        ],
+        tagRisesAbove: [
+          "{w}: above the line again.",
+          "{w} back above.",
+        ],
+        tagDone: [
+          "Done for now. {a} answers.",
+          "No more for now. {a} answers.",
+        ],
+        newcomer: [
+          "{w}: first signal. {n} scenes here.",
+          "New on {w}. {n} scenes.",
+        ],
+        costar: [
+          "Co-stars. {w}.",
+          "Shared scenes. {w} preferred.",
+        ],
+        recordClean: [
+          "{w}: {n}–0.",
+          "{w}, {n} wins straight.",
+        ],
+        recordTurn: [
+          "{w}: {n}–{m}.",
+          "{w} now {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0–{n}.",
+          "{l}, {n} losses.",
+        ],
+        revenge: [
+          "{w} over {l}. Reversed.",
+          "{w} evens it with {l}.",
+        ],
+        again: [
+          "{w} again.",
+          "{w} over {l}. Again.",
+        ],
+        tieFar: [
+          "Even. #{a}, #{b} closer.",
+          "{w} = {l}. Was {g} apart.",
+        ],
+        tieNear: [
+          "Even. Already close.",
+          "Level. #{a}, #{b}.",
+        ],
+        tieMoved: [
+          "Even. Closer.",
+          "{w} = {l}. Gap narrows.",
+        ],
+        tieCostar: [
+          "Co-stars. Even.",
+          "Even.",
+        ],
+        skip: [
+          "Skipped.",
+          "Next.",
+          "Pass.",
+        ],
+        done: [
+          "Done. {a} answers.",
+          "No more for now. {a} answers.",
+        ],
+        placed: [
+          "{p}: #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} ✓ {k}/{t}.",
+          "{p} placed ✓",
+        ],
+        placedPlain: [
+          "{p} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} ✓ {k}/{t}.",
+        ],
+        placedTwo: [
+          "{p} ✓✓",
+          "{p} ✓✓ {k}/{t}.",
+        ],
+        placedFirst: [
+          "First: {p} ✓",
+          "{p} ✓ First.",
+        ],
+        placedRun: [
+          "{v} placed. {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Top {n} placed 🏆",
+          "{p}: top {n} complete 🏆",
+        ],
+        progress: [
+          "{n}%.",
+          "{n}% of {t}.",
+        ],
+        allPlaced: [
+          "All {t} ✓ 🎉",
+          "Done 🎉",
+        ],
+        answerStreak: [
+          "{n} straight.",
+          "{n} in a row.",
+        ],
+      },
       page: {
         first: [
           "Curator. Occasional notes.",
@@ -22246,6 +27634,174 @@
       },
     },
     detective: {
+      matchup: {
+        hello: [
+          "The case is {n}% solved.",
+          "{k} of your top {t} still unaccounted for.",
+          "{k} open cases. Let's work.",
+          "Top {t}: {n}% placed. The file's open.",
+        ],
+        helloDone: [
+          "All {t} accounted for. We're just tightening the case now.",
+          "Every box filled. Extra matchups sharpen the evidence.",
+        ],
+        climb: [
+          "{w}, #{a} to #{b}. The evidence was there all along.",
+          "{w} climbs to #{b}. I underestimated them.",
+          "From #{a} to #{b}. {w}'s case reopens.",
+        ],
+        overtake: [
+          "{w} over {l}. New evidence, new order.",
+          "{w} moves above {l}. The file is amended.",
+          "{l} loses their spot to {w}.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. The evidence holds.",
+          "{g} places apart, and your answer agrees.",
+          "#{a} over #{b}. Case consistent.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead of {w}. Back to the evidence.",
+          "#{a} over #{b}. The ladder had it wrong.",
+          "{w} at #{a} beats #{b}. A twist in the case.",
+        ],
+        impactUp: [
+          "{w} turns up in {n} of your top picks. They move up.",
+          "{n} of your top picks with {w} get a lift.",
+        ],
+        impactDown: [
+          "{l} turns up in {n} of your top picks. They slip a little.",
+          "{n} of your top picks with {l} drop a notch.",
+        ],
+        holds: [
+          "{w} holds #{b}. Solid alibi.",
+          "#{b} stays {w}'s.",
+        ],
+        favWin: [
+          "{w}'s favourite star checks out.",
+          "Starred, and the evidence backs it: {w}.",
+        ],
+        favLose: [
+          "{l} has a star, but the verdict goes to {w}.",
+          "Favourite or not, {l} loses to {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, barely a lead until now.",
+          "A first real clue on {w}, across {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} turns up in {n} of your top picks. A strong lead.",
+          "Evidence: {w} is in {n} of your top picks.",
+        ],
+        tagConfirmsBelow: [
+          "The evidence holds: {l} stays below your “not for me” line.",
+          "{l} stays below your line. Case consistent.",
+        ],
+        tagDropsBelow: [
+          "New evidence puts {l} below your “not for me” line.",
+          "{l} now falls below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} is cleared: back above your “not for me” line.",
+          "Case reopened: {w} is above your line again.",
+        ],
+        tagDone: [
+          "No more leads for now. {a} answers this visit.",
+          "That's the file closed for now. {a} answers this visit.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, barely a lead until now.",
+          "A first real clue on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Same scenes, and {w} is the reason you'd watch.",
+          "Co-stars. The trail leads to {w}.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Clean record.",
+          "{n} wins, no losses for {w}.",
+        ],
+        recordTurn: [
+          "{w}'s record: {n}–{m}.",
+          "{w}, {n} wins and {m} losses on file.",
+        ],
+        recordSlide: [
+          "{l} is 0 for {n}. A pattern.",
+          "{n} losses for {l}, no wins. The evidence is mounting.",
+        ],
+        revenge: [
+          "{w} gets one back on {l}.",
+          "Last time it was {l}. Case reopened: {w}.",
+        ],
+        again: [
+          "{w} over {l}, again. Consistent testimony.",
+          "Same verdict: {w}.",
+        ],
+        tieFar: [
+          "Even, though the file had #{a} and #{b}. Moving them closer.",
+          "{w} and {l}, {g} places apart. The evidence says closer.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} were already neighbours.",
+          "Level. The file agrees.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} move closer.",
+          "{w} and {l} were {g} apart. Narrowing it.",
+        ],
+        tieCostar: [
+          "Co-stars, no clear suspect.",
+          "Shared scenes, even verdict.",
+        ],
+        skip: [
+          "Skipped. Not enough evidence.",
+          "Cold case. Moving on.",
+          "Pass. We'll come back to it.",
+        ],
+        done: [
+          "That's every lead for now. {a} answers this visit.",
+          "Case closed for now: {a} answers. Your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p}, placed at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} solved.",
+          "Case closed: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} solved.",
+        ],
+        placedTwo: [
+          "Two cases closed: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First case closed this visit: {p} ✓",
+          "{p}, placed. First of the visit ✓",
+        ],
+        placedRun: [
+          "{v} cases closed this visit. Latest: {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Your top {n}: every case closed 🏆",
+          "{p} closes your top {n} 🏆",
+        ],
+        progress: [
+          "The case is {n}% solved.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed. Case closed 🎉",
+          "Every box filled 🎉",
+        ],
+        answerStreak: [
+          "{n} answers in a row. Good work.",
+          "{n} straight. The file's filling up.",
+        ],
+      },
       page: {
         first: [
           "Name's Curator. I find things. I'll leave a note when I've got a lead.",
@@ -23505,6 +29061,174 @@
       },
     },
     captain: {
+      matchup: {
+        hello: [
+          "Ladder {n}% charted.",
+          "{k} of your top {t} still to bring aboard.",
+          "{k} boxes to fill. Hoist the sails.",
+          "Top {t}, {n}% charted. Ready when you are.",
+        ],
+        helloDone: [
+          "All {t} aboard. From here we're trimming the sails.",
+          "Every box filled. Extra matchups fine-tune the course.",
+        ],
+        climb: [
+          "{w} climbs the rigging: #{a} to #{b}.",
+          "{w} up to #{b}, from #{a}. Full speed.",
+          "From #{a} to #{b}. {w} is moving up the ranks.",
+        ],
+        overtake: [
+          "{w} pulls ahead of {l}.",
+          "{w} overtakes {l} to port.",
+          "{l} falls in behind {w}.",
+        ],
+        gapAgree: [
+          "{w} #{a}, {l} #{b}. Steady as she goes.",
+          "{g} places apart, and on course.",
+          "#{a} over #{b}. As charted.",
+        ],
+        gapSurprise: [
+          "{l} was {g} places ahead. Changing course.",
+          "#{a} over #{b}. Recharting.",
+          "{w} at #{a} beats #{b}. New heading.",
+        ],
+        impactUp: [
+          "{w} sails in {n} of your top picks. They rise a little.",
+          "{n} of your top picks with {w} catch a tailwind.",
+        ],
+        impactDown: [
+          "{l} sails in {n} of your top picks. They drop a little.",
+          "{n} of your top picks with {l} hit a headwind.",
+        ],
+        holds: [
+          "{w} holds #{b}. Anchored.",
+          "#{b} stays {w}'s.",
+        ],
+        favWin: [
+          "{w} flies the favourite flag, and wins.",
+          "The favourite star on {w} holds true.",
+        ],
+        favLose: [
+          "{l} flies the favourite flag, but {w} takes it.",
+          "Favourite or not, {l} gives way to {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, uncharted till now.",
+          "First bearings on {w}, across {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} is aboard {n} of your top picks.",
+          "{n} of your top picks fly the {w} colours.",
+        ],
+        tagConfirmsBelow: [
+          "{l} holds below your “not for me” line.",
+          "Steady: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} goes below your “not for me” line.",
+          "{l} now sails below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} is back above your “not for me” line.",
+          "{w} clears your line again.",
+        ],
+        tagDone: [
+          "That's every useful question for now. {a} answers this visit.",
+          "All questions answered for now. {a} this visit.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, uncharted till now.",
+          "First bearings on {w}, with {n} of their scenes in your library.",
+        ],
+        costar: [
+          "Same ship, but {w} is at the helm for you.",
+          "Co-stars. {w} is the draw.",
+        ],
+        recordClean: [
+          "{w}: {n} for {n}. Unbeaten.",
+          "{n} wins, no losses for {w}.",
+        ],
+        recordTurn: [
+          "{w}'s log: {n} wins, {m} losses.",
+          "{w} now {n}–{m}.",
+        ],
+        recordSlide: [
+          "{l}: 0 for {n}. Taking on water.",
+          "{n} losses, no wins for {l}.",
+        ],
+        revenge: [
+          "{w} turns the tide on {l}.",
+          "Last time {l}, this time {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Steady.",
+          "Same heading: {w}.",
+        ],
+        tieFar: [
+          "Even, though charted #{a} and #{b}. Bringing them closer.",
+          "{w} and {l}, {g} places apart. Closing the distance.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} already sail together.",
+          "Level, and side by side already.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} draw closer.",
+          "{w} and {l} were {g} apart. Closing in.",
+        ],
+        tieCostar: [
+          "Co-stars, even keel.",
+          "Shared scenes, level pegging.",
+        ],
+        skip: [
+          "Skipped. Onward.",
+          "Pass. Next on the horizon.",
+          "Let that one drift by.",
+        ],
+        done: [
+          "That's all for this voyage: {a} answers.",
+          "Questions done. {a} answers logged; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p} anchored at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} aboard.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t} aboard.",
+        ],
+        placedTwo: [
+          "Two aboard at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "First aboard this visit: {p} ✓",
+          "{p}, placed. First of the voyage ✓",
+        ],
+        placedRun: [
+          "{v} placed this voyage. {p} ✓",
+          "{p} ✓ {v} this visit. Making good time.",
+        ],
+        topPlaced: [
+          "Your top {n}, all aboard 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "{n}% charted.",
+          "{n}% of your top {t} aboard.",
+        ],
+        allPlaced: [
+          "All {t} aboard! 🎉",
+          "Every box filled. Land ho 🎉",
+        ],
+        answerStreak: [
+          "{n} in a row. Full steam.",
+          "{n} answers, no skips. Shipshape.",
+        ],
+      },
       page: {
         first: [
           "Curator, at the helm. I'll log the odd note here as we go.",
@@ -24764,6 +30488,174 @@
       },
     },
     butler: {
+      matchup: {
+        hello: [
+          "Your ladder is {n}% in order.",
+          "{k} of your top {t} still await a place, if I may.",
+          "{k} boxes to fill, at your convenience.",
+          "Your top {t}, {n}% arranged.",
+        ],
+        helloDone: [
+          "All {t} are placed. Further answers merely refine the order.",
+          "Every box is filled. I shall tidy the order as you wish.",
+        ],
+        climb: [
+          "{w} rises from #{a} to #{b}. Duly noted.",
+          "If I may, {w} now stands at #{b}, up from #{a}.",
+          "{w}, #{a} to #{b}. Moved accordingly.",
+        ],
+        overtake: [
+          "{w} now precedes {l}.",
+          "I've placed {w} above {l}.",
+          "{l} steps aside for {w}.",
+        ],
+        gapAgree: [
+          "{w} at #{a}, {l} at #{b}. Quite in order.",
+          "{g} places apart, and you concur.",
+          "#{a} over #{b}, as arranged.",
+        ],
+        gapSurprise: [
+          "{l} stood {g} places above {w}. I'll rearrange.",
+          "#{a} over #{b}. I had them the other way, my apologies.",
+          "{w} at #{a}, {l} at #{b}. Reordering.",
+        ],
+        impactUp: [
+          "{w} appears in {n} of your top picks. I'll bring them forward a little.",
+          "{n} of your top picks feature {w}. Raising them slightly.",
+        ],
+        impactDown: [
+          "{l} appears in {n} of your top picks. I'll set them back a little.",
+          "{n} of your top picks feature {l}. Lowering them slightly.",
+        ],
+        holds: [
+          "{w} remains at #{b}.",
+          "#{b} stays with {w}.",
+        ],
+        favWin: [
+          "{w}'s favourite star is well placed.",
+          "A favourite who wins: {w}.",
+        ],
+        favLose: [
+          "{l} is a favourite, but {w} carries it.",
+          "Favourite or not, {l} yields to {w}.",
+        ],
+        tagNewcomer: [
+          "{w}: {n} scenes in your library, and little to go on until now.",
+          "First proper word on {w}, which tags {n} scenes in your library.",
+        ],
+        tagReach: [
+          "{w} appears in {n} of your top picks, if I may note it.",
+          "{n} of your top picks include {w}.",
+        ],
+        tagConfirmsBelow: [
+          "{l} remains below your “not for me” line, very good.",
+          "Quite so: {l} stays below your line.",
+        ],
+        tagDropsBelow: [
+          "{l} now goes below your “not for me” line.",
+          "I shall place {l} below your line.",
+        ],
+        tagRisesAbove: [
+          "{w} returns above your “not for me” line.",
+          "{w} is restored above your line.",
+        ],
+        tagDone: [
+          "That concludes the useful questions for now. {a} answers this visit.",
+          "Nothing further for now. {a} answers this visit.",
+        ],
+        newcomer: [
+          "{w}: {n} scenes in your library, and little to go on until now.",
+          "First proper word on {w}. {n} of their scenes are in your library.",
+        ],
+        costar: [
+          "Shared scenes, and {w} is the attraction.",
+          "Co-stars, with {w} preferred.",
+        ],
+        recordClean: [
+          "{w}: {n} wins, no losses.",
+          "{w} stands at {n}–0.",
+        ],
+        recordTurn: [
+          "{w} stands at {n}–{m}.",
+          "{w}: {n} wins, {m} losses.",
+        ],
+        recordSlide: [
+          "{l}: 0 for {n}. I'll lower them accordingly.",
+          "{n} losses for {l}, and no wins.",
+        ],
+        revenge: [
+          "{w} returns the favour to {l}.",
+          "Last time it was {l}. Now {w}.",
+        ],
+        again: [
+          "{w} over {l} again. Consistent.",
+          "{w} once more.",
+        ],
+        tieFar: [
+          "Even. I'll move #{a} and #{b} closer together.",
+          "{w} and {l}, {g} places apart. Bringing them nearer.",
+        ],
+        tieNear: [
+          "Even. #{a} and #{b} were already neighbours.",
+          "Level, as arranged.",
+        ],
+        tieMoved: [
+          "Even. #{a} and #{b} move a little closer.",
+          "{w} and {l} were {g} apart. Narrowing that.",
+        ],
+        tieCostar: [
+          "Co-stars, equally welcome.",
+          "Shared scenes, no preference. Very good.",
+        ],
+        skip: [
+          "Skipped. Very good.",
+          "As you wish. Next.",
+          "Passed over.",
+        ],
+        done: [
+          "That's all I need for now. {a} answers this visit, thank you.",
+          "No more questions. {a} answers; your picks update when you leave this page.",
+        ],
+        placed: [
+          "{p}, placed at #{r} ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+          "Box filled: {p}, #{r} ✓",
+        ],
+        placedPlain: [
+          "{p} is placed ✓",
+          "Five answers on {p}. Placed ✓",
+          "{p} placed ✓ {k} of your top {t}.",
+        ],
+        placedTwo: [
+          "Two placed at once: {p} ✓✓",
+          "{p}, both placed ✓✓ {k} of {t}.",
+        ],
+        placedFirst: [
+          "The first placement of the visit: {p} ✓",
+          "{p}, placed. The first of the visit ✓",
+        ],
+        placedRun: [
+          "{v} placed this visit. Most recently, {p} ✓",
+          "{p} ✓ {v} this visit.",
+        ],
+        topPlaced: [
+          "Your top {n}, all placed 🏆",
+          "{p} completes your top {n} 🏆",
+        ],
+        progress: [
+          "Your ladder is {n}% in order.",
+          "{n}% of your top {t} placed.",
+        ],
+        allPlaced: [
+          "All {t} placed 🎉",
+          "Every box filled. Your ladder is in order 🎉",
+        ],
+        answerStreak: [
+          "{n} answers in a row. Most efficient.",
+          "{n} without a skip.",
+        ],
+      },
       page: {
         first: [
           "Good day. I'm Curator. I shall leave the occasional note, if I may.",
@@ -26026,7 +31918,7 @@
   let chatVoiceClassic = null;
   let chatVoiceActive = null;
   function chatVoiceTables() {
-    return { page: PAGE_CHAT_LINES, joined: PAGE_CHAT_JOINED, clauses: PAGE_CHAT_CLAUSES, lines: RANKING_LINES, kickers: RANKING_KICKERS, wrap: RANKING_WRAP, facts: RANKING_FACTS };
+    return { page: PAGE_CHAT_LINES, joined: PAGE_CHAT_JOINED, clauses: PAGE_CHAT_CLAUSES, lines: RANKING_LINES, kickers: RANKING_KICKERS, wrap: RANKING_WRAP, facts: RANKING_FACTS, matchup: MATCHUP_CHAT };
   }
   function applyChatVoice(name) {
     const voice = Object.hasOwn(CHAT_VOICES, name) ? name : CHAT_VOICE_DEFAULT;

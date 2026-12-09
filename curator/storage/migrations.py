@@ -34,6 +34,17 @@ class MigrationStatus:
     latest_version: int
     applied_versions: tuple[int, ...]
     pending_versions: tuple[int, ...]
+    # Versions a newer Curator applied that this build does not ship; tolerated
+    # unless one raised schema_compat.min_reader_version past latest_version.
+    ahead_versions: tuple[int, ...] = ()
+
+    @property
+    def schema_version(self) -> int:
+        """Highest version applied, including versions from a newer Curator."""
+        return max(self.ahead_versions, default=self.current_version)
+
+
+READER_TOO_OLD = "Curator data needs a newer Curator"
 
 
 def _load_migrations() -> tuple[Migration, ...]:
@@ -111,25 +122,46 @@ class MigrationRunner:
         """Validate migration history and return current status."""
         applied = self._applied()
         known = {migration.version: migration for migration in self.migrations}
+        latest = self.migrations[-1].version
+        # Known versions run contiguously from 1, so every unknown one is newer.
         unknown = sorted(set(applied) - set(known))
         if unknown:
-            raise MigrationError(f"database contains unknown migration versions: {unknown}")
+            min_reader = self._min_reader_version()
+            if min_reader > latest:
+                raise MigrationError(
+                    f"{READER_TOO_OLD}: it was updated to schema {unknown[-1]}, which needs"
+                    f" schema {min_reader} or later, and this version reads up to {latest}."
+                    " Update Curator, or restore a backup made with this version"
+                )
 
         for version, row in applied.items():
+            if version not in known:
+                continue
             expected = known[version]
             if row["name"] != expected.name or row["checksum"] != expected.checksum:
                 raise MigrationError(f"migration {version} does not match the packaged checksum")
 
-        applied_versions = tuple(sorted(applied))
+        applied_versions = tuple(sorted(set(applied) & set(known)))
         pending = tuple(
             migration.version for migration in self.migrations if migration.version not in applied
         )
         return MigrationStatus(
             current_version=max(applied_versions, default=0),
-            latest_version=self.migrations[-1].version,
+            latest_version=latest,
             applied_versions=applied_versions,
             pending_versions=pending,
+            ahead_versions=tuple(unknown),
         )
+
+    def _min_reader_version(self) -> int:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_compat'"
+        ).fetchone():
+            return 0
+        row = self.connection.execute(
+            "SELECT min_reader_version FROM schema_compat WHERE id=1"
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def migrate(self, *, applied_at_ms: int) -> MigrationStatus:
         """Apply every pending migration transactionally."""

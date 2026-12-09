@@ -132,7 +132,7 @@ function harness() {
   store.subscribe(() => { notified += 1; });
   const items = {
     a: scene("a"), b: scene("b"), c: scene("c", { shortlisted: true }), d: scene("d", { in_whisparr: true }),
-    e: scene("e", { dismissed: "not_now" }), f: scene("f"), g: scene("g"), h: scene("h"), never: scene("never"),
+    e: scene("e", { dismissed: "not_interested" }), f: scene("f"), g: scene("g"), h: scene("h"), never: scene("never"),
   };
   const cleanups = Object.fromEntries(Object.entries(items).map(([id, item]) => [id, store.observe(el(id), item)]));
   assert.equal(store.observe(null, items.a), undefined);
@@ -200,7 +200,8 @@ function harness() {
   await wait();
   assert.ok(notified >= 1 && notified <= 3, "notifications are batched");
 
-  // The view hook sweeps the candidates as one Not now, then Undo returns
+  // The view hook sweeps the candidates as one Not interested (no follow-up),
+  // then Undo returns
   // exactly the swept scenes to undecided.
   const runtime = createRuntime();
   app.context.React = runtime.React;
@@ -225,9 +226,10 @@ function harness() {
   assert.ok(button, text(tree));
   await button.props.onClick();
   await settle();
-  assert.deepEqual(plain(app.calls.operations.at(-1)), { operation: "update_external_dismissal", external_ids: ["x", "y", "gone"], kind: "not_now" });
+  assert.deepEqual(plain(app.calls.operations.at(-1)), { operation: "update_external_dismissal", external_ids: ["x", "y", "gone"], kind: "not_interested" });
   state = runtime.render(() => app.context.useExternalDismissals());
-  assert.deepEqual(plain(state.dismissals), { x: "not_now", y: "not_now" });
+  assert.deepEqual(plain(state.dismissals), { x: "not_interested", y: "not_interested" });
+  assert.equal(state.followUpFor("x"), null, "a sweep does not ask why");
   tree = renderBar();
   assert.match(text(tree), /2 hidden/);
   // "gone" left the cache: still undecided, still offered.
@@ -312,11 +314,11 @@ function harness() {
   // Thumbnails register too, and a hidden one is dimmed in place.
   const thumbRuntime = createRuntime();
   app.context.React = thumbRuntime.React;
-  tree = thumbRuntime.render(() => app.context.ExternalCard({ item: scene("thumb"), kind: "scene", thumbnails: true, sweep: fakeSweep, dismissal: "not_now" }));
+  tree = thumbRuntime.render(() => app.context.ExternalCard({ item: scene("thumb"), kind: "scene", thumbnails: true, sweep: fakeSweep, dismissal: "not_interested" }));
   const thumbnail = tree.type(tree.props);
   assert.ok(thumbnail.props.className.includes("curator-find-thumbnail-hidden"));
   tree.props.articleRef("thumb-element");
-  thumbRuntime.render(() => app.context.ExternalCard({ item: scene("thumb"), kind: "scene", thumbnails: true, sweep: fakeSweep, dismissal: "not_now" }));
+  thumbRuntime.render(() => app.context.ExternalCard({ item: scene("thumb"), kind: "scene", thumbnails: true, sweep: fakeSweep, dismissal: "not_interested" }));
   assert.deepEqual(registered.at(-1), ["thumb-element", "thumb"]);
   // Performer cards never join the sweep.
   const performerRuntime = createRuntime();

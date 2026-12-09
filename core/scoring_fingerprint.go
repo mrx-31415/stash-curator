@@ -6,4 +6,4 @@
 
 package main
 
-const scoringFingerprint = "d38215037321c98d"
+const scoringFingerprint = "26d1a6ad1557b5a6"

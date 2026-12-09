@@ -26,6 +26,7 @@ from curator.features.profiles import (
     similarity_penalty,
 )
 from curator.features.profiles import SimilarityResult as ProfileSimilarityResult
+from curator.features.tag_groups import tag_group_alias_keys
 from curator.graphql import GraphQLClient, GraphQLError
 from curator.model import ModelUpdateCoordinator, RecommendationModelStore
 from curator.model.builder import LINKED_PERFORMERS
@@ -56,7 +57,7 @@ EXPAND_WATERMARK_SLACK_MS = 3_600_000
 EXPAND_LOOKALIKE_TTL_MS = 7 * 24 * 3_600_000
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 PERFORMER_HUNT_LIMIT = 1_000
-EXTERNAL_DISMISSAL_KINDS = frozenset({"not_interested", "not_now"})
+EXTERNAL_DISMISSAL_KINDS = frozenset({"not_interested"})
 # A StashDB performer the user is not into counts in Find like a local
 # performer with this (negative) identity strength.
 DISLIKED_PERFORMER_STRENGTH = 0.5
@@ -1085,7 +1086,7 @@ class ExpandService:
             )
 
     def dismissed_scenes(self) -> dict[str, str]:
-        """External scenes hidden from Find, by kind: Not interested, or an unexpired Not now."""
+        """External scenes hidden from Find, by kind (only Not interested since migration 0056)."""
         return {
             str(row[0]): str(row[1])
             for row in self.connection.execute(
@@ -1220,11 +1221,7 @@ class ExpandService:
         endpoint = self.stashbox_endpoint.casefold()
         changed: list[str] = []
         now_ms = time.time_ns() // 1_000_000
-        expires_at_ms = (
-            now_ms + int(DEFAULT_CONFIG.model.not_now_days * 86_400_000)
-            if kind == "not_now"
-            else None
-        )
+        expires_at_ms = None  # Not interested never expires.
         with transaction(self.connection):
             for external_id in external_ids:
                 if kind is None:
@@ -2116,6 +2113,11 @@ class ExpandService:
             mappings[f"name:{str(row['tag_name']).casefold()}"].add(name)
             if local_id in external_ids:
                 mappings[f"id:{external_ids[local_id]}"].add(name)
+        # A grouped tag on an external scene counts as its group.
+        for canonical_key, member_key in tag_group_alias_keys(
+            self.connection, self.stashbox_endpoint
+        ):
+            mappings[member_key] |= mappings.get(canonical_key, set())
         parents: dict[str, set[str]] = defaultdict(set)
         for row in self.connection.execute("SELECT tag_id, parent_tag_id FROM tag_parent"):
             child = f"tag:{row['tag_id']}"
@@ -2519,7 +2521,7 @@ class ExpandService:
             JOIN source_tag t ON d.name='tag:' || t.tag_id
             LEFT JOIN source_tag_stash_id ids ON ids.tag_id=t.tag_id
               AND lower(rtrim(ids.endpoint, '/'))=lower(rtrim(?, '/'))
-            WHERE a.model_id=? AND d.feature_version=? AND d.family='content'
+            WHERE a.model_id=? AND d.feature_version=? AND d.family IN ('content', 'trait')
             """,
             (self.stashbox_endpoint, model_id, feature_version),
         ):
@@ -2527,6 +2529,12 @@ class ExpandService:
             tag_affinity[f"name:{str(row['name']).casefold()}"] = value
             if row["stash_id"]:
                 tag_affinity[f"id:{row['stash_id']}"] = value
+        # A grouped tag scores as its group.
+        for canonical_key, member_key in tag_group_alias_keys(
+            self.connection, self.stashbox_endpoint
+        ):
+            if canonical_key in tag_affinity:
+                tag_affinity.setdefault(member_key, tag_affinity[canonical_key])
         for row in self.connection.execute(
             """
             SELECT ids.stash_id, t.name, p.value

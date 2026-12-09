@@ -525,11 +525,12 @@ def test_curate_lane_renders_sections_without_pair_picks() -> None:
     assert 'value: "curate"' in source
     assert "const CURATE_SECTIONS = [" in source
     curate_sections_block = source.split("const CURATE_SECTIONS = [", 1)[1].split("];", 1)[0]
-    # Tag questions is the first section, so an old section=stream link (the
-    # retired Pair picks) falls back to it; Tag sentiment and Impact follow.
+    # The matchups come first, then Tag questions; Tag sentiment and Impact
+    # follow. An old section=stream link (the retired Pair picks) still opens
+    # Tag questions.
     order = [
         curate_sections_block.index(f'value: "{value}"')
-        for value in ("questions", "sentiment", "progress")
+        for value in ("performers", "tag-matchups", "questions", "sentiment", "progress")
     ]
     assert order == sorted(order)
     assert 'label: "Tag questions"' in curate_sections_block
@@ -543,6 +544,9 @@ def test_curate_lane_renders_sections_without_pair_picks() -> None:
     assert 'value: "hypothesis"' not in curate_sections_block
     assert "goto" not in curate_sections_block
     assert "|| CURATE_SECTIONS[0]" in source
+    assert 'route.get("section") === "stream" ? "questions"' in source
+    # The old ladder page is now a tab of Performer matchups.
+    assert 'route.get("section") === "ladder" ? "performers"' in source
     # The Manage "Sentiment review" maintenance item is a different surface and
     # must survive the Curate section changes.
     assert 'label: "Sentiment review"' in source
@@ -2050,3 +2054,15 @@ def test_plugin_css_rules_do_not_nest() -> None:
             blocks.pop()
         start = match.end()
     assert not blocks
+
+
+def test_matchup_and_ladder_class_names_have_styles() -> None:
+    # Every curator-rating-*, curator-ladder-page-* and curator-bracket-*
+    # class the page sets has a rule (a rename once left a list unstyled).
+    root = Path(__file__).resolve().parents[2] / "plugin"
+    source = (root / "stash-curator.js").read_text(encoding="utf-8")
+    css = (root / "stash-curator.css").read_text(encoding="utf-8")
+    used = set(re.findall(r"\b(curator-(?:rating|ladder-page|bracket)-[a-z-]+)\b", source))
+    assert used
+    missing = sorted(name for name in used if f".{name}" not in css)
+    assert missing == []

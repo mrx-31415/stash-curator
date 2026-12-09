@@ -10,7 +10,7 @@ related or external scenes, **Curate** to teach your preferences, and **Manage**
 history, Prune, tasks, backups, and settings.
 
 The screenshots show an isolated demo with fictional metadata and Blender film
-excerpts. [Film credits and licenses]({{ '/curator/' | relative_url }}#tour).
+excerpts. [Film credits and licenses]({{ '/' | relative_url }}#tour).
 
 ## Choose a lane
 
@@ -337,11 +337,165 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Tag questions, Tag sentiment, and Impact. Pair picks have
+Curate brings together Performer matchups (with its Ladder tab), Tag matchups, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
+### Performer matchups
+
+Performer matchups ranks the performers in your recommendations by asking which
+of two you would rather watch. Each card shows the performer's portrait, their
+current place on your ladder, a short line about how often they appear in your
+library and recommendations, and muted preview clips of their scenes (**S**, **M**
+and **L** set the clip size, as in Tag questions). Press **Pick** on a card or the
+**←** and **→** keys, **About the same** or **↓** for a tie, **Skip** or **S** to
+pass, and **Undo** or **U** to take back the last answer. Every answer is saved as
+you pick.
+
+Curator chooses pairs where an answer would change most: performers who appear
+often in For You but whose place is uncertain, including favourites you rarely
+watch, and pairs whose places are close. Pairs of co-stars are mixed in; for them,
+the loser of the answer keeps less of the credit for the scenes they share. Answered
+pairs are not asked again.
+
+To place someone in particular, **Climb** with them: type their name in **Pick a
+climber** or click their row on the ladder. They climb from their place, taking on
+the performers above them (one, two, then four places up) until they lose, then
+Curator narrows in on their rung; someone new starts in the middle. About seven
+picks place someone on a ladder of a hundred, and co-stars can come up too.
+A bar above the pair shows who is climbing and how far they have come;
+**Stop** ends the run, **Skip** asks a neighbour instead, and **Undo** steps the run
+back too. At the end a note says where they now are on the ladder and who is right
+below them.
+
+The ladder follows your answers: it starts from what Curator has learned, then
+moves each performer you have answered about to the place that agrees with the most
+of their answers, so a pick shows on it right away. Recommendations take answers in
+more gently, as a bounded adjustment next to what you watch (see below).
+
+With **Names** on, the ladder also shows each performer's Stash rating (★) and
+favourite (♥), whoever set them: you, or a ranking plugin. When enough of the
+ladder is rated, performers whose place is far from what Stash says are outlined,
+and **Check against Stash** above the pair places each of them in turn, biggest gap
+first.
+
+The chips next to **Ranking N% done** pick the mode. **Curator's picks** asks the
+pairs Curator chooses; every other mode first opens a short setup in place of the
+cards, showing who it would ask about, with a **Start** button:
+
+- **Hold the crown**: your top performer (or anyone you crown instead) defends their place against ten dark
+  horses they haven't met yet, from anywhere on your ladder: favourites, high Stash
+  ratings, performers with lots of scenes, or ones you've barely ranked. The most
+  dangerous comes last. A challenger who wins takes the crown and the card, and
+  faces whoever is left that they haven't met. The end card says who held it and
+  who took it.
+- **Tournament**: 8, 16 or 32 performers (the top of your ladder, dark horses, or
+  a random draw) knock each other out until one is left. Round one pairs
+  neighbours on your ladder, so every match is a close call, and each winner meets
+  the winner next to them. A pair you have answered before is decided by that
+  answer without asking again (marked ↺). The tree shows under the pair while you
+  play, the current match outlined, and on the end card with the winner, which
+  offers **Another tournament**; Hold the crown's end card offers **Another
+  crown** the same way.
+- **Quick round**: 60 seconds of pairs of performers you know (ones you've ranked,
+  Stash favourites and rated ones, and your top performers), within Who, for points. A
+  pick scores 100 and "Both the same" 50, plus up to 50 for answering within four
+  seconds of the cards landing. Quick picks in a row build a combo, and the combo
+  multiplies the points: 3 is **🔥 Hot ×2**, 6 **🔥 On fire ×3**, 10 **⚡
+  Unstoppable ×4**. "Both the same", a slow pick or a skip breaks it; **🤷 Don't
+  know** (↑) passes on a pair without an answer and keeps the combo. When Curator's
+  own pairs run out, it asks close neighbours on your ladder, so the round never
+  stalls. The end card shows your score, answers and best combo, and **New high
+  score!** when you beat your best on that page (remembered in this browser), with
+  **Another round**. Every answer counts like any other.
+- **New faces**: a run of placements for performers you haven't answered about
+  yet, most scenes in your library first.
+- **Climb** suggests who to send up the ladder (favourites or high ratings low on
+  your ladder, new faces, then the least answered) and has a search box for anyone
+  in your library.
+- **Who** limits every mode, and Curator's own pairs: everyone, favourites, the
+  rest, or performers rated in Stash, narrowed further by a performer tag, a scene
+  tag (performers in scenes with it) or a studio. All of them must match.
+  Performers outside it are dimmed on the ladder.
+
+Everything works from the keyboard (or a controller that sends keys): **1**–**7**
+pick a mode (the number is on each chip), **W** opens Who, **/** jumps to the
+search box, **Enter** starts a setup or goes on after a result, and **Esc** closes a
+setup or a result, or stops a run. In a setup the arrow keys move between its
+choices: **←** / **→** on a row of options picks the previous or next one. **L**
+opens the Ladder tab and **M** comes back.
+
+The ladder beside the question (a strip above it on a narrow screen) lists every
+performer you have answered about, highest first. **Names** widens it, and **Whole**
+or **Around pair** sets how much of it shows. After each pick the ladder re-sorts,
+a chip says whether the answer was expected or moved someone, and the portraits fly
+back to their rungs. The progress strip, **N% done · your top 100 performers**, has one
+cell per performer; a cell fills a fifth per answer, and one is
+full after five answers, or from the start when your viewing already settles them.
+Curator's comments react to each pick in your chosen chat voice.
+
+Answers become a small, bounded adjustment to each performer's learned affinity,
+fitted across all your answers so that beating a strong performer counts for more
+than beating a weak one. Every five answers Curator updates recommendations, as
+with Tag questions. **Review your answers** lists your answers with **Remove**, and
+Why these? names matchups among a performer's evidence.
+
+### Your ladder
+
+The **Ladder** tab of Performer matchups (or **All ›** above the ladder beside the
+pair) lists every performer on your matchup ladder, in order, with
+how many answers and scenes each has and their Stash rating and favourite. Search,
+filter (answered about, favourites, rated by you, rated by Curator) and sort it;
+**Climb** goes back to the matchups and starts a climb for that performer.
+A run you left half way waits on the Matchups tab. Keys: **/** searches, **W**
+opens Write, **Esc** or **M** goes back.
+
+**Write to Stash ratings…** turns the ladder into Stash ratings, so you can sort and
+filter performers in Stash itself: your #1 gets 100 (5 stars) and the last 20 (1
+star), evenly by place. Choose the performers you've answered about or the whole
+ladder, and whether to keep ratings set elsewhere (only unrated performers get one)
+or replace them. A preview lists what changes before anything is written.
+
+Curator remembers every rating it replaces. **Restore earlier ratings…** puts them
+back (or makes a performer unrated again), except where the rating was changed in
+Stash since Curator wrote it. While Stash holds a rating Curator wrote, the model
+keeps reading the rating from before, so writing the ladder never feeds back into
+your recommendations; the ladder shows Curator's ratings in blue next to yours.
+
+### Tag matchups
+
+**Curate → Tag matchups** asks which of two tags draws you more, with clips that have
+one tag but not the other, and keeps a ladder of tags with a "not for me" line. The
+chips next to the progress pick how pairs are chosen (keys **1**–**3**), and
+**⚡ Quick round** (key **4**) runs 60 seconds of them:
+
+- **Related pairs** (the default): only tags of the same kind, by StashDB category
+  (two acts, two body types) or a shared parent tag. About one pair in five is a
+  bridge across groups, marked "across groups", asked only where it decides
+  something: a tag near your "not for me" line, or two groups' leaders (your top act
+  against your top hair colour).
+- **Any pair**: Curator's choice from all tags, the ones whose order would change
+  your recommendations most.
+- **Within a group**: a round inside one category (Hair, Acts, Locations) or among
+  the children of one tag; pick a group or search for a parent tag.
+
+The **🪜 Ladder** tab (or **All ›** above the ladder, or **L**) shows your tags **By
+group**, each in the order your picks give it with the line marked where it crosses
+the group; **All**, the one order the line cuts, with **Line below** on every tag;
+and **Don't care**, the tags you took off, to bring back. Groups sit against each
+other by what you watch and the bridge pairs; that only matters for which side of
+the line a tag is on.
+
+On a tag card, **Q** (left) and **E** (right) mean Don't care, and **Shift+←** /
+**Shift+→** move the "not for me" line at that card (Not for me / Still for me).
+
 ### Tag questions
+
+**⚡ Quick round** (next to New questions) runs 60 seconds of them with one tap
+each: **👎 Less of it** (←), **👍 More of it** (→), **🤷 Don't know** (↑, keeps the
+combo) or **Skip** (S), scored the same
+way as a matchup quick round, with its own high score. Every answer counts like a
+normal one.
 
 Tag questions asks about the few tags where one answer would change your
 recommendations most: tags common in what For You would show you, about which
@@ -391,6 +545,25 @@ Curator learns from it that much (without adding the scene to Prune review). **J
 in the answer's direction, but Curator learns nothing about its tags, performers, or
 studio from it. Answered scenes are not asked again.
 
+### Same tags
+
+Libraries often carry two names for one thing, such as **Blond Hair** and **Blonde
+Hair (Female)**, or a studio's tag next to the StashDB one. Each name then gets its
+own taste, its own share of what you watch and its own answers. Same tags suggests
+pairs that look like one tag and says why: most scenes with either carry both, the
+names match apart from wording (a "Female" qualifier, a plural, a common synonym),
+StashDB lists one as an alias of the other, or, under **Maybe a narrower kind**, one
+name adds a detail and nearly all its scenes carry the other tag too.
+
+**Treat as one** groups the pair; **Not the same** keeps it apart and stops
+suggesting it. **Group tags yourself** groups any two tags on your scenes, or adds a
+tag to an existing group. **Counted as one** lists the groups, with **Count
+separately** (↺) to undo one. A group is shown under its general tag, or the one on
+more scenes. Curator counts a group as one tag for scoring, viewing patterns, tag
+answers (several answers in a group are averaged), Why these? taps and StashDB
+results in Find. Grouping starts a model update. Stash's own tags are not changed, and
+**Never** still applies to the tag it was set on.
+
 ### Tag sentiment
 
 **Moods** hide selected tags and their descendants from every recommendation
@@ -417,7 +590,10 @@ direct answer; answering the tag itself replaces that. Never blocks are not pass
 down this way. Answers are queued locally during transient failures. Direct answers affect
 tag fit but do not count as separate behavioral corroboration. Search includes classified
 local tags, including performer attributes and tags that currently appear on zero scenes,
-so preferences can be declared before that content enters the library.
+so preferences can be declared before that content enters the library. An answer on a
+performer attribute (a hair colour, a body type) other than **Neutral** counts toward a
+scene's score like a content tag answer, but such tags never decide which scenes count
+as similar or what Stretch offers.
 
 ### Impact
 
@@ -456,10 +632,9 @@ Choose **Gallery** or **Detailed** from the **Display** menu in Expand,
 Similar, Performer Hunt, or Shortlist; it is the same menu, with the same Size slider,
 as in Recommendations. Find remembers this choice separately from Recommendations. Gallery, the
 default, is the same card as in Recommendations, with the studio in the top-left chip
-and the release date under the title. **Not now** and **Send to Whisparr** are one
-click away: on hover they appear as buttons along the bottom of the card, and on touch
-screens as round buttons on its right edge. Not interested (👎) and Shortlist sit top
-right on hover. The **⋯** sheet adds the scene's tags with Rate tags, and links to
+and the release date under the title. **Not interested** (👎) and **Send to Whisparr**
+are one click away: on hover they appear as buttons along the bottom of the card, and on
+touch screens as round buttons on its right edge. Shortlist sits top right on hover. The **⋯** sheet adds the scene's tags with Rate tags, and links to
 Stash-box and to your library copy. A second chip says whether the scene is in your
 library, already sent to Whisparr, shortlisted, a popularity wildcard, or one you hid
 earlier; a scene in Whisparr also has its Whisparr button lit (it can still resend).
@@ -474,8 +649,8 @@ description, all of its tags, and a Stash-box link.
 
 | Action | Touch | Keyboard |
 |---|---|---|
-| **Not now** | Swipe left | Tap ← |
-| **Not interested** | Swipe left and hold until the bar fills | Hold ←, or Shift+← |
+| **Not interested** | Swipe left | Tap ← |
+| **Not interested**, then say what put you off | Swipe left and hold until the bar fills | Hold ←, or Shift+← |
 | **Shortlist** | Swipe right | Tap → |
 | **Send to Whisparr** | Swipe right and hold until the bar fills | Hold →, or Shift+→ |
 | **Skip** (no feedback) | Swipe up | ↑ or Space |
@@ -560,18 +735,18 @@ triage deck in Expand and Performer Hunt still includes them. Use
 **Rate tags** to rate tags that map exactly to local tags.
 Saved candidates appear in **Expand → Shortlist**.
 
-To stop seeing a StashDB scene, use the thumbs down (**Not interested**) or the clock
-(**Not now**, 30 days) on its card in Expand, StashDB Similar, or Performer Hunt.
+To stop seeing a StashDB scene, use the thumbs down (**Not interested**) on its card in
+Expand, StashDB Similar, or Performer Hunt. It stays hidden until you show it again;
+it does not train your recommendations.
 The card stays in place with **Undo** until the next load, then the scene is left
 out of all three views. Shortlisted scenes stay in the Shortlist. To see them, turn
 off **Hide dismissed scenes** in the view's **Filters**: hidden scenes return with a
-**Hidden** badge and **Show again**. A **Not now** scene returns on its own after
-30 days.
+**Hidden** badge and **Show again**.
 
-To clear many scenes at once, scroll through the results and use **Not now · N seen**
+To clear many scenes at once, scroll through the results and use **Hide N seen**
 at the bottom of the screen. Scrolling down selects scenes: when a card's centre passes
 the middle of the screen it gets a dashed orange outline, and the button marks every
-outlined scene as **Not now**. Reaching the end of a page selects the rest of what is on
+outlined scene as **Not interested**. Reaching the end of a page selects the rest of what is on
 screen. Scenes you shortlisted, sent to Whisparr, or already dismissed or restored show a
 solid green outline with the reason from the start and are always skipped; scenes you
 have not reached yet are never selected. With endless scrolling, everything you

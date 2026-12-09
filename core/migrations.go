@@ -33,6 +33,43 @@ type migrationStatus struct {
 	latestVersion  int
 	applied        []int
 	pending        []int
+	// ahead lists versions applied by a newer Curator that this build does
+	// not ship. They are tolerated unless one raised schema_compat's
+	// min_reader_version above latestVersion (see readerTooOldError).
+	ahead []int
+}
+
+// readerTooOldError is the message for a sidecar that a newer Curator changed
+// in a way this build cannot read. isSchemaSkewError matches it.
+const readerTooOldError = "Curator data needs a newer Curator"
+
+// schemaVersion is the highest schema version applied to the sidecar,
+// including versions from a newer Curator.
+func (s migrationStatus) schemaVersion() int {
+	if len(s.ahead) > 0 {
+		return s.ahead[len(s.ahead)-1]
+	}
+	return s.currentVersion
+}
+
+// minReaderVersion reads the oldest schema a Curator build must know to use
+// this sidecar. Migrations that break older builds (dropping or renaming
+// something they use) raise it; a sidecar without the table has had none.
+func minReaderVersion(db dbx) (int, error) {
+	var exists int
+	err := db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_compat'`).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var version int
+	err = db.QueryRow(`SELECT min_reader_version FROM schema_compat WHERE id=1`).Scan(&version)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return version, err
 }
 
 var loadedMigrations []migration
@@ -223,6 +260,52 @@ func splitStatements(sql string) ([]string, error) {
 	return statements, nil
 }
 
+// movedMigrations are migrations whose number changed before release: a
+// pre-release build applied `name` as version `from`, and the packaged
+// version is `to`. Only a row matching the name and the packaged checksum is
+// moved, so the migration now numbered `from` still runs afterwards.
+var movedMigrations = []struct {
+	from, to int
+	name     string
+}{
+	// Performer matchups were tried as 0056 before 0056 went to external
+	// dismissals.
+	{56, 57, "performer_matchup"},
+}
+
+func movedVersion(version int, name, checksum string, known map[int]migration) int {
+	for _, moved := range movedMigrations {
+		packaged, ok := known[moved.to]
+		if version == moved.from && name == moved.name && ok && packaged.name == moved.name && checksum == packaged.checksum {
+			return moved.to
+		}
+	}
+	return version
+}
+
+// renumberMovedMigrations rewrites the moved rows. It writes, so only
+// migrate calls it, after the bookkeeping table exists.
+func renumberMovedMigrations(db dbx, migrations []migration) error {
+	for _, moved := range movedMigrations {
+		var packaged *migration
+		for i := range migrations {
+			if migrations[i].version == moved.to && migrations[i].name == moved.name {
+				packaged = &migrations[i]
+			}
+		}
+		if packaged == nil {
+			continue
+		}
+		if _, err := db.Exec(`UPDATE schema_migration SET version=?
+WHERE version=? AND name=? AND checksum=?
+  AND NOT EXISTS (SELECT 1 FROM schema_migration WHERE version=?)`,
+			moved.to, moved.from, moved.name, packaged.checksum, moved.to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func queryMigrationStatus(db dbx) (migrationStatus, error) {
 	migrations, err := loadMigrations()
 	if err != nil {
@@ -255,6 +338,10 @@ CREATE TABLE IF NOT EXISTS schema_migration (
 		if err := rows.Scan(&version, &name, &checksum, &appliedAtMs); err != nil {
 			return migrationStatus{}, err
 		}
+		// A moved migration still under its old number reads as its new one
+		// (migrate renumbers it), so read-only checks such as backup
+		// validation accept it.
+		version = movedVersion(version, name, checksum, known)
 		if _, ok := known[version]; !ok {
 			unknown = append(unknown, version)
 			continue
@@ -268,8 +355,20 @@ CREATE TABLE IF NOT EXISTS schema_migration (
 	if err := rows.Err(); err != nil {
 		return migrationStatus{}, err
 	}
+	rows.Close()
+	latest := migrations[len(migrations)-1].version
 	if len(unknown) > 0 {
-		return migrationStatus{}, fmt.Errorf("database contains unknown migration versions: %v", unknown)
+		// Known versions run contiguously from 1, so every unknown one is newer.
+		sort.Ints(unknown)
+		minReader, err := minReaderVersion(db)
+		if err != nil {
+			return migrationStatus{}, err
+		}
+		if minReader > latest {
+			return migrationStatus{}, fmt.Errorf(
+				"%s: it was updated to schema %d, which needs schema %d or later, and this version reads up to %d. Update Curator, or restore a backup made with this version",
+				readerTooOldError, unknown[len(unknown)-1], minReader, latest)
+		}
 	}
 	sort.Ints(applied)
 	appliedSet := make(map[int]bool, len(applied))
@@ -288,9 +387,10 @@ CREATE TABLE IF NOT EXISTS schema_migration (
 	}
 	return migrationStatus{
 		currentVersion: current,
-		latestVersion:  migrations[len(migrations)-1].version,
+		latestVersion:  latest,
 		applied:        applied,
 		pending:        pending,
+		ahead:          unknown,
 	}, nil
 }
 
@@ -305,6 +405,9 @@ func migrate(db dbx, appliedAtMs int64) error {
 	}
 	status, err := queryMigrationStatus(db)
 	if err != nil {
+		return err
+	}
+	if err := renumberMovedMigrations(db, migrations); err != nil {
 		return err
 	}
 	pending := make(map[int]bool, len(status.pending))

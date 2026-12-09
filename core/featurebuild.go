@@ -162,6 +162,10 @@ func fingerprintValue(value any) jVal {
 type featureBuildPayload struct {
 	DB    string `json:"db"`
 	NowMs int64  `json:"now_ms"`
+	// AttachArtifacts reads the published feature generation through the
+	// same temp views a plugin connection uses, for a copy of a compacted
+	// sidecar whose feature rows live only in the artifact.
+	AttachArtifacts bool `json:"attach_artifacts"`
 }
 
 // runFeatureBuild serves the "feature-build" kernel command: run the
@@ -219,6 +223,11 @@ func runModelBuild() {
 	if err := migrate(db, payload.NowMs); err != nil {
 		fail("model-build: migrate: %v", err)
 	}
+	if payload.AttachArtifacts {
+		if err := attachActiveArtifacts(db); err != nil {
+			fail("model-build: attach artifacts: %v", err)
+		}
+	}
 	result, err := modelBuild(db, payload.NowMs, func(processed, total int) {
 		fraction := 1.0
 		if total > 0 {
@@ -246,8 +255,9 @@ func runModelBuild() {
 // featureSourceFingerprint mirrors FeatureBuilder._source_fingerprint.
 func featureSourceFingerprint(db dbx) (string, error) {
 	digest := sha256.New()
-	// Retire cached feature artifacts that still contain description terms.
-	digest.Write([]byte("tags-only-content-v1\x00"))
+	// Retire cached feature artifacts that still contain description terms
+	// (v1) or were built with case-sensitive tag rules (v2).
+	digest.Write([]byte("tags-only-content-v2\x00"))
 	for _, spec := range []struct {
 		label     string
 		statement string
@@ -282,7 +292,74 @@ FROM source_performer ORDER BY performer_id`},
 	if _, err := digest.Write([]byte("performer_profile\x00" + performerProfileGeneration + "\n")); err != nil {
 		return "", err
 	}
+	traits, err := answeredTraitTagIDs(db)
+	if err != nil {
+		return "", err
+	}
+	// Only written when there are any, so libraries without such answers or
+	// groups keep their cached features.
+	if len(traits) > 0 {
+		if _, err := digest.Write([]byte("answered_traits\x00" + strings.Join(sortedStringKeys(traits), ",") + "\n")); err != nil {
+			return "", err
+		}
+	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return "", err
+	}
+	if part := groups.fingerprint(); part != "" {
+		if _, err := digest.Write([]byte("tag_groups\x00" + part + "\n")); err != nil {
+			return "", err
+		}
+	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// answeredTraitTagIDs mirrors FeatureBuilder._answered_trait_tag_ids: tags
+// that describe a performer and carry a non-neutral answer (Never aside).
+// Unanswered, who is in a scene is the performer side's job; once the user
+// says they lean one way, the tag joins the content features so the answer
+// scores scenes like any tag answer.
+func answeredTraitTagIDs(db dbx) (map[string]bool, error) {
+	rows, err := db.Query(`
+SELECT p.tag_id, COALESCE(t.name, '') FROM direct_tag_preference p
+JOIN source_tag t ON t.tag_id = p.tag_id
+WHERE p.blocked = 0 AND p.value <> 0 ORDER BY p.tag_id`)
+	if err != nil {
+		return nil, err
+	}
+	type answered struct{ tagID, name string }
+	var tags []answered
+	for rows.Next() {
+		var tag answered
+		if err := rows.Scan(&tag.tagID, &tag.name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		tags = append(tags, tag)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	traits := map[string]bool{}
+	if len(tags) == 0 {
+		return traits, nil
+	}
+	index, err := newTaxonomyIndex(db)
+	if err != nil {
+		return nil, err
+	}
+	for _, tag := range tags {
+		match, err := index.resolve(db, tag.tagID, tag.name)
+		if err != nil {
+			return nil, err
+		}
+		if resolveTagRole(tag.tagID, tag.name, match).role == "performer_attribute" {
+			traits[tag.tagID] = true
+		}
+	}
+	return traits, nil
 }
 
 // tagRoleResult mirrors features/tag_roles.py TagRoleResult.
@@ -317,7 +394,8 @@ var compiledTagRules = func() []struct {
 	for i, rule := range tagRules {
 		var compiled *regexp.Regexp
 		if rule.match == "regex" {
-			compiled = regexp.MustCompile(rule.pattern)
+			// Case-insensitive, like the Python rules (re.IGNORECASE).
+			compiled = regexp.MustCompile("(?i)" + rule.pattern)
 		}
 		out[i] = struct {
 			match, pattern, role string
@@ -531,15 +609,22 @@ func featureIgnoredTagIDs(db dbx, ignoredTags []string) (map[string]bool, error)
 	return ids, rows.Err()
 }
 
-func sceneFeatureRows(sceneID string, baseVectors map[string]map[string]float64,
-	documentFrequency map[string]int64, tagMetadata map[string]jVal, total int) []featureRow {
-	weighted := map[string]float64{}
-	for tagID, base := range baseVectors[sceneID] {
+// tagWeights is a scene's tag vector before normalization: each tag's base
+// weight times its rarity and one-off shrinkage.
+func tagWeights(base map[string]float64, documentFrequency map[string]int64, total int) map[string]float64 {
+	weighted := make(map[string]float64, len(base))
+	for tagID, value := range base {
 		frequency := documentFrequency[tagID]
 		rarity := math.Min(idfCap, 1+idfStrength*math.Log(float64(total+1)/float64(frequency+1)))
 		shrinkage := float64(frequency) / (float64(frequency) + oneOffPrior)
-		weighted[tagID] = base * rarity * shrinkage
+		weighted[tagID] = value * rarity * shrinkage
 	}
+	return weighted
+}
+
+func sceneFeatureRows(sceneID string, baseVectors map[string]map[string]float64,
+	documentFrequency map[string]int64, tagMetadata map[string]jVal, total int) []featureRow {
+	weighted := tagWeights(baseVectors[sceneID], documentFrequency, total)
 	var normSquared float64
 	for _, value := range weighted {
 		normSquared += value * value
@@ -570,7 +655,95 @@ func sceneFeatureRows(sceneID string, baseVectors map[string]map[string]float64,
 	return features
 }
 
+// sceneTraitRows mirrors FeatureBuilder._trait_features: answered
+// performer-describing tags as their own "trait" family. Each is weighted as
+// if it were one more tag in the scene's content vector, but stays out of
+// that vector, so similarity, neighbours and performer profiles are the same
+// as without it; only scoring sees it. Rarity counts scenes per trait.
+func sceneTraitRows(sceneIDs []string, baseVectors, traitBase map[string]map[string]float64,
+	contentFrequency map[string]int64, tagNames map[string]string, roles map[string]tagRoleResult, total int) []featureRow {
+	if len(traitBase) == 0 {
+		return nil
+	}
+	frequency := map[string]int64{}
+	for _, values := range traitBase {
+		for tagID := range values {
+			frequency[tagID]++
+		}
+	}
+	metadata := map[string]jVal{}
+	for tagID, count := range frequency {
+		metadata[tagID] = jvObj(
+			jvKey("tag_id", jvStr(tagID)),
+			jvKey("tag_name", jvStr(tagNames[tagID])),
+			jvKey("document_frequency", jvInt(count)),
+			jvKey("role_reason", jvStr(roles[tagID].reason)),
+			jvKey("describes_performer", jvBool(true)),
+		)
+	}
+	var rows []featureRow
+	for _, sceneID := range sceneIDs {
+		if len(traitBase[sceneID]) == 0 {
+			continue
+		}
+		traitWeights := tagWeights(traitBase[sceneID], frequency, total)
+		var normSquared float64
+		for _, value := range tagWeights(baseVectors[sceneID], contentFrequency, total) {
+			normSquared += value * value
+		}
+		for _, value := range traitWeights {
+			normSquared += value * value
+		}
+		norm := math.Sqrt(normSquared)
+		for _, tagID := range sortedStringKeys(traitWeights) {
+			rows = append(rows, featureRow{
+				entityType: "scene",
+				entityID:   sceneID,
+				family:     "trait",
+				name:       "tag:" + tagID,
+				value:      traitWeights[tagID] / norm,
+				confidence: math.Min(1.0, float64(frequency[tagID])/3),
+				metadata:   metadata[tagID],
+			})
+		}
+	}
+	return rows
+}
+
 func sceneFeatures(db dbx, roles map[string]tagRoleResult, ignoredTagIDs map[string]bool, rec *stageRecorder, progress func(fraction float64)) ([]featureRow, error) {
+	answeredTraits, err := answeredTraitTagIDs(db)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := readTagGroups(db)
+	if err != nil {
+		return nil, err
+	}
+	// An answer on any member of a group lets the whole group's traits in.
+	traits := map[string]bool{}
+	for tagID := range answeredTraits {
+		traits[groups.of(tagID)] = true
+	}
+	// A member counts by its group's canonical tag, so a group is one kind
+	// of tag throughout; an ignored member still stays out.
+	counts := func(tagID string) bool {
+		canonical := groups.of(tagID)
+		return roles[canonical].role == "content" && !ignoredTagIDs[tagID] && !ignoredTagIDs[canonical]
+	}
+	isTrait := func(tagID string) bool {
+		canonical := groups.of(tagID)
+		return roles[canonical].role != "content" && traits[canonical] &&
+			!ignoredTagIDs[tagID] && !ignoredTagIDs[canonical]
+	}
+	traitBase := map[string]map[string]float64{}
+	addTrait := func(sceneID, tagID string, weight float64) {
+		if traitBase[sceneID] == nil {
+			traitBase[sceneID] = map[string]float64{}
+		}
+		if canonical := groups.of(tagID); traitBase[sceneID][canonical] < weight {
+			traitBase[sceneID][canonical] = weight
+		}
+	}
 	sceneRows, err := db.Query(`SELECT scene_id FROM source_scene ORDER BY scene_id`)
 	if err != nil {
 		return nil, err
@@ -599,11 +772,13 @@ func sceneFeatures(db dbx, roles map[string]tagRoleResult, ignoredTagIDs map[str
 			rows.Close()
 			return nil, err
 		}
-		if roles[tagID].role == "content" && !ignoredTagIDs[tagID] {
+		if counts(tagID) {
 			if direct[sceneID] == nil {
 				direct[sceneID] = map[string]bool{}
 			}
-			direct[sceneID][tagID] = true
+			direct[sceneID][groups.of(tagID)] = true
+		} else if isTrait(tagID) {
+			addTrait(sceneID, tagID, 1.0)
 		}
 	}
 	rows.Close()
@@ -627,11 +802,13 @@ ORDER BY scene_id, tag_id`)
 			rows.Close()
 			return nil, err
 		}
-		if roles[tagID].role == "content" && !ignoredTagIDs[tagID] {
+		if counts(tagID) {
 			if marker[sceneID] == nil {
 				marker[sceneID] = map[string]bool{}
 			}
-			marker[sceneID][tagID] = true
+			marker[sceneID][groups.of(tagID)] = true
+		} else if isTrait(tagID) {
+			addTrait(sceneID, tagID, markerWeight)
 		}
 	}
 	rows.Close()
@@ -649,7 +826,10 @@ ORDER BY scene_id, tag_id`)
 			rows.Close()
 			return nil, err
 		}
-		if roles[parentID].role == "content" && !ignoredTagIDs[parentID] {
+		// A group's members share their parents; a member under another
+		// member is no parent of the group itself.
+		tagID, parentID = groups.of(tagID), groups.of(parentID)
+		if counts(parentID) && parentID != tagID {
 			if parents[tagID] == nil {
 				parents[tagID] = map[string]bool{}
 			}
@@ -746,6 +926,8 @@ ORDER BY scene_id, tag_id`)
 		return out
 	})
 	<-reporterDone
+	features = append(features, sceneTraitRows(sceneIDs, baseVectors, traitBase, documentFrequency,
+		tagNames, roles, total)...)
 	rows, err = db.Query(`SELECT scene_id, performer_id FROM scene_performer ORDER BY scene_id, performer_id`)
 	if err != nil {
 		return nil, err

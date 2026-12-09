@@ -34,18 +34,18 @@ func TestMigrateFullChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.currentVersion != 55 || status.latestVersion != 55 || len(status.pending) != 0 {
+	if status.currentVersion != 59 || status.latestVersion != 59 || len(status.pending) != 0 {
 		t.Fatalf("unexpected status: %+v", status)
 	}
-	if len(migrations) != 55 {
-		t.Fatalf("expected 55 migrations, got %d", len(migrations))
+	if len(migrations) != 59 {
+		t.Fatalf("expected 59 migrations, got %d", len(migrations))
 	}
 	var rows int
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migration`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 55 {
-		t.Fatalf("schema_migration has %d rows, want 55", rows)
+	if rows != 59 {
+		t.Fatalf("schema_migration has %d rows, want 59", rows)
 	}
 	// Idempotent second migrate.
 	if err := migrate(db, 1_700_000_000_001); err != nil {
@@ -54,7 +54,7 @@ func TestMigrateFullChain(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migration`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 55 {
+	if rows != 59 {
 		t.Fatalf("second migrate added rows: %d", rows)
 	}
 	var integrity string
@@ -152,5 +152,65 @@ func TestSplitAndExecuteStatements(t *testing.T) {
 				t.Fatalf("migration %d produced an empty statement", m.version)
 			}
 		}
+	}
+}
+
+// A database that ran performer matchups as 0056 before release gets that row
+// renumbered to 0057, then the real 0056 applies, and the answers survive.
+func TestMovedMigrationIsRenumberedAndTheNewOneApplies(t *testing.T) {
+	db, _ := openTempDB(t)
+	if err := migrate(db, 1); err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matchup migration
+	for _, m := range migrations {
+		if m.name == "performer_matchup" {
+			matchup = m
+		}
+	}
+	// Recreate the pre-release state: 0056 recorded as performer_matchup.
+	if _, err := db.Exec(`DELETE FROM schema_migration WHERE version IN (56, 57)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migration(version, name, checksum, applied_at_ms) VALUES (56, ?, ?, 1)`,
+		matchup.name, matchup.checksum); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO performer_matchup(left_performer_id, right_performer_id, outcome, occurred_at_ms) VALUES ('a', 'b', 'left', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO external_dismissal(endpoint, external_id, kind, created_at_ms, expires_at_ms, payload_json) VALUES ('e', 's', 'not_now', 1, 2, '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	// Read-only checks (backup validation) accept the old number without
+	// writing: 57 counts as applied and 56 is pending.
+	if _, err := db.Exec(`PRAGMA query_only = ON`); err != nil {
+		t.Fatal(err)
+	}
+	status, err := queryMigrationStatus(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status.pending) != 1 || status.pending[0] != 56 || len(status.ahead) != 0 {
+		t.Fatalf("pending=%v ahead=%v", status.pending, status.ahead)
+	}
+	if _, err := db.Exec(`PRAGMA query_only = OFF`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(db, 2); err != nil {
+		t.Fatal(err)
+	}
+	var name56, name57, kind string
+	var answers int
+	if err := db.QueryRow(`SELECT (SELECT name FROM schema_migration WHERE version=56), (SELECT name FROM schema_migration WHERE version=57),
+  (SELECT kind FROM external_dismissal), (SELECT count(*) FROM performer_matchup)`).Scan(&name56, &name57, &kind, &answers); err != nil {
+		t.Fatal(err)
+	}
+	if name56 != "external_dismissal_not_now" || name57 != "performer_matchup" || kind != "not_interested" || answers != 1 {
+		t.Fatalf("56=%s 57=%s kind=%s answers=%d", name56, name57, kind, answers)
 	}
 }

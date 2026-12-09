@@ -53,7 +53,7 @@ VALUES ('features', 'scene', ?, 'content:tag', 1, 1)`,
 	}
 	limitVariables(t, db, 999)
 
-	candidates, err := buildCandidates(db, "model", classifications)
+	candidates, err := buildCandidates(db, "model", classifications, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

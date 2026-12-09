@@ -316,7 +316,7 @@ func isSchemaSkewError(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "unknown migration versions") ||
+	return strings.Contains(msg, readerTooOldError) ||
 		strings.Contains(msg, "does not match the packaged checksum")
 }
 

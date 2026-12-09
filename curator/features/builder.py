@@ -19,6 +19,7 @@ from curator.features.measurements import (
     parse_measurements,
     presence_category,
 )
+from curator.features.tag_groups import read_tag_groups
 from curator.features.tag_roles import TagRole, TagRoleResolver, TagRoleResult
 from curator.profiling import record_duration, span
 from curator.storage import transaction
@@ -237,8 +238,9 @@ class FeatureBuilder:
         )
 
     def _source_fingerprint(self) -> str:
-        # Retire cached feature artifacts that still contain description terms.
-        digest = hashlib.sha256(b"tags-only-content-v1\0")
+        # Retire cached feature artifacts that still contain description terms
+        # (v1) or were built with case-sensitive tag rules (v2).
+        digest = hashlib.sha256(b"tags-only-content-v2\0")
         for label, statement in (
             ("source_tag", "SELECT tag_id, name FROM source_tag ORDER BY tag_id"),
             (
@@ -288,7 +290,39 @@ class FeatureBuilder:
         digest.update(f"taxonomy_snapshot\0{row[0] if row else ''}\n".encode())
         digest.update(f"taxonomy_category_roles\0{CATEGORY_ROLE_FINGERPRINT}\n".encode())
         digest.update(f"performer_profile\0{PERFORMER_PROFILE_GENERATION}\n".encode())
+        traits = self._answered_trait_tag_ids()
+        # Only written when there are any, so libraries without such answers or
+        # groups keep their cached features.
+        if traits:
+            digest.update(f"answered_traits\0{','.join(sorted(traits))}\n".encode())
+        if part := read_tag_groups(self.connection).fingerprint():
+            digest.update(f"tag_groups\0{part}\n".encode())
         return digest.hexdigest()
+
+    def _answered_trait_tag_ids(self) -> frozenset[str]:
+        """Performer-describing tags with a non-neutral answer (Never aside).
+
+        Unanswered, who is in a scene is the performer side's job; once the
+        user says they lean one way, the tag joins the content features so the
+        answer scores scenes like any tag answer.
+        """
+        rows = self.connection.execute(
+            """
+            SELECT p.tag_id, COALESCE(t.name, '') AS name FROM direct_tag_preference p
+            JOIN source_tag t ON t.tag_id = p.tag_id
+            WHERE p.blocked = 0 AND p.value <> 0 ORDER BY p.tag_id
+            """
+        ).fetchall()
+        if not rows:
+            return frozenset()
+        resolver = TagRoleResolver(self.config.feature)
+        taxonomy = TaxonomyIndex(self.connection)
+        return frozenset(
+            str(row[0])
+            for row in rows
+            if resolver.resolve(str(row[0]), row[1], taxonomy.resolve(str(row[0]), row[1])).role
+            is TagRole.PERFORMER_ATTRIBUTE
+        )
 
     def _resolve_tag_roles(self) -> dict[str, TagRoleResult]:
         resolver = TagRoleResolver(self.config.feature)
@@ -303,6 +337,72 @@ class FeatureBuilder:
                 "SELECT tag_id, name FROM source_tag ORDER BY tag_id"
             )
         }
+
+    def _tag_weights(
+        self, base: dict[str, float], document_frequency: dict[str, int], total: int
+    ) -> dict[str, float]:
+        """A scene's tag vector before normalization: base x rarity x shrinkage."""
+        weighted: dict[str, float] = {}
+        for tag_id, value in base.items():
+            frequency = document_frequency[tag_id]
+            rarity = min(
+                self.config.feature.idf_cap,
+                1 + self.config.feature.idf_strength * math.log((total + 1) / (frequency + 1)),
+            )
+            shrinkage = frequency / (frequency + self.config.feature.one_off_prior)
+            weighted[tag_id] = value * rarity * shrinkage
+        return weighted
+
+    def _trait_features(
+        self,
+        scene_ids: list[str],
+        base_vectors: dict[str, dict[str, float]],
+        trait_base: dict[str, dict[str, float]],
+        content_frequency: dict[str, int],
+        tag_names: dict[str, str],
+        roles: dict[str, TagRoleResult],
+        total: int,
+    ) -> list[_Feature]:
+        """Answered performer-describing tags as their own "trait" family.
+
+        Each is weighted as if it were one more tag in the scene's content
+        vector, but stays out of that vector, so similarity, neighbours and
+        performer profiles are the same as without it; only scoring sees it.
+        Rarity counts scenes per trait.
+        """
+        frequency: dict[str, int] = defaultdict(int)
+        for values in trait_base.values():
+            for tag_id in values:
+                frequency[tag_id] += 1
+        features: list[_Feature] = []
+        for scene_id in scene_ids:
+            if not trait_base.get(scene_id):
+                continue
+            trait_weights = self._tag_weights(trait_base[scene_id], frequency, total)
+            content_weights = self._tag_weights(base_vectors[scene_id], content_frequency, total)
+            norm = math.sqrt(
+                sum(value * value for value in content_weights.values())
+                + sum(value * value for value in trait_weights.values())
+            )
+            for tag_id in sorted(trait_weights):
+                features.append(
+                    _Feature(
+                        "scene",
+                        scene_id,
+                        "trait",
+                        f"tag:{tag_id}",
+                        trait_weights[tag_id] / norm,
+                        min(1.0, frequency[tag_id] / 3),
+                        {
+                            "tag_id": tag_id,
+                            "tag_name": tag_names.get(tag_id, ""),
+                            "document_frequency": frequency[tag_id],
+                            "role_reason": roles[tag_id].reason,
+                            "describes_performer": True,
+                        },
+                    )
+                )
+        return features
 
     def _scene_features(self, roles: dict[str, TagRoleResult]) -> tuple[_Feature, ...]:
         scene_ids = [
@@ -322,6 +422,38 @@ class FeatureBuilder:
         # affinity accumulation, or the Taste Profile.
         ignored_names = frozenset(self.config.feature.ignored_tags)
         ignored_tag_ids = {tag_id for tag_id, name in tag_names.items() if name in ignored_names}
+        groups = read_tag_groups(self.connection)
+        # An answer on any member of a group lets the whole group's traits in.
+        traits = {groups.of(tag_id) for tag_id in self._answered_trait_tag_ids()}
+
+        def role_of(tag_id: str) -> TagRole:
+            return roles.get(tag_id, TagRoleResult(TagRole.IGNORED, "missing")).role
+
+        # A member counts by its group's canonical tag, so a group is one kind
+        # of tag throughout; an ignored member still stays out.
+        def counts(tag_id: str) -> bool:
+            canonical = groups.of(tag_id)
+            return (
+                role_of(canonical) is TagRole.CONTENT
+                and tag_id not in ignored_tag_ids
+                and canonical not in ignored_tag_ids
+            )
+
+        def is_trait(tag_id: str) -> bool:
+            canonical = groups.of(tag_id)
+            return (
+                role_of(canonical) is not TagRole.CONTENT
+                and canonical in traits
+                and tag_id not in ignored_tag_ids
+                and canonical not in ignored_tag_ids
+            )
+
+        trait_base: dict[str, dict[str, float]] = defaultdict(dict)
+
+        def add_trait(scene_id: str, tag_id: str, weight: float) -> None:
+            canonical = groups.of(tag_id)
+            trait_base[scene_id][canonical] = max(trait_base[scene_id].get(canonical, 0.0), weight)
+
         direct: dict[str, set[str]] = defaultdict(set)
         for row in self.connection.execute(
             """
@@ -330,11 +462,10 @@ class FeatureBuilder:
             """
         ):
             tag_id = str(row["tag_id"])
-            if (
-                roles.get(tag_id, TagRoleResult(TagRole.IGNORED, "missing")).role is TagRole.CONTENT
-                and tag_id not in ignored_tag_ids
-            ):
-                direct[str(row["scene_id"])].add(tag_id)
+            if counts(tag_id):
+                direct[str(row["scene_id"])].add(groups.of(tag_id))
+            elif is_trait(tag_id):
+                add_trait(str(row["scene_id"]), tag_id, 1.0)
         marker: dict[str, set[str]] = defaultdict(set)
         marker_rows = self.connection.execute(
             """
@@ -348,21 +479,19 @@ class FeatureBuilder:
         )
         for row in marker_rows:
             tag_id = str(row["tag_id"])
-            if (
-                roles.get(tag_id, TagRoleResult(TagRole.IGNORED, "missing")).role is TagRole.CONTENT
-                and tag_id not in ignored_tag_ids
-            ):
-                marker[str(row["scene_id"])].add(tag_id)
+            if counts(tag_id):
+                marker[str(row["scene_id"])].add(groups.of(tag_id))
+            elif is_trait(tag_id):
+                add_trait(str(row["scene_id"]), tag_id, self.config.feature.marker_weight)
         parents: dict[str, set[str]] = defaultdict(set)
         for row in self.connection.execute(
             "SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id"
         ):
-            parent = str(row["parent_tag_id"])
-            if (
-                roles.get(parent, TagRoleResult(TagRole.IGNORED, "missing")).role is TagRole.CONTENT
-                and parent not in ignored_tag_ids
-            ):
-                parents[str(row["tag_id"])].add(parent)
+            # A group's members share their parents; a member under another
+            # member is no parent of the group itself.
+            child, parent = groups.of(str(row["tag_id"])), groups.of(str(row["parent_tag_id"]))
+            if counts(parent) and parent != child:
+                parents[child].add(parent)
 
         base_vectors: dict[str, dict[str, float]] = {}
         for scene_id in scene_ids:
@@ -386,15 +515,7 @@ class FeatureBuilder:
         features: list[_Feature] = []
         total = max(1, len(scene_ids))
         for position, scene_id in enumerate(scene_ids, 1):
-            weighted: dict[str, float] = {}
-            for tag_id, base in base_vectors[scene_id].items():
-                frequency = document_frequency[tag_id]
-                rarity = min(
-                    self.config.feature.idf_cap,
-                    1 + self.config.feature.idf_strength * math.log((total + 1) / (frequency + 1)),
-                )
-                shrinkage = frequency / (frequency + self.config.feature.one_off_prior)
-                weighted[tag_id] = base * rarity * shrinkage
+            weighted = self._tag_weights(base_vectors[scene_id], document_frequency, total)
             norm = math.sqrt(sum(value * value for value in weighted.values())) or 1.0
             for tag_id in sorted(weighted):
                 features.append(
@@ -415,6 +536,11 @@ class FeatureBuilder:
                 )
             if position == len(scene_ids) or position % 250 == 0:
                 self._report(0.10 + 0.30 * position / max(1, len(scene_ids)))
+        features.extend(
+            self._trait_features(
+                scene_ids, base_vectors, trait_base, document_frequency, tag_names, roles, total
+            )
+        )
         for row in self.connection.execute(
             "SELECT scene_id, performer_id FROM scene_performer ORDER BY scene_id, performer_id"
         ):
