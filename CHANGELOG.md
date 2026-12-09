@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.66.0](https://github.com/mrx-31415/stash-curator/compare/v0.65.1...v0.66.0) (2026-12-09)
+
+
+### Features
+
+* faster quick rounds with prefetched pairs and clips, familiar performers and a Don't know key ([#531](https://github.com/mrx-31415/stash-curator/issues/531)) ([dca2c09](https://github.com/mrx-31415/stash-curator/commit/dca2c092137f51c399d90f97c86f623a583df5b5))
+* filter performer matchups by gender ([#532](https://github.com/mrx-31415/stash-curator/issues/532)) ([c147447](https://github.com/mrx-31415/stash-curator/commit/c1474477ef5c2f4941df02bccbdc382f66dbc04b))
+* quick rounds with points, combo tiers and high scores ([#530](https://github.com/mrx-31415/stash-curator/issues/530)) ([88a528e](https://github.com/mrx-31415/stash-curator/commit/88a528e6c2ca224236ab16c781873c7569d3ed66))
+* rivalries mode for rematches of close records ([#528](https://github.com/mrx-31415/stash-curator/issues/528)) ([17e0aa9](https://github.com/mrx-31415/stash-curator/commit/17e0aa9cbdd4f0aff4b6fbfba762b194fbdb11f1))
+
 ## [0.65.1](https://github.com/mrx-31415/stash-curator/compare/v0.65.0...v0.65.1) (2026-12-08)
 
 
