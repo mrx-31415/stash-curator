@@ -92,7 +92,10 @@ def assert_slice3_identical(
     dropping the listed keys anywhere in the output; ts_paths additionally
     rewrites curator-<ms>.sqlite3.backup names to a fixed timestamp so the
     embedded run clock does not leak into backup_path/path fields."""
-    run_dir = same_path.parent / f"{same_path.stem}-backend-run"
+    # A fresh directory per call (both backends reuse it, so paths in the
+    # outputs match): a worker daemon an earlier test left running keeps its
+    # database path and must never find this test's copy there.
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{same_path.stem}-run-", dir=same_path.parent))
     run_db = run_dir / same_path.name
     outputs: list[subprocess.CompletedProcess[bytes]] = []
     for runner in (None, binary):

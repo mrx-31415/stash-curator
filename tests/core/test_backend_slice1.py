@@ -20,6 +20,7 @@ import json
 import re
 import shutil
 import sqlite3
+import tempfile
 import threading
 from http.server import HTTPServer
 from pathlib import Path
@@ -169,7 +170,10 @@ def assert_slice1_identical(
     outputs are byte-identical once the run-varying fields are handled:
     timing fields are compared structurally (key set + non-negative ints,
     values may differ)."""
-    run_dir = same_path.parent / f"{same_path.stem}-backend-run"
+    # A fresh directory per call (both backends reuse it, so paths in the
+    # outputs match): a worker daemon an earlier test left running keeps its
+    # database path and must never find this test's copy there.
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{same_path.stem}-run-", dir=same_path.parent))
     run_db = run_dir / same_path.name
     derived_src = same_path.parent / f"{same_path.stem}-derived"
     outputs: list = []
