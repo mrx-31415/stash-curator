@@ -253,6 +253,8 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   assert.equal(matchupPoolLabel({ base: "all", performerTag: null, sceneTag: null, studio: null }), "Everyone");
   assert.equal(matchupPoolLabel({ base: "favourites", performerTag: { id: "1", name: "Blonde" }, sceneTag: null, studio: { id: "2", name: "Acme" } }), "Favourites · tagged Blonde · in Acme");
   assert.equal(matchupPoolLabel({ base: "all", performerTag: null, sceneTag: { id: "3", name: "Rain" }, studio: null }), "in Rain scenes");
+  assert.equal(matchupPoolLabel({ base: "all", gender: "FEMALE", performerTag: null, sceneTag: null, studio: null }), "Women");
+  assert.equal(matchupPoolLabel({ base: "favourites", gender: "MALE", performerTag: { id: "1", name: "Blonde" }, sceneTag: null, studio: null }), "Favourites · Men · tagged Blonde");
   // Crowning someone else: they defend, the rest (top included) challenge.
   const run = crownRun(rungs, null, new Set(), 10, "c");
   assert.equal(run.id, "c");
@@ -343,3 +345,19 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same([...familiarPerformers(rungs, [{ performer_id: "k5" }])].sort(), ["k1", "k2", "k3", "k5"]);
   same([...familiarPerformers(rungs, [], new Set(["k1", "k4"]))], ["k1"]);
 }
+
+// Gender asks Stash for performers of that gender, intersected with the other parts.
+(async () => {
+  const { matchupPoolExtra, matchupPoolNarrowed } = context;
+  assert.equal(matchupPoolNarrowed({ base: "all", gender: "FEMALE" }), true);
+  assert.equal(matchupPoolNarrowed({ base: "all", gender: null }), false);
+  const asked = [];
+  context.stashQuery = async (_query, variables) => {
+    asked.push(variables.f);
+    const ids = variables.f.gender ? ["w1", "w2", "w3"] : ["w2", "m1"];
+    return { findPerformers: { performers: ids.map((id) => ({ id })) } };
+  };
+  same([...await matchupPoolExtra({ base: "all", gender: "FEMALE", performerTag: null, sceneTag: null, studio: null })], ["w1", "w2", "w3"]);
+  same(asked[0], { gender: { value: "FEMALE", modifier: "EQUALS" } });
+  same([...await matchupPoolExtra({ base: "all", gender: "FEMALE", performerTag: { id: "7", name: "Blonde" }, sceneTag: null, studio: null })], ["w2"]);
+})().catch((failure) => { console.error(failure); process.exit(1); });

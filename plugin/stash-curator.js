@@ -3478,17 +3478,27 @@
     if (mode.pairing === "group" && mode.group) return mode.group.kind === "category" ? { group_category: mode.group.id } : { group_tag_id: mode.group.id };
     return mode.pairing === "related" ? { pairing: "related" } : {};
   }
-  // The filter: a base (above) and, optionally, a performer tag, a scene
-  // tag and a studio, all of which must match.
-  const MATCHUP_POOL_ALL = { base: "all", performerTag: null, sceneTag: null, studio: null };
+  // Gender as Stash records it; performers without one set don't match.
+  const MATCHUP_GENDERS = [
+    { value: null, label: "Any gender" },
+    { value: "FEMALE", label: "Women" },
+    { value: "MALE", label: "Men" },
+    { value: "TRANSGENDER_FEMALE", label: "Trans women" },
+    { value: "TRANSGENDER_MALE", label: "Trans men" },
+    { value: "NON_BINARY", label: "Non-binary" },
+  ];
+  // The filter: a base (above) and, optionally, a gender, a performer tag,
+  // a scene tag and a studio, all of which must match.
+  const MATCHUP_POOL_ALL = { base: "all", gender: null, performerTag: null, sceneTag: null, studio: null };
   function storedMatchupPool() {
     try { return { ...MATCHUP_POOL_ALL, ...JSON.parse(localStorage.getItem(MATCHUP_POOL_KEY) || "{}") }; } catch (_) { return MATCHUP_POOL_ALL; }
   }
-  function matchupPoolNarrowed(filter) { return !!(filter.performerTag || filter.sceneTag || filter.studio); }
+  function matchupPoolNarrowed(filter) { return !!(filter.gender || filter.performerTag || filter.sceneTag || filter.studio); }
   // Short words for the filter: "Favourites · tagged Blonde · in Brazzers".
   function matchupPoolLabel(filter) {
     const parts = [];
     if (filter.base !== "all" || !matchupPoolNarrowed(filter)) parts.push(MATCHUP_POOLS.find((option) => option.value === filter.base)?.label || "Everyone");
+    if (filter.gender) parts.push(MATCHUP_GENDERS.find((option) => option.value === filter.gender)?.label || filter.gender);
     if (filter.performerTag) parts.push(`tagged ${filter.performerTag.name}`);
     if (filter.sceneTag) parts.push(`in ${filter.sceneTag.name} scenes`);
     if (filter.studio) parts.push(`in ${filter.studio.name}`);
@@ -3516,6 +3526,7 @@
     const sets = [];
     const performers = (criterion) => stashQuery(`query ($f: PerformerFilterType) { findPerformers(performer_filter: $f, filter: { per_page: -1 }) { performers { id } } }`, { f: criterion })
       .then((data) => new Set(data.findPerformers.performers.map((performer) => String(performer.id))));
+    if (filter.gender) sets.push(performers({ gender: { value: filter.gender, modifier: "EQUALS" } }));
     if (filter.performerTag) sets.push(performers({ tags: { value: [filter.performerTag.id], modifier: "INCLUDES", depth: 0 } }));
     if (filter.studio) sets.push(performers({ studios: { value: [filter.studio.id], modifier: "INCLUDES", depth: 0 } }));
     if (filter.sceneTag) {
@@ -6804,6 +6815,11 @@
               MATCHUP_POOLS.map((option) => React.createElement("button", {
                 key: option.value, type: "button", role: "radio", "aria-checked": pool.base === option.value,
                 className: `curator-setup-chip${pool.base === option.value ? " is-active" : ""}`, onClick: () => choosePool({ base: option.value }),
+              }, option.label))),
+            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": "Gender" },
+              MATCHUP_GENDERS.map((option) => React.createElement("button", {
+                key: option.label, type: "button", role: "radio", "aria-checked": (pool.gender || null) === option.value,
+                className: `curator-setup-chip${(pool.gender || null) === option.value ? " is-active" : ""}`, onClick: () => choosePool({ gender: option.value }),
               }, option.label))),
             picked("performerTag", "Performer tag", STASH_PICKERS.tag),
             picked("sceneTag", "In scenes tagged", STASH_PICKERS.tag),
