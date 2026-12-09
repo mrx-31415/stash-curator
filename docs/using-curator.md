@@ -462,6 +462,20 @@ Stash since Curator wrote it. While Stash holds a rating Curator wrote, the mode
 keeps reading the rating from before, so writing the ladder never feeds back into
 your recommendations; the ladder shows Curator's ratings in blue next to yours.
 
+### Studio matchups
+
+**Curate → Studio matchups** asks which of two studios you would rather watch, with
+clips from each studio's scenes (your For You picks first). It works like Performer
+matchups: **🎲 Curator's picks**, **🧗 Climb**, **👑 Hold the crown**, **🏆 Tournament**
+and **⚡ Quick round** (keys **1**–**5**), a **🪜 Ladder** tab with your studio ladder,
+and Climb from any studio on it.
+
+Only studios with enough scenes to judge come up: **Studios with 10+ scenes** next to
+the modes changes the minimum (1, 5, 10, 25 or 50), so a studio with one possibly
+mismatched scene never meets one with hundreds. Your answers feed the studio part of
+each scene's score, on top of what your viewing and Stash favourites already say. That
+part is capped, so a studio can lift or lower a scene but never outweighs the rest.
+
 ### Tag matchups
 
 **Curate → Tag matchups** asks which of two tags draws you more, with clips that have

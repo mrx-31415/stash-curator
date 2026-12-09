@@ -42,6 +42,7 @@ MANIFEST = (
     "core/multi_hop.go",
     "core/multihop.go",
     "core/performer.go",
+    "core/studiomatchup.go",
     "curator/model/boundaries.py",
     "curator/model/builder.py",
     "curator/model/curves.py",

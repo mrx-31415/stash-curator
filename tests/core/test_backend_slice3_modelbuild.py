@@ -1176,3 +1176,34 @@ def test_tag_matchups_count_only_through_line_and_skips(binary: Path, tmp_path: 
     skip = affinities("skip")
     assert skip["unusual"] == pytest.approx(0.5 * base["unusual"])
     assert skip["bad"] == base["bad"]
+
+
+def _seed_studio_answers(sidecar: Path) -> None:
+    """studio-2 beats the favourite studio-1 three times over."""
+    connection = sqlite3.connect(sidecar)
+    try:
+        connection.executemany(
+            "INSERT INTO studio_matchup(left_studio_id, right_studio_id, outcome, occurred_at_ms)"
+            " VALUES (?, ?, ?, ?)",
+            (("studio-1", "studio-2", "right", 50 + i) for i in range(3)),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_studio_answers_reach_the_model_identically(binary: Path, tmp_path: Path) -> None:
+    """Studio answers become the studio prior in both builds alike, and a new
+    answer changes the model (its evidence fingerprint)."""
+    built = []
+    for name, answered in (("plain", False), ("py", True), ("go", True)):
+        directory = tmp_path / name
+        directory.mkdir()
+        db = directory / "curator.sqlite3"
+        make_feature_sidecar(db)
+        if answered:
+            _seed_studio_answers(db)
+        built.append(_run_go_build(binary, db) if name == "go" else _run_python_build(db))
+    (plain_model, _), (py_model, py_artifact), (go_model, go_artifact) = built
+    assert go_model == py_model != plain_model
+    assert artifact_tolerant_diff(go_artifact, py_artifact) == ""

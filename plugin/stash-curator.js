@@ -254,6 +254,12 @@
       description: "Rank the tags that shape your picks, two at a time, and mark where “not for me” starts.",
     },
     {
+      value: "studio-matchups",
+      label: "Studio matchups",
+      icon: faFilm,
+      description: "Pick which studio you would rather watch, for studios with enough scenes to judge.",
+    },
+    {
       value: "questions",
       label: "Tag questions",
       icon: faCircleQuestion,
@@ -3170,6 +3176,10 @@
     performers: {
       activity: "performer-matchups",
       plural: "performers",
+      nouns: { one: "performer", many: "performers", One: "Performer", Many: "Performers" },
+      // The Who filter (performers in Stash) and the ladder page with Stash ratings.
+      who: true,
+      ladder: "performer",
       ladderLabel: "Your performer ladder",
       ladderNote: "Performers you've answered about, best liked first.",
       question: "who would you rather watch?",
@@ -3202,6 +3212,9 @@
     tags: {
       activity: "tag-matchups",
       plural: "tags",
+      nouns: { one: "tag", many: "tags", One: "Tag", Many: "Tags" },
+      who: false,
+      ladder: "tag",
       ladderLabel: "Your tag ladder",
       ladderNote: "Tags you've answered about, best liked first. Below the red line: not for me.",
       question: "which one draws you more?",
@@ -3236,6 +3249,62 @@
       },
     },
   };
+  // Studios: like performers (Climb, tournaments, the crown), with their own
+  // ladder page and a minimum number of scenes instead of the Who filter.
+  MATCHUP_KINDS.studios = {
+    activity: "studio-matchups",
+    plural: "studios",
+    nouns: { one: "studio", many: "studios", One: "Studio", Many: "Studios" },
+    who: false,
+    ladder: "studio",
+    minScenes: true,
+    ladderLabel: "Your studio ladder",
+    ladderNote: "Studios you've answered about, best liked first.",
+    question: "which studio would you rather watch?",
+    heading: (pair) => `${pair.left.name} or ${pair.right.name}: which studio would you rather watch?`,
+    none: "No studio matchups right now. Try a lower minimum number of scenes.",
+    chat: false,
+    appliesToModel: true,
+    get: (exclude, only = null) => {
+      const focus = matchupFocus;
+      matchupFocus = "";
+      return studioOperation({ operation: "get_studio_matchups", limit: 5, min_scenes: studioMinScenes(), exclude_studio_ids: exclude, ...(focus ? { focus_studio_id: focus } : {}), ...(only ? { only_studio_ids: only } : {}) });
+    },
+    submit: (left, right, outcome) => studioOperation({ operation: "submit_studio_matchup", left_studio_id: left, right_studio_id: right, outcome }),
+    undo: (matchupId) => studioOperation(matchupId == null ? { operation: "undo_studio_matchup" } : { operation: "undo_studio_matchup", matchup_id: matchupId }),
+    list: (limit) => studioOperation({ operation: "list_studio_matchups", limit }),
+    portrait: (id) => `/studio/${id}/image`,
+    motion: () => "",
+    href: (id) => `/studios/${id}`,
+    fallbackName: (id) => `Studio ${id}`,
+    sideLine: (side) => {
+      const picks = Number(side.pool_scenes) || 0;
+      return `${(Number(side.library_scenes) || 0).toLocaleString()} scenes in your library${picks ? ` · ${picks} in your picks` : ""}`;
+    },
+    askLabel: "Pick a studio",
+    place: (id, opponents, rotation = 0) => studioOperation({ operation: "get_studio_matchups", limit: 1, min_scenes: 1, place_studio_id: id, opponent_ids: opponents, example_rotation: rotation }),
+    // Every studio with scenes, by name.
+    askOptions: () => stashQuery("query { findStudios(filter: { per_page: -1 }) { studios { id name scene_count } } }", {})
+      .then((data) => data.findStudios.studios.filter((studio) => Number(studio.scene_count) > 0)
+        .map((studio) => ({ id: String(studio.id), name: studio.name || "", scenes: Number(studio.scene_count) || 0 }))),
+    noPair: (name) => `No matchup for ${name} right now: it needs scenes of its own. Here's another pair.`,
+  };
+  // Minimum scenes for a studio to come up (Studio matchups), per browser.
+  const STUDIO_MIN_SCENES_KEY = "stash-curator:studio-min-scenes:v1";
+  const STUDIO_MIN_SCENES = [1, 5, 10, 25, 50];
+  function studioMinScenes() {
+    try { const stored = Number(localStorage.getItem(STUDIO_MIN_SCENES_KEY)); if (STUDIO_MIN_SCENES.includes(stored)) return stored; } catch (_) { /* Storage may be unavailable. */ }
+    return 10;
+  }
+  // Studio results in the shape the matchup page reads (performer_id keys).
+  function asStudioMatchupShape(value) {
+    if (Array.isArray(value)) return value.map(asStudioMatchupShape);
+    if (!value || typeof value !== "object") return value;
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key === "studio_id" ? "performer_id" : key] = asStudioMatchupShape(item);
+    return out;
+  }
+  const studioOperation = (args) => operation(args).then(asStudioMatchupShape);
   const MatchupKindContext = React.createContext(MATCHUP_KINDS.performers);
   // core tagMatchupPoolSize: the For You picks a tag's reach is counted in.
   const TAG_MATCHUP_POOL = 300;
@@ -3935,7 +4004,7 @@
     };
     return React.createElement(
       "span",
-      { ref: innerRef, className: `curator-ladder-portrait ${className || ""}${hidden ? " is-away" : ""}` },
+      { ref: innerRef, className: `curator-ladder-portrait${kind.ladder === "studio" ? " is-logo" : ""} ${className || ""}${hidden ? " is-away" : ""}` },
       !hidden && src && React.createElement("img", { src, alt: "", loading: "lazy", draggable: false }),
       // A tag's card plays its marker's looping preview over the still once
       // it has loaded: moving footage shows the act a single frame misses.
@@ -5359,6 +5428,58 @@
       body);
   }
 
+  // The studio ladder: every studio you've answered about (and the ones on
+  // screen), best liked first, with Stash's favourite and rating beside it.
+  function StudioLadderPage({ active, ladder, onBack, onPlace }) {
+    const [query, setQuery] = React.useState("");
+    const pageRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!active) return undefined;
+      function onKey(event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const target = event.target;
+        if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+        if (!pageRef.current?.offsetParent) return;
+        const typed = event.key;
+        const action = typed === "/" ? () => pageRef.current.querySelector(".curator-ladder-page-tools input")?.focus()
+          : typed === "Escape" || typed === "m" || typed === "M" ? onBack : null;
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      window.addEventListener("keydown", onKey, true);
+      return () => window.removeEventListener("keydown", onKey, true);
+    }, [active, onBack]);
+    const text = query.trim().toLowerCase();
+    const answered = ladder.filter((rung) => Number(rung.answers) > 0);
+    const rows = answered.map((rung, at) => ({ rung, at })).filter(({ rung }) => !text || String(rung.name || "").toLowerCase().includes(text));
+    return React.createElement("div", { className: "curator-ladder-page", ref: pageRef },
+      React.createElement("div", { className: "curator-ladder-page-head" },
+        React.createElement("div", null,
+          React.createElement("strong", null, `${answered.length} ${answered.length === 1 ? "studio" : "studios"}`),
+          React.createElement("small", null, " · best liked first")),
+        React.createElement("span", { className: "curator-matchup-spacer" })),
+      React.createElement("p", { className: "curator-mode-setup-lead" }, "Studios you've answered about, in the order your picks give them. Climb sends one up against the others to find its place."),
+      React.createElement("div", { className: "curator-ladder-page-tools" },
+        React.createElement("input", { className: "form-control form-control-sm", type: "search", placeholder: "Find a studio…", value: query, onChange: (event) => setQuery(event.target.value) })),
+      !answered.length && React.createElement("div", { className: "alert alert-info" }, "Your studio ladder is empty: answer a few studio matchups first."),
+      React.createElement("ol", { className: "curator-ladder-list" },
+        rows.map(({ rung, at }) => React.createElement("li", { key: rung.performer_id },
+          React.createElement("span", { className: "curator-ladder-list-rank" }, `#${at + 1}`),
+          React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
+          React.createElement("span", { className: "curator-ladder-list-name" },
+            React.createElement("strong", null, rung.name),
+            React.createElement("small", null, [
+              `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
+              `${(Number(rung.library_scenes) || 0).toLocaleString()} scenes`,
+            ].join(" · "))),
+          React.createElement("span", { className: "curator-ladder-list-marks" },
+            [rung.favorite ? "★ favourite" : "", rung.rating100 != null ? `rated ${rung.rating100}` : ""].filter(Boolean).join(" · ")),
+          React.createElement("span", { className: "curator-tag-ladder-actions" },
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => onPlace({ id: rung.performer_id, name: rung.name }), title: `Climb: ${rung.name} takes on the studios around it` }, "🧗 Climb"))))));
+  }
+
   // Arrow keys in a mode's setup: within a row of options (a radiogroup)
   // left and right pick the previous or next option; otherwise every arrow
   // moves the focus through the setup's buttons and boxes, in order.
@@ -5389,6 +5510,7 @@
     const route = new URLSearchParams(routeLocation.search);
     const tabbed = true;
     const [tagData, setTagData] = React.useState(null);
+    const [studioData, setStudioData] = React.useState(null);
     const tab = route.get("tab") === "ladder" || (kind.place && route.get("section") === "ladder") ? "ladder" : "play";
     const [ladderSeen, setLadderSeen] = React.useState(tab === "ladder");
     React.useEffect(() => { if (tab === "ladder") setLadderSeen(true); }, [tab]);
@@ -5404,12 +5526,17 @@
       className: `curator-matchup-tab${tab === value ? " is-active" : ""}`, onClick: () => setTab(value), title: `${label} (${key})`,
     }, label);
     return React.createElement(MatchupKindContext.Provider, { value: kind },
-      tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": kind.place ? "Performer matchups" : "Tag matchups" },
+      tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": `${kind.nouns.One} matchups` },
         tabButton("play", "🆚 Matchups", "M"), tabButton("ladder", "🪜 Ladder", "L")),
       React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "play" },
-        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: () => setTab("ladder"), onLadderData: kind.place ? null : setTagData })),
+        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: () => setTab("ladder"), onLadderData: kind.ladder === "tag" ? setTagData : kind.ladder === "studio" ? setStudioData : null })),
       tabbed && ladderSeen && React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "ladder" },
-        kind.place
+        kind.ladder === "studio"
+          ? React.createElement(StudioLadderPage, {
+            active: tab === "ladder", ladder: studioData?.ladder || [], onBack: () => setTab("play"),
+            onPlace: (studio) => { setTab("play"); control.current?.place(studio); },
+          })
+          : kind.ladder === "performer"
           ? React.createElement(PerformerLadderPage, {
             active: tab === "ladder",
             onBack: () => setTab("play"),
@@ -5422,6 +5549,10 @@
           })));
   }
   function MatchupPage({ kind, controlRef = null, onShowLadder = null, onLadderData = null }) {
+    // The page's words for what it ranks ("performers", "studios").
+    const N = kind.nouns;
+    // Studios: the minimum number of scenes for one to come up.
+    const [minScenes, setMinScenes] = React.useState(studioMinScenes);
     const [items, setItems] = React.useState(null);
     const [index, setIndex] = React.useState(0);
     const [ladder, setLadder] = React.useState([]);
@@ -5536,7 +5667,7 @@
     const checked = React.useRef(new Set());
     // The "Who" filter: every mode, and Curator's own pairs, ask only about
     // these performers. Remembered per browser.
-    const [pool, setPoolState] = React.useState(() => (kind.place ? storedMatchupPool() : MATCHUP_POOL_ALL));
+    const [pool, setPoolState] = React.useState(() => (kind.who ? storedMatchupPool() : MATCHUP_POOL_ALL));
     // The Stash side of the filter (tags, studio), once looked up; null
     // while there is none, "loading" meanwhile.
     const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolNarrowed(pool) ? "loading" : null));
@@ -5708,7 +5839,7 @@
         // Nothing to celebrate: say why and go straight on.
         setRunNote(done.type === "crown"
           ? `No challenger could be matched with ${done.name} right now: they need scenes of their own.`
-          : `No matchup for ${done.name} right now: they need scenes without the performers on your ladder.`);
+          : `No matchup for ${done.name} right now: they need scenes without the ${N.many} on your ladder.`);
         setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex, queueLabel: next.queueLabel }) : null);
         return;
       }
@@ -6275,7 +6406,7 @@
       await settled();
       await loadCrownMet();
       const next = bracketRun(entrants, ladderRef.current, knownRef.current);
-      if (!next) { setRunNote("A tournament needs at least two performers on your ladder for this filter."); return ""; }
+      if (!next) { setRunNote(`A tournament needs at least two ${N.many} on your ladder for this filter.`); return ""; }
       return beginRun(next);
     }
     const [crownChampion, setCrownChampion] = React.useState(null);
@@ -6283,7 +6414,7 @@
       await settled();
       const met = await loadCrownMet();
       const next = crownRun(ladderRef.current, poolRef.current, met, CROWN_CHALLENGERS, championId);
-      if (!next) { setRunNote("Hold the crown needs at least two performers on your ladder for this filter."); return ""; }
+      if (!next) { setRunNote(`Hold the crown needs at least two ${N.many} on your ladder for this filter.`); return ""; }
       return beginRun(next);
     }
     const faces = kind.place ? newFaces(ladder, poolSet) : [];
@@ -6344,7 +6475,7 @@
     const poolKey = JSON.stringify(pool);
     const poolStarted = React.useRef(false);
     React.useEffect(() => {
-      if (!kind.place) return undefined;
+      if (!kind.who) return undefined;
       let current = true;
       const refetch = async (extra) => {
         poolRef.current = matchupPool(ladderRef.current, pool.base, extra);
@@ -6529,7 +6660,7 @@
         if (/^[1-9]$/.test(typed) && modes) {
           const item = modes.list[Number(typed) - 1];
           if (item && !item.hidden) action = () => modes.open(item.mode);
-        } else if ((typed === "w" || typed === "W") && kind.place) {
+        } else if ((typed === "w" || typed === "W") && kind.who) {
           action = () => modes.open("who");
         } else if ((typed === "l" || typed === "L") && showLadderRef.current && !panel) {
           action = () => showLadderRef.current();
@@ -6640,12 +6771,12 @@
       ]
       : [
         { mode: "picks", label: "🎲 Curator's picks", title: "Pairs Curator picks: the answers that would change your recommendations most." },
-        { mode: "place", label: "🧗 Climb", title: "Pick a performer and they climb your ladder: a few picks against the ones above (or below) find their rung." },
-        { mode: "crown", label: "👑 Hold the crown", title: "Your top performer takes on 10 dark horses they haven't met yet, the most dangerous last. Beat them and you take the crown." },
-        { mode: "bracket", label: "🏆 Tournament", title: "8, 16 or 32 performers knock each other out, neighbours on your ladder first, until one is left." },
+        { mode: "place", label: "🧗 Climb", title: `Pick a ${N.one} and they climb your ladder: a few picks against the ones above (or below) find their rung.` },
+        { mode: "crown", label: "👑 Hold the crown", title: `Your top ${N.one} takes on 10 dark horses they haven't met yet, the most dangerous last. Beat them and you take the crown.` },
+        { mode: "bracket", label: "🏆 Tournament", title: `8, 16 or 32 ${N.many} knock each other out, neighbours on your ladder first, until one is left.` },
         { mode: "quick", label: "⚡ Quick round", title: "60 seconds of quick picks. Answer fast and decisively to build a combo; every answer counts like any other." },
-        { mode: "faces", label: "✨ New faces", title: "A few picks each to place performers you haven't answered about yet.", count: faces.length, hidden: !faces.length },
-        { mode: "stash", label: "★ Check against Stash", title: "Performers far from their Stash rating or favourite on your ladder: a few picks each to find where they belong.", count: disagreements.length, hidden: !disagreements.length },
+        { mode: "faces", label: "✨ New faces", title: `A few picks each to place ${N.many} you haven't answered about yet.`, count: faces.length, hidden: !faces.length },
+        { mode: "stash", label: "★ Check against Stash", title: `${N.Many} far from their Stash rating or favourite on your ladder: a few picks each to find where they belong.`, count: disagreements.length, hidden: !disagreements.length },
       ];
     const modeChip = ({ mode, label, title, count = null }, index) => React.createElement("button", {
       key: mode, type: "button", className: `curator-matchup-mode is-${mode}${activeMode === mode ? " is-active" : ""}`,
@@ -6663,7 +6794,18 @@
       "div",
       { className: "curator-matchup-modes", role: "group", "aria-label": "Matchup modes" },
       modeList.map((item, index) => !item.hidden && modeChip(item, index)),
-      !isTags && React.createElement("button", {
+      kind.minScenes && React.createElement("button", {
+        key: "min", type: "button", className: "curator-matchup-mode is-who",
+        onClick: async () => {
+          const next = STUDIO_MIN_SCENES[(STUDIO_MIN_SCENES.indexOf(minScenes) + 1) % STUDIO_MIN_SCENES.length];
+          try { localStorage.setItem(STUDIO_MIN_SCENES_KEY, String(next)); } catch (_) { /* Storage may be unavailable. */ }
+          setMinScenes(next);
+          await settled();
+          topUp("replace");
+        },
+        title: "Only studios with at least this many scenes in your library come up. Click to change.",
+      }, "Studios with ", React.createElement("strong", null, `${minScenes}+ scenes`), " ▾"),
+      kind.who && React.createElement("button", {
         key: "who", type: "button", className: `curator-matchup-mode is-who${setup === "who" ? " is-active" : ""}${poolSet ? " is-narrowed" : ""}`,
         "aria-pressed": setup === "who", "aria-keyshortcuts": "W", onClick: () => openMode("who"), title: "Who comes up, in every mode (W)",
       }, "Who: ", React.createElement("strong", null, poolExtra === "loading" ? "…" : poolText), " ▾")
@@ -6715,7 +6857,7 @@
         return panel("👑 Hold the crown", "Your champion takes on dark horses they haven't met yet (favourites, high ratings, lots of scenes, barely ranked), the most dangerous last. Lose once and the challenger takes the crown.",
           React.createElement(React.Fragment, null,
             !crownMet && React.createElement("p", { className: "curator-mode-setup-lead" }, "Finding challengers…"),
-            crownMet && !preview && React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough performers on your ladder for ${poolText.toLowerCase()}.`),
+            crownMet && !preview && React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough ${N.many} on your ladder for ${poolText.toLowerCase()}.`),
             champion && React.createElement("div", { className: "curator-setup-crown" },
               performerButton(champion, `👑 #${rankOfId(champion.performer_id) + 1} on your ladder`, () => {}, " is-champion"),
               React.createElement("div", { className: "curator-setup-challengers" },
@@ -6745,7 +6887,7 @@
             className: `curator-setup-chip${bracketSetup[field] === option.value ? " is-active" : ""}`,
             onClick: () => setBracketSetup((current) => ({ ...current, [field]: option.value, seed: field === "draw" && option.value === "random" ? Date.now() % 100000 : current.seed })),
           }, option.label)));
-        return panel("🏆 Tournament", "Performers knock each other out, two at a time, until one is left. Round one pairs neighbours on your ladder, so every match is a close call, and winners meet the winner next to them. Pairs you've answered before are decided by that answer.",
+        return panel("🏆 Tournament", `${N.Many} knock each other out, two at a time, until one is left. Round one pairs neighbours on your ladder, so every match is a close call, and winners meet the winner next to them. Pairs you've answered before are decided by that answer.`,
           React.createElement(React.Fragment, null,
             React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Size"),
               choice("size", BRACKET_SIZES.map((size) => ({ value: size, label: `${size}` })))),
@@ -6755,14 +6897,14 @@
                 bracketSetup.draw === "random" && React.createElement("button", { type: "button", className: "curator-setup-chip", onClick: () => setBracketSetup((current) => ({ ...current, seed: current.seed + 7919 })) }, "🔀 Shuffle"))),
             entrants.length >= 2
               ? React.createElement("div", { className: "curator-setup-challengers" },
-                React.createElement("small", null, `${entrants.length} performers${poolSet ? ` (${poolText.toLowerCase()})` : ""}${decided ? ` · ${decided} ${decided === 1 ? "match" : "matches"} already decided by earlier answers` : ""}`),
+                React.createElement("small", null, `${entrants.length} ${N.many}${poolSet ? ` (${poolText.toLowerCase()})` : ""}${decided ? ` · ${decided} ${decided === 1 ? "match" : "matches"} already decided by earlier answers` : ""}`),
                 React.createElement("div", { className: "curator-setup-faces" },
                   entrants.map((id) => React.createElement("span", { key: id, title: `#${rankOfId(id) + 1} ${ladder[rankOfId(id)]?.name || ""}` }, React.createElement(MatchupPortrait, { performerId: id })))))
-              : React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough performers on your ladder for ${poolText.toLowerCase()}.`)),
-          entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants) }, `Start: ${entrants.length} performers`));
+              : React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough ${N.many} on your ladder for ${poolText.toLowerCase()}.`)),
+          entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants) }, `Start: ${entrants.length} ${N.many}`));
       }
       if (setup === "quick") {
-        return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : "pairs of performers you know: ones you've ranked, favourites, rated ones and your top performers"}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Can't judge one? Don't know (↑) passes without breaking it. Every answer counts like any other.`,
+        return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : `pairs of ${N.many} you know: ones you've ranked, favourites, rated ones and your top ${N.many}`}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Can't judge one? Don't know (↑) passes without breaking it. Every answer counts like any other.`,
           null,
           React.createElement(Button, { size: "sm", variant: "primary", onClick: startQuick }, "Start: 60 seconds"));
       }
@@ -6791,8 +6933,8 @@
         const start = setup === "faces" ? startNewFaces : checkDisagreements;
         return panel(setup === "faces" ? "✨ New faces" : "★ Check against Stash",
           setup === "faces"
-            ? "Performers you haven't answered about yet, most scenes in your library first. A few picks each find their place, one after another."
-            : "Performers whose place on your ladder is far from their Stash rating or favourite. A few picks each find where they belong.",
+            ? `${N.Many} you haven't answered about yet, most scenes in your library first. A few picks each find their place, one after another.`
+            : `${N.Many} whose place on your ladder is far from their Stash rating or favourite. A few picks each find where they belong.`,
           list.length
             ? React.createElement("div", { className: "curator-setup-grid" },
               list.map((rung) => performerButton(rung,
@@ -6811,7 +6953,7 @@
         const count = poolSet ? poolSet.size : ladder.length;
         return panel("Who comes up", "In every mode, and in Curator's own pairs. All of these must match.",
           React.createElement(React.Fragment, null,
-            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": "Performers" },
+            React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": `${N.Many}` },
               MATCHUP_POOLS.map((option) => React.createElement("button", {
                 key: option.value, type: "button", role: "radio", "aria-checked": pool.base === option.value,
                 className: `curator-setup-chip${pool.base === option.value ? " is-active" : ""}`, onClick: () => choosePool({ base: option.value }),
@@ -6825,7 +6967,7 @@
             picked("sceneTag", "In scenes tagged", STASH_PICKERS.tag),
             picked("studio", "In scenes from", STASH_PICKERS.studio),
             React.createElement("p", { className: "curator-mode-setup-lead", role: "status" },
-              poolExtra === "loading" ? "Looking them up in Stash…" : `${count} of the ${ladder.length} performers on your ladder match.`)),
+              poolExtra === "loading" ? "Looking them up in Stash…" : `${count} of the ${ladder.length} ${N.many} on your ladder match.`)),
           React.createElement(React.Fragment, null,
             (pool.base !== "all" || matchupPoolNarrowed(pool)) && React.createElement(Button, { size: "sm", variant: "link", onClick: () => choosePool(MATCHUP_POOL_ALL) }, "Everyone"),
             React.createElement(Button, { size: "sm", variant: "primary", onClick: () => setSetup(null) }, "Done")));
@@ -6841,7 +6983,7 @@
     };
     return React.createElement(
       "div",
-      { className: `curator-tag-questions curator-matchups${kind === MATCHUP_KINDS.tags ? " is-tags" : ""}`, ref: rootRef },
+      { className: `curator-tag-questions curator-matchups${kind === MATCHUP_KINDS.tags ? " is-tags" : ""}${kind.ladder === "studio" ? " is-studios" : ""}`, ref: rootRef },
       error && React.createElement("div", { className: "alert alert-warning curator-matchup-error", role: "status" }, `${error} Trying again shortly.`),
       !error && items.length === 0 && !run && !celebration && !setup && React.createElement("div", { className: "alert alert-info" },
         poolSet ? `No matchups for ${poolText.toLowerCase()} right now. Try another mode, or widen Who.`
@@ -8687,6 +8829,7 @@
       questions: () => React.createElement(TagQuestionsSection, { onShowAllTags: () => onSelectSection("sentiment") }),
       performers: () => React.createElement(Matchups, { kind: MATCHUP_KINDS.performers }),
       "tag-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.tags }),
+      "studio-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.studios }),
       same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),

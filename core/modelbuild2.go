@@ -292,28 +292,6 @@ func performerPrior(favorite bool, rating float64, hasRating bool) modelPrior {
 	return prior
 }
 
-// studioPriors mirrors _studio_priors.
-func studioPriors(db dbx) (map[string]modelPrior, error) {
-	rows, err := db.Query(`SELECT studio_id FROM source_studio WHERE favorite=1`)
-	if err != nil {
-		return nil, err
-	}
-	result := map[string]modelPrior{}
-	for rows.Next() {
-		var studioID string
-		if err := rows.Scan(&studioID); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		result[studioID] = modelPrior{0.04, 0.70}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
 // studioNames mirrors the studio_names map builder.py builds inline in
 // build_scores: studio_id -> display name, used to name Stretch's studio
 // candidates.
@@ -1216,7 +1194,7 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}
-	studioPriors, err := studioPriors(db)
+	studioPriors, err := studioPriors(db, studioLearned(sceneFeatures, affinities))
 	if err != nil {
 		return nil, jvNull(), nil, err
 	}

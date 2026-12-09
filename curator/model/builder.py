@@ -1195,6 +1195,18 @@ class PreferenceModelBuilder:
         ]
         if matchups:
             document["performer_matchups"] = matchups
+        # Studio matchup answers feed _studio_priors the same way.
+        studio_matchups = [
+            tuple(row)
+            for row in self.connection.execute(
+                """
+                SELECT matchup_id, left_studio_id, right_studio_id, outcome
+                FROM studio_matchup ORDER BY matchup_id
+                """
+            )
+        ]
+        if studio_matchups:
+            document["studio_matchups"] = studio_matchups
         tag_matchups = self._tag_matchup_model_input()
         if tag_matchups is not None:
             document["tag_matchups"] = tag_matchups
@@ -1911,7 +1923,15 @@ class PreferenceModelBuilder:
                 ).items()
             }
         )
-        studio_priors = self._studio_priors()
+        studio_priors = self._studio_priors(
+            {
+                feature.name.removeprefix("studio:"): affinities[feature.feature_id].affinity
+                * affinities[feature.feature_id].confidence
+                for features in scene_features.values()
+                for feature in features
+                if feature.family == "studio" and feature.feature_id in affinities
+            }
+        )
         studio_names = {
             str(row["studio_id"]): str(row["name"] or "")
             for row in self.connection.execute("SELECT studio_id, name FROM source_studio")
@@ -2518,13 +2538,50 @@ class PreferenceModelBuilder:
             )
         ]
 
-    def _studio_priors(self) -> dict[str, _Prior]:
-        return {
-            str(row["studio_id"]): _Prior(self.config.model.studio_favorite_prior, 0.70)
+    def _studio_matchup_answers(self) -> list[tuple[str, str, float]]:
+        """(left, right, left score) per studio answer, in the order given."""
+        left_score = {"left": 1.0, "right": 0.0, "tie": 0.5}
+        return [
+            (str(row[0]), str(row[1]), left_score[row[2]])
             for row in self.connection.execute(
-                "SELECT studio_id FROM source_studio WHERE favorite=1"
+                "SELECT left_studio_id, right_studio_id, outcome"
+                " FROM studio_matchup ORDER BY matchup_id"
             )
+        ]
+
+    def _studio_priors(self, learned: Mapping[str, float] | None = None) -> dict[str, _Prior]:
+        """A Stash favourite, plus studio matchup offsets fitted on top of it
+        and the learned studio values (affinity x confidence)."""
+        answers = self._studio_matchup_answers()
+        result: dict[str, _Prior] = {}
+        known: set[str] = set()
+        for row in self.connection.execute("SELECT studio_id, favorite FROM source_studio"):
+            known.add(str(row["studio_id"]))
+            if row["favorite"]:
+                result[str(row["studio_id"])] = _Prior(
+                    self.config.model.studio_favorite_prior, 0.70
+                )
+        if not answers:
+            return result
+        counts: dict[str, float] = {}
+        for left, right, _ in answers:
+            counts[left] = counts.get(left, 0.0) + 1
+            counts[right] = counts.get(right, 0.0) + 1
+        learned = learned or {}
+        anchors = {
+            studio: learned.get(studio, 0.0) + (result[studio].value if studio in result else 0.0)
+            for studio in counts
         }
+        offsets = _matchup_offsets(answers, anchors)
+        for studio in sorted(counts):
+            if studio not in known:
+                continue
+            base = result.get(studio, _Prior(0.0, 0.0))
+            result[studio] = _Prior(
+                base.value + offsets[studio],
+                max(base.confidence, _matchup_confidence(counts[studio])),
+            )
+        return result
 
     @staticmethod
     def _asymmetric(values: list[float]) -> float:

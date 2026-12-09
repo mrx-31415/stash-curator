@@ -300,6 +300,14 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opRecordRatingWrites(pluginDir, payload)
 	case "clear_rating_writes":
 		return opClearRatingWrites(pluginDir, payload)
+	case "get_studio_matchups":
+		return opGetStudioMatchups(pluginDir, payload)
+	case "submit_studio_matchup":
+		return opSubmitStudioMatchup(pluginDir, payload)
+	case "undo_studio_matchup":
+		return opUndoStudioMatchup(pluginDir, payload)
+	case "list_studio_matchups":
+		return opListStudioMatchups(pluginDir, payload)
 	case "get_tag_matchups":
 		return opGetTagMatchups(pluginDir, payload)
 	case "submit_tag_matchup":
