@@ -10165,3 +10165,9 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 @media (prefers-reduced-motion: reduce) {
   .curator-quick-gain, .curator-quick-callout { animation: none; opacity: 0; }
 }
+
+/* Studio logos are wide: show them whole on a dark plate (as Stash does) instead of
+   cropping them to a portrait. */
+.curator-ladder-portrait.is-logo { background: #262e39; }
+.curator-ladder-portrait.is-logo img { object-fit: contain; object-position: center; padding: 2px; }
+.curator-matchups.is-studios .curator-matchup-pick-face { object-fit: contain; object-position: center; background: #262e39; padding: 2px; }

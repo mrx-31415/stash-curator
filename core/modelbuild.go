@@ -749,6 +749,29 @@ FROM performer_matchup ORDER BY matchup_id`)
 	if len(matchups.arr) > 0 {
 		doc.set("performer_matchups", matchups)
 	}
+	// Studio matchup answers feed studioPriors the same way.
+	studioMatchups := jvArr()
+	rows, err = db.Query(`SELECT matchup_id, left_studio_id, right_studio_id, outcome
+FROM studio_matchup ORDER BY matchup_id`)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var id int64
+		var left, right, outcome string
+		if err := rows.Scan(&id, &left, &right, &outcome); err != nil {
+			rows.Close()
+			return "", err
+		}
+		studioMatchups.arr = append(studioMatchups.arr, jvArr(jvInt(id), jvStr(left), jvStr(right), jvStr(outcome)))
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(studioMatchups.arr) > 0 {
+		doc.set("studio_matchups", studioMatchups)
+	}
 	tagMatchups, err := tagMatchupModelInput(db)
 	if err != nil {
 		return "", err
