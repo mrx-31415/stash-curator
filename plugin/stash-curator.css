@@ -10171,3 +10171,166 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-ladder-portrait.is-logo { background: #262e39; }
 .curator-ladder-portrait.is-logo img { object-fit: contain; object-position: center; padding: 2px; }
 .curator-matchups.is-studios .curator-matchup-pick-face { object-fit: contain; object-position: center; background: #262e39; padding: 2px; }
+
+/* Insights → Taste map. The map is a night chart in both themes: dots and
+   glows need a dark sea to read, so its colours are set, not themed. */
+.curator-tastemap {
+  display: grid;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.curator-tastemap > .curator-insight-hint {
+  margin: 0;
+  scroll-margin-top: 4rem;
+}
+
+.curator-tastemap-stage {
+  background: #0b0f15;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--curator-radius-lg);
+  height: min(72vh, 760px);
+  min-height: 22rem;
+  overflow: hidden;
+  position: relative;
+}
+
+.curator-tastemap-canvas {
+  cursor: grab;
+  display: block;
+  height: 100%;
+  touch-action: none;
+  width: 100%;
+}
+
+.curator-tastemap-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.curator-tastemap-tip {
+  background: rgba(15, 19, 25, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--curator-radius);
+  color: #e8ecf2;
+  font-size: 0.8rem;
+  max-width: 16rem;
+  padding: 0.3rem 0.55rem;
+  pointer-events: none;
+  position: absolute;
+}
+
+.curator-tastemap-legend {
+  align-items: center;
+  bottom: 0.6rem;
+  color: #a3adbd;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  gap: 0.4rem 1rem;
+  left: 0.8rem;
+  pointer-events: none;
+  position: absolute;
+  right: 0.8rem;
+}
+
+.curator-tastemap-legend .btn {
+  margin-left: auto;
+  pointer-events: auto;
+}
+
+.curator-tastemap-light {
+  background: radial-gradient(circle, #ffd68c 0%, rgba(255, 186, 96, 0.4) 45%, transparent 70%);
+  display: inline-block;
+  height: 0.9rem;
+  margin-right: 0.25rem;
+  vertical-align: -0.2rem;
+  width: 0.9rem;
+}
+
+.curator-tastemap-island {
+  border-left: 4px solid var(--island);
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+
+.curator-tastemap-island-head {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.curator-tastemap-island-head h3 {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.curator-tastemap-island .curator-insight-hint {
+  margin: 0;
+}
+
+.curator-tastemap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.curator-tastemap-tags span {
+  background: var(--curator-surface-subtle, rgba(255, 255, 255, 0.06));
+  border-radius: 999px;
+  font-size: 0.8rem;
+  padding: 0.05rem 0.55rem;
+}
+
+.curator-tastemap-scenes {
+  width: 100%;
+}
+
+.curator-tastemap-scenes h4 {
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+  margin: 0.4rem 0 0.5rem;
+  opacity: 0.75;
+  text-transform: uppercase;
+}
+
+.curator-tastemap-areas {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.curator-tastemap-area {
+  background: transparent;
+  border: 1px solid transparent;
+  border-left: 3px solid var(--island);
+  border-radius: var(--curator-radius);
+  color: inherit;
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  width: 100%;
+}
+
+.curator-tastemap-area:hover,
+.curator-tastemap-area:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+  border-left-color: var(--island);
+}
+
+.curator-tastemap-area small {
+  opacity: 0.7;
+}
+
+@media (max-width: 576px) {
+  .curator-tastemap-stage {
+    height: 62vh;
+  }
+
+  .curator-tastemap-legend-hint {
+    display: none;
+  }
+}

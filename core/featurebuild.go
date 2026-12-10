@@ -1332,7 +1332,25 @@ func featureID(featureVersion, entityType, family, name string) string {
 // version plus whether the published feature was reused, recording the
 // feature_* stage timings, spans, and per-stage memory into rec (mirroring
 // FeatureBuilder.build's lookup/build/publish/total keys).
+// featureBuild builds (or reuses) the feature artifact, then refreshes the
+// taste map islands, which follow the same library data. Islands are
+// rebuilt only when tags, studios or descriptions changed, and a failure
+// there never blocks the build.
 func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
+	version, reused, err := featureBuildArtifacts(db, nowMs, ignoredTags, rec, progress)
+	if err != nil {
+		return version, reused, err
+	}
+	if err := rec.stage("", "model.taste_islands", func() error {
+		_, err := refreshTasteIslands(db, nowMs)
+		return err
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "taste islands skipped: %v\n", err)
+	}
+	return version, reused, nil
+}
+
+func featureBuildArtifacts(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
 	started := time.Now()
 	sourceFingerprint, err := featureSourceFingerprint(db)
 	if err != nil {
