@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"math/rand"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -204,5 +206,66 @@ func TestTasteIslandsHonourIgnoredTags(t *testing.T) {
 				t.Fatalf("scene %s kept ignored tag %s", in.sceneIDs[k], tag)
 			}
 		}
+	}
+}
+
+func TestIslandNamesDifferBeyondWordOrder(t *testing.T) {
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}}
+	keep := []string{"m", "o", "w", "x", "y"}
+	for _, t := range keep {
+		in.category[t] = "Themes"
+	}
+	in.tagName["m"], in.tagName["o"], in.tagName["w"], in.tagName["x"], in.tagName["y"] = "Massage", "Oil", "Wet", "Office", "Nurse"
+	var tagsets [][]int32
+	var labels []int
+	add := func(n, label int, tags ...int32) {
+		for k := 0; k < n; k++ {
+			tagsets = append(tagsets, tags)
+			labels = append(labels, label)
+		}
+	}
+	// Massage leads one island and oil the other, so plain names would be
+	// the same two words in a different order.
+	add(10, 0, 0, 1)
+	add(10, 0, 0)
+	add(10, 1, 1, 0)
+	add(10, 1, 1, 2)
+	add(30, 2, 3, 4, 2)
+	add(10, 2, 3, 4)
+	out := nameIslands(in, keep, tagsets, labels)
+	words := func(name string) string {
+		parts := strings.Split(name, " & ")
+		sort.Strings(parts)
+		return strings.Join(parts, " & ")
+	}
+	if words(out[0].name) == words(out[1].name) {
+		t.Fatalf("islands named %q and %q", out[0].name, out[1].name)
+	}
+}
+
+func TestIslandsWithTheSameTopTagsGetTheirOwnNames(t *testing.T) {
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}}
+	keep := []string{"m", "o", "a", "b", "x", "y"}
+	for k, t := range keep {
+		in.category[t] = "Themes"
+		in.tagName[t] = []string{"Massage", "Oil", "Couple", "Threesome", "Office", "Nurse"}[k]
+	}
+	var tagsets [][]int32
+	var labels []int
+	add := func(n, label int, tags ...int32) {
+		for k := 0; k < n; k++ {
+			tagsets = append(tagsets, tags)
+			labels = append(labels, label)
+		}
+	}
+	// Two islands alike in their main tags, told apart only by a minor one.
+	add(17, 0, 0, 1)
+	add(3, 0, 0, 1, 2)
+	add(17, 1, 0, 1)
+	add(3, 1, 0, 1, 3)
+	add(40, 2, 4, 5)
+	out := nameIslands(in, keep, tagsets, labels)
+	if out[0].name == out[1].name {
+		t.Fatalf("both islands named %q", out[0].name)
 	}
 }

@@ -30,7 +30,7 @@ import (
 
 // tasteIslandVersion is part of the input fingerprint: bump it when the
 // algorithm or its settings change so the next model update rebuilds islands.
-const tasteIslandVersion = 6
+const tasteIslandVersion = 8
 
 const (
 	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
@@ -76,6 +76,17 @@ const (
 var islandLeaveOutCategories = map[string]bool{
 	"Acts": true, "Finishers": true, "Shot Type": true, "Surfaces": true, "Misc": true,
 }
+
+// Activities and settings StashDB files under Acts: they say what a scene is
+// about (a massage, a striptease, a yoga class), so they count as themes.
+var islandThemeActs = map[string]bool{
+	"Massage": true, "Nuru Massage": true, "Nuru": true, "Striptease": true, "Twerking": true,
+	"Bondage": true, "Washing": true, "Yoga": true, "Cleaning": true, "Dancing": true,
+}
+
+// Clothing says less about what a scene is about than its setting or story:
+// a massage in leggings is a massage. Clothing tags count at this weight.
+var islandClothingWeight float32 = 0.6
 
 // Name order: what a scene is about leads; how it looks follows.
 var islandNameLate = map[string]bool{"Clothing": true, "Orientation": true, "Age Group": true}
@@ -247,6 +258,9 @@ func (in *islandInput) categoryOf(tagID string) string {
 }
 
 func (in *islandInput) leftOut(tagID string) bool {
+	if islandThemeActs[in.tagName[tagID]] {
+		return false
+	}
 	out := func(t string) bool {
 		return islandLeaveOutCategories[in.category[t]] || islandLeaveOutCategories[in.tagName[t]]
 	}
@@ -282,7 +296,20 @@ func normalizeDense(v []float32) {
 	}
 }
 
-func buildTasteIslands(in *islandInput, threads int) *islandResult {
+// islandVectors are the scene theme vectors the islands are built from: per
+// placed scene (index into the input) its unit vector over the kept tags.
+type islandVectors struct {
+	placed  []int
+	tagsets [][]int32
+	keep    []string
+	d       int
+	X       []float32
+}
+
+// sceneThemeVectors describes each scene by its descriptive tags, with
+// related-tag credit and studio and description hints. Nil when nothing is
+// tagged.
+func sceneThemeVectors(in *islandInput, threads int) *islandVectors {
 	n0 := len(in.sceneIDs)
 	count := map[string]int{}
 	for _, ts := range in.tags {
@@ -304,6 +331,9 @@ func buildTasteIslands(in *islandInput, threads int) *islandResult {
 	for j, t := range keep {
 		col[t] = int32(j)
 		idf[j] = float32(math.Log(float64(n0) / float64(count[t])))
+		if in.categoryOf(t) == "Clothing" {
+			idf[j] *= islandClothingWeight
+		}
 	}
 	studioScenes := map[string]int{}
 	for _, s := range in.studios {
@@ -328,7 +358,7 @@ func buildTasteIslands(in *islandInput, threads int) *islandResult {
 	}
 	n := len(placed)
 	if n == 0 || d == 0 {
-		return &islandResult{}
+		return nil
 	}
 	// Tag vectors: rarity-weighted, unit length.
 	xt := make([]islandRow, n)
@@ -437,6 +467,16 @@ func buildTasteIslands(in *islandInput, threads int) *islandResult {
 		}
 		normalizeDense(v)
 	}
+	return &islandVectors{placed: placed, tagsets: tagsets, keep: keep, d: d, X: X}
+}
+
+func buildTasteIslands(in *islandInput, threads int) *islandResult {
+	vs := sceneThemeVectors(in, threads)
+	if vs == nil {
+		return &islandResult{}
+	}
+	placed, tagsets, keep, d, X := vs.placed, vs.tagsets, vs.keep, vs.d, vs.X
+	n := len(placed)
 	var rich, thin []int
 	for k, ts := range tagsets {
 		if len(ts) >= islandRichTags {
@@ -907,18 +947,74 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		info.name = name(tags, 2)
 		out[c] = info
 	}
-	used := map[string]int{}
-	for _, info := range out {
-		used[info.name]++
+	// Names alike in any word order ("Oil & Massage", "Massage & Oil") count
+	// as the same name.
+	key := func(name string) string {
+		parts := strings.Split(name, " & ")
+		sort.Strings(parts)
+		return strings.Join(parts, " & ")
 	}
-	for c := range out {
-		if used[out[c].name] > 1 {
+	// Clashing names take more words until they differ.
+	for words := 3; words <= islandNameTags; words++ {
+		used := map[string]int{}
+		for _, info := range out {
+			used[key(info.name)]++
+		}
+		clash := false
+		for c := range out {
+			if used[key(out[c].name)] > 1 {
+				clash = true
+				var tags []int
+				for _, t := range out[c].tagIDs {
+					tags = append(tags, col[t])
+				}
+				out[c].name = name(tags, words)
+			}
+		}
+		if !clash {
+			break
+		}
+	}
+	// Islands with the same top tags: each adds the tag that sets it apart
+	// most from its namesakes.
+	same := map[string][]int{}
+	for c, info := range out {
+		same[key(info.name)] = append(same[key(info.name)], c)
+	}
+	for _, group := range same {
+		if len(group) < 2 {
+			continue
+		}
+		base := map[int]string{}
+		for _, c := range group {
 			var tags []int
 			for _, t := range out[c].tagIDs {
 				tags = append(tags, col[t])
 			}
-			out[c].name = name(tags, 3)
+			base[c] = name(tags, 2)
 		}
+		for _, c := range group {
+			best, bestGap := -1, 0.0
+			for j := 0; j < d; j++ {
+				if islandIDF[j] == 0 || share[c][j] < islandNameLoose {
+					continue
+				}
+				gap := share[c][j]
+				for _, o := range group {
+					if o != c {
+						gap = math.Min(gap, share[c][j]-share[o][j])
+					}
+				}
+				if gap > bestGap || (gap == bestGap && best >= 0 && keep[j] < keep[best]) {
+					best, bestGap = j, gap
+				}
+			}
+			if best >= 0 {
+				out[c].name = base[c] + " & " + clean(in.tagName[keep[best]])
+			}
+		}
+	}
+	for c := range out {
 		if out[c].name == "" {
 			out[c].name = fmt.Sprintf("Island %d", c+1)
 		}
@@ -942,6 +1038,10 @@ func refreshTasteIslands(db dbx, nowMs int64) (bool, error) {
 	if err != nil || in == nil {
 		return false, err
 	}
+	return refreshTasteIslandsFrom(db, in, nowMs)
+}
+
+func refreshTasteIslandsFrom(db dbx, in *islandInput, nowMs int64) (bool, error) {
 	stored, err := storedIslandFingerprint(db)
 	if err != nil || stored == in.fingerprint {
 		return false, err

@@ -1333,19 +1333,33 @@ func featureID(featureVersion, entityType, family, name string) string {
 // feature_* stage timings, spans, and per-stage memory into rec (mirroring
 // FeatureBuilder.build's lookup/build/publish/total keys).
 // featureBuild builds (or reuses) the feature artifact, then refreshes the
-// taste map islands, which follow the same library data. Islands are
-// rebuilt only when tags, studios or descriptions changed, and a failure
-// there never blocks the build.
+// taste map islands and the performer map, which follow the same library
+// data. Each is rebuilt only when its input changed, and a failure there
+// never blocks the build.
 func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
 	version, reused, err := featureBuildArtifacts(db, nowMs, ignoredTags, rec, progress)
 	if err != nil {
 		return version, reused, err
 	}
+	// Both maps read the same library input; load it once.
+	var in *islandInput
 	if err := rec.stage("", "model.taste_islands", func() error {
-		_, err := refreshTasteIslands(db, nowMs)
+		var err error
+		if in, err = loadIslandInput(db); err != nil || in == nil {
+			return err
+		}
+		_, err = refreshTasteIslandsFrom(db, in, nowMs)
 		return err
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "taste islands skipped: %v\n", err)
+	}
+	if in != nil {
+		if err := rec.stage("", "model.performer_map", func() error {
+			_, err := refreshPerformerMap(db, in, nowMs)
+			return err
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "performer map skipped: %v\n", err)
+		}
 	}
 	return version, reused, nil
 }

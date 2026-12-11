@@ -111,34 +111,14 @@ func islandKNN(dense []float32, sp []islandRow, m, d, K, threads int) ([]int32, 
 // resolution cuts a small library into crumbs, so both shrink with the
 // square root of the library below that size.
 func islandLouvain(nbr []int32, sim []float32, m, K, G int) []int {
-	type key struct{ a, b int32 }
-	weights := map[key]float64{}
-	for i := 0; i < m; i++ {
-		for k := 0; k < G; k++ {
-			j, w := nbr[i*K+k], sim[i*K+k]
-			if w <= 0 || j == math.MaxInt32 {
-				continue
-			}
-			a, b := int32(i), j
-			if a > b {
-				a, b = b, a
-			}
-			weights[key{a, b}] += float64(w)
-		}
-	}
-	edges := make([]louvainEdge, 0, len(weights))
-	for k, w := range weights {
-		edges = append(edges, louvainEdge{int(k.a), int(k.b), w})
-	}
-	sort.Slice(edges, func(x, y int) bool {
-		if edges[x].a != edges[y].a {
-			return edges[x].a < edges[y].a
-		}
-		return edges[x].b < edges[y].b
-	})
+	edges := islandGraph(nbr, sim, m, K, G)
 	scale := math.Min(1, math.Sqrt(float64(m)/islandTunedScenes))
-	comm := louvain(m, edges, math.Max(islandResolutionFloor, islandResolution*scale), rand.New(rand.NewSource(7)))
-	return rankIslands(comm, islandMinSizeFor(m))
+	return islandCommunities(edges, m, math.Max(islandResolutionFloor, islandResolution*scale), islandMinSizeFor(m))
+}
+
+func islandCommunities(edges []louvainEdge, m int, resolution float64, minSize int) []int {
+	comm := louvain(m, edges, resolution, rand.New(rand.NewSource(7)))
+	return rankIslands(comm, minSize)
 }
 
 func islandMinSizeFor(m int) int {
@@ -894,4 +874,36 @@ func (f *bhFlat) repulse(xi, yi, theta2 float32) (fx, fy, z float32) {
 		}
 	}
 	return
+}
+
+// islandGraph is the nearest-neighbour graph Louvain runs on: each row's G
+// closest neighbours with positive similarity, both directions summed, in a
+// fixed order.
+func islandGraph(nbr []int32, sim []float32, m, K, G int) []louvainEdge {
+	type key struct{ a, b int32 }
+	weights := map[key]float64{}
+	for i := 0; i < m; i++ {
+		for k := 0; k < G; k++ {
+			j, w := nbr[i*K+k], sim[i*K+k]
+			if w <= 0 || j == math.MaxInt32 {
+				continue
+			}
+			a, b := int32(i), j
+			if a > b {
+				a, b = b, a
+			}
+			weights[key{a, b}] += float64(w)
+		}
+	}
+	edges := make([]louvainEdge, 0, len(weights))
+	for k, w := range weights {
+		edges = append(edges, louvainEdge{int(k.a), int(k.b), w})
+	}
+	sort.Slice(edges, func(x, y int) bool {
+		if edges[x].a != edges[y].a {
+			return edges[x].a < edges[y].a
+		}
+		return edges[x].b < edges[y].b
+	})
+	return edges
 }
