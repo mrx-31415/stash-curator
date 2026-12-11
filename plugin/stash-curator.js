@@ -290,6 +290,20 @@
       description: "What your curation added up to, and what the model build moved.",
     },
   ];
+  const INSIGHTS_SECTIONS = [
+    {
+      value: "summary",
+      label: "Your taste",
+      icon: faLightbulb,
+      description: "What you watch most, how it has shifted, and what you came back to.",
+    },
+    {
+      value: "map",
+      label: "Taste map",
+      icon: faCompass,
+      description: "Your library as islands of alike scenes. The lights are the scenes you've watched.",
+    },
+  ];
   const TOP_NAV_ITEMS = [
     RECOMMENDATIONS_NAV_ITEM,
     FIND_NAV_ITEM,
@@ -8571,8 +8585,517 @@
     );
   }
 
-  function InsightsPanel({ onOpenSentiment }) {
-    return React.createElement(TasteSummary, { onOpenSentiment });
+  function InsightsPanel({ section, onSelectSection, onOpenSentiment }) {
+    const active = INSIGHTS_SECTIONS.find((item) => item.value === section) || INSIGHTS_SECTIONS[0];
+    return React.createElement(
+      "div",
+      { className: "curator-insights-panel" },
+      React.createElement(
+        "div",
+        { className: "curator-curate-switcher", role: "tablist", "aria-label": "Insights sections" },
+        INSIGHTS_SECTIONS.map((item) => React.createElement(
+          "button",
+          {
+            key: item.value,
+            type: "button",
+            className: "curator-lane-card",
+            style: { "--lc": "var(--curator-hue-curate)" },
+            "aria-pressed": item.value === active.value,
+            "aria-label": item.label,
+            onClick: () => onSelectSection(item.value),
+            title: item.description,
+          },
+          React.createElement("span", { className: "curator-lane-card-icon" }, React.createElement(FontAwesomeIcon, { icon: item.icon })),
+          React.createElement("span", { className: "curator-lane-card-name" }, item.label),
+          React.createElement("span", { className: "curator-lane-card-desc" }, item.description)
+        ))
+      ),
+      active.value === "map" ? React.createElement(TasteMap) : React.createElement(TasteSummary, { onOpenSentiment })
+    );
+  }
+
+  // Insights → Taste map (get_taste_map). Every scene is a dot placed so alike
+  // scenes sit together; islands are groups of alike scenes, coloured and
+  // named by their most telling tags; the scenes you've watched glow.
+  // Islands are rebuilt with model updates when the library changes; plays
+  // are read live.
+  const TASTE_MAP_HUES = [205, 28, 145, 282, 52, 340, 178, 248, 95, 8, 312, 225];
+  const TASTE_MAP_SEA = "#0b0f15";
+
+  // Each island takes the hue furthest from those of its nearest coloured
+  // neighbours, biggest islands first, so neighbours never blur together.
+  function tasteMapHues(islands) {
+    const hue = new Map();
+    const done = [];
+    for (const island of [...islands].sort((a, b) => b.scene_count - a.scene_count)) {
+      const near = done
+        .map((other) => ({ other, d: Math.hypot(other.cx - island.cx, other.cy - island.cy) }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 5);
+      const gap = (h) => Math.min(180, ...near.map(({ other }) => {
+        const d = Math.abs(hue.get(other.id) - h) % 360;
+        return Math.min(d, 360 - d);
+      }));
+      hue.set(island.id, TASTE_MAP_HUES.reduce((best, h) => (gap(h) > gap(best) ? h : best), TASTE_MAP_HUES[0]));
+      done.push(island);
+    }
+    return hue;
+  }
+
+  // Yellows and greens read brighter than blues at the same lightness; a
+  // small per-hue correction keeps the islands equally strong.
+  function tasteMapColour(hue, alpha, light = 60) {
+    const boost = hue >= 40 && hue <= 160 ? -6 : hue >= 200 && hue <= 300 ? 6 : 0;
+    return `hsla(${hue}, 72%, ${light + boost}%, ${alpha})`;
+  }
+
+  function TasteMapCanvas({ data, hues, selected, onSelect }) {
+    const canvasRef = React.useRef(null);
+    const tipRef = React.useRef(null);
+    const api = React.useRef(null);
+    const onSelectRef = React.useRef(onSelect);
+    onSelectRef.current = onSelect;
+    React.useEffect(() => {
+      const canvas = canvasRef.current;
+      const tip = tipRef.current;
+      if (!canvas) return undefined;
+      const ctx = canvas.getContext("2d");
+      const scenes = data.scenes;
+      const n = scenes.id.length;
+      const xs = Float64Array.from(scenes.x);
+      const ys = Float64Array.from(scenes.y);
+      const isl = Int32Array.from(scenes.island);
+      const lit = Uint8Array.from(scenes.watched);
+      const islands = new Map(data.islands.map((island) => [island.id, island]));
+      // Framed on the islands' middle 98%: open-sea scenes can sit far out.
+      const landX = [];
+      const landY = [];
+      for (let i = 0; i < n; i += 1) if (isl[i] >= 0) { landX.push(xs[i]); landY.push(ys[i]); }
+      const pct = (values, q) => {
+        if (!values.length) return 0;
+        const sorted = Float64Array.from(values).sort();
+        return sorted[Math.floor(q * (sorted.length - 1))];
+      };
+      const box = { x0: pct(landX, 0.01), x1: pct(landX, 0.99), y0: pct(landY, 0.01), y1: pct(landY, 0.99) };
+      const midX = (box.x0 + box.x1) / 2;
+      const midY = (box.y0 + box.y1) / 2;
+      let W = 0;
+      let H = 0;
+      let scale = 1;
+      let zoom = 1;
+      let panX = 0;
+      let panY = 0;
+      let hover = -1;
+      let sel = null;
+      // Map units -> screen, keeping the map's shape.
+      const fit = () => {
+        const rect = canvas.getBoundingClientRect();
+        W = rect.width;
+        H = rect.height;
+        scale = Math.min((W - 48) / Math.max(1e-6, box.x1 - box.x0), (H - 48) / Math.max(1e-6, box.y1 - box.y0));
+      };
+      const sx = (x) => ((x - midX) * scale) * zoom + W / 2 + panX;
+      const sy = (y) => ((y - midY) * scale) * zoom + H / 2 + panY;
+      // Land and lights are drawn once into an off-screen image per view;
+      // while panning or pinching only that image moves, then it is redrawn
+      // sharp once the gesture settles. Labels and the hover ring draw live.
+      const cache = document.createElement("canvas");
+      const cctx = cache.getContext("2d");
+      let cacheView = null;
+      let frame = 0;
+      let settleTimer = 0;
+      const glow = (() => {
+        const sprite = document.createElement("canvas");
+        sprite.width = sprite.height = 64;
+        const g = sprite.getContext("2d");
+        const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        r.addColorStop(0, "rgba(255, 214, 140, 1)");
+        r.addColorStop(0.3, "rgba(255, 186, 96, 0.42)");
+        r.addColorStop(1, "rgba(255, 170, 80, 0)");
+        g.fillStyle = r;
+        g.fillRect(0, 0, 64, 64);
+        return sprite;
+      })();
+      function renderCache() {
+        fit();
+        const dpr = window.devicePixelRatio || 1;
+        cache.width = Math.max(1, Math.round(W * dpr));
+        cache.height = Math.max(1, Math.round(H * dpr));
+        cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        cctx.fillStyle = TASTE_MAP_SEA;
+        cctx.fillRect(0, 0, W, H);
+        const r = Math.min(3.4, 1 + zoom * 0.35) + 0.5;
+        const dim = sel !== null;
+        for (let i = 0; i < n; i += 1) {
+          if (lit[i]) continue;
+          const x = sx(xs[i]);
+          const y = sy(ys[i]);
+          if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+          const hue = hues.get(isl[i]);
+          cctx.fillStyle = hue === undefined
+            ? `rgba(130, 148, 180, ${dim ? 0.06 : 0.16})`
+            : dim && isl[i] !== sel ? tasteMapColour(hue, 0.07, 50) : tasteMapColour(hue, isl[i] === sel ? 0.9 : 0.58);
+          cctx.fillRect(x - r / 2, y - r / 2, r, r);
+        }
+        cctx.globalCompositeOperation = "lighter";
+        const R = 4 + zoom * 1.5;
+        for (let i = 0; i < n; i += 1) {
+          if (!lit[i]) continue;
+          const x = sx(xs[i]);
+          const y = sy(ys[i]);
+          if (x < -R || y < -R || x > W + R || y > H + R) continue;
+          cctx.globalAlpha = dim && isl[i] !== sel ? 0.1 : 0.42;
+          cctx.drawImage(glow, x - R, y - R, R * 2, R * 2);
+        }
+        cctx.globalAlpha = 1;
+        cctx.globalCompositeOperation = "source-over";
+        cacheView = { zoom, panX, panY, W, H };
+      }
+      const draw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(paint); };
+      const settle = () => { clearTimeout(settleTimer); settleTimer = setTimeout(() => { renderCache(); draw(); }, 120); };
+      function paint() {
+        const rect = canvas.getBoundingClientRect();
+        if (!cacheView || rect.width !== cacheView.W || rect.height !== cacheView.H) renderCache();
+        const dpr = window.devicePixelRatio || 1;
+        if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = TASTE_MAP_SEA;
+        ctx.fillRect(0, 0, W, H);
+        const k = zoom / cacheView.zoom;
+        ctx.save();
+        ctx.translate(W / 2 + panX, H / 2 + panY);
+        ctx.scale(k, k);
+        ctx.translate(-(W / 2 + cacheView.panX), -(H / 2 + cacheView.panY));
+        ctx.drawImage(cache, 0, 0, W, H);
+        ctx.restore();
+        if (k !== 1 || panX !== cacheView.panX || panY !== cacheView.panY) settle();
+        if (hover >= 0) {
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sx(xs[hover]), sy(ys[hover]), 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // Names that fit: the selected island first, then the biggest,
+        // skipping any that would collide with one already placed.
+        ctx.textAlign = "center";
+        const taken = [];
+        const order = [...data.islands].sort((a, b) => (b.id === sel) - (a.id === sel) || b.scene_count - a.scene_count);
+        for (const island of order) {
+          let x = sx(island.cx);
+          const y = sy(island.cy);
+          if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue;
+          ctx.font = `600 ${island.scene_count >= 300 ? 13 : 11.5}px system-ui, sans-serif`;
+          const w = ctx.measureText(island.name).width + 8;
+          // Keep names whole at the map's edges (narrow screens).
+          x = Math.min(Math.max(x, w / 2 + 2), W - w / 2 - 2);
+          const box2 = { x0: x - w / 2, x1: x + w / 2, y0: y - 15, y1: y + 4 };
+          if (taken.some((q) => box2.x0 < q.x1 && box2.x1 > q.x0 && box2.y0 < q.y1 && box2.y1 > q.y0)) continue;
+          taken.push(box2);
+          const on = sel === null || sel === island.id;
+          ctx.fillStyle = on ? tasteMapColour(hues.get(island.id), 1, 80) : "rgba(232, 236, 242, 0.22)";
+          ctx.shadowColor = "rgba(0, 0, 0, 0.95)";
+          ctx.shadowBlur = 6;
+          ctx.fillText(island.name, x, y);
+          ctx.shadowBlur = 0;
+        }
+      }
+      // Scene under the pointer: a grid over map units, so a lookup checks a
+      // few cells instead of every scene.
+      const cell = Math.max(box.x1 - box.x0, box.y1 - box.y0) / 60 || 1;
+      const grid = new Map();
+      for (let i = 0; i < n; i += 1) {
+        const key = `${Math.floor(xs[i] / cell)},${Math.floor(ys[i] / cell)}`;
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push(i);
+      }
+      function nearest(mx, my, limit) {
+        const ux = (mx - W / 2 - panX) / zoom / scale + midX;
+        const uy = (my - H / 2 - panY) / zoom / scale + midY;
+        const reach = Math.max(1, Math.ceil(limit / zoom / scale / cell));
+        const gx = Math.floor(ux / cell);
+        const gy = Math.floor(uy / cell);
+        let best = -1;
+        let bestD = limit * limit;
+        for (let a = gx - reach; a <= gx + reach; a += 1) {
+          for (let b = gy - reach; b <= gy + reach; b += 1) {
+            for (const i of grid.get(`${a},${b}`) || []) {
+              const d = (sx(xs[i]) - mx) ** 2 + (sy(ys[i]) - my) ** 2;
+              if (d < bestD) { bestD = d; best = i; }
+            }
+          }
+        }
+        return best;
+      }
+      // One pointer drags, two pinch; a tap without movement picks the island.
+      const pointers = new Map();
+      let drag = null;
+      let pinch = null;
+      const local = (event) => {
+        const rect = canvas.getBoundingClientRect();
+        return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      };
+      function zoomAt(mx, my, z) {
+        const next = Math.max(1, Math.min(14, z));
+        const f = next / zoom;
+        panX = mx - W / 2 - (mx - W / 2 - panX) * f;
+        panY = my - H / 2 - (my - H / 2 - panY) * f;
+        zoom = next;
+      }
+      const onDown = (event) => {
+        canvas.setPointerCapture(event.pointerId);
+        pointers.set(event.pointerId, local(event));
+        if (pointers.size === 1) drag = { start: local(event), px: panX, py: panY, moved: false };
+        if (pointers.size === 2) {
+          const [a, b] = [...pointers.values()];
+          pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, px: panX, py: panY };
+          if (drag) drag.moved = true;
+        }
+      };
+      const onMove = (event) => {
+        const at = local(event);
+        if (pointers.has(event.pointerId)) pointers.set(event.pointerId, at);
+        if (pinch && pointers.size >= 2) {
+          const [a, b] = [...pointers.values()];
+          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          zoom = pinch.zoom;
+          panX = pinch.px + (mid.x - pinch.mid.x);
+          panY = pinch.py + (mid.y - pinch.mid.y);
+          zoomAt(mid.x, mid.y, pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinch.dist));
+          draw();
+          return;
+        }
+        if (drag && pointers.size === 1) {
+          const dx = at.x - drag.start.x;
+          const dy = at.y - drag.start.y;
+          if (Math.abs(dx) + Math.abs(dy) > 6) { drag.moved = true; canvas.classList.add("is-dragging"); }
+          if (drag.moved) { panX = drag.px + dx; panY = drag.py + dy; draw(); }
+          return;
+        }
+        if (event.pointerType !== "mouse") return;
+        const i = nearest(at.x, at.y, 10);
+        if (i !== hover) { hover = i; draw(); }
+        if (i >= 0 && tip) {
+          const island = islands.get(isl[i]);
+          tip.hidden = false;
+          tip.style.left = `${Math.min(at.x + 14, W - 220)}px`;
+          tip.style.top = `${at.y + 12}px`;
+          tip.textContent = `${island ? island.name : "Open sea"}${lit[i] ? " · watched" : ""}`;
+        } else if (tip) {
+          tip.hidden = true;
+        }
+      };
+      const onUp = (event) => {
+        const tap = drag && !drag.moved && pointers.size === 1;
+        pointers.delete(event.pointerId);
+        if (pointers.size < 2) pinch = null;
+        if (pointers.size === 0) {
+          canvas.classList.remove("is-dragging");
+          if (tap) {
+            const at = local(event);
+            const i = nearest(at.x, at.y, event.pointerType === "mouse" ? 18 : 28);
+            onSelectRef.current(i >= 0 && isl[i] >= 0 ? isl[i] : null);
+          }
+          drag = null;
+        } else if (pointers.size === 1) {
+          const [p] = [...pointers.values()];
+          drag = { start: p, px: panX, py: panY, moved: true };
+        }
+      };
+      const onLeave = () => { if (tip) tip.hidden = true; if (hover >= 0) { hover = -1; draw(); } };
+      const onWheel = (event) => {
+        event.preventDefault();
+        const at = local(event);
+        zoomAt(at.x, at.y, zoom * Math.exp(-event.deltaY * 0.0015));
+        draw();
+      };
+      canvas.addEventListener("pointerdown", onDown);
+      canvas.addEventListener("pointermove", onMove);
+      canvas.addEventListener("pointerup", onUp);
+      canvas.addEventListener("pointercancel", onUp);
+      canvas.addEventListener("pointerleave", onLeave);
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => { cacheView = null; draw(); }) : null;
+      if (resize) resize.observe(canvas);
+      api.current = {
+        select(id) { sel = id; renderCache(); draw(); },
+        reset() { zoom = 1; panX = 0; panY = 0; renderCache(); draw(); },
+      };
+      api.current.select(selected);
+      return () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(settleTimer);
+        if (resize) resize.disconnect();
+        canvas.removeEventListener("pointerdown", onDown);
+        canvas.removeEventListener("pointermove", onMove);
+        canvas.removeEventListener("pointerup", onUp);
+        canvas.removeEventListener("pointercancel", onUp);
+        canvas.removeEventListener("pointerleave", onLeave);
+        canvas.removeEventListener("wheel", onWheel);
+        api.current = null;
+      };
+      // The canvas is set up once per map; selection changes go through api.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data, hues]);
+    React.useEffect(() => { if (api.current) api.current.select(selected); }, [selected]);
+    return React.createElement(
+      "div",
+      { className: "curator-tastemap-stage" },
+      React.createElement("canvas", { ref: canvasRef, className: "curator-tastemap-canvas", role: "img", "aria-label": `Taste map: ${data.scene_count.toLocaleString()} scenes in ${data.islands.length} islands` }),
+      React.createElement("div", { ref: tipRef, className: "curator-tastemap-tip", hidden: true }),
+      React.createElement(
+        "div",
+        { className: "curator-tastemap-legend" },
+        React.createElement("span", null, React.createElement("span", { className: "curator-tastemap-light", "aria-hidden": "true" }), "watched"),
+        React.createElement("span", null, "colours: islands of alike scenes"),
+        React.createElement("span", { className: "curator-tastemap-legend-hint" }, "scroll or pinch to zoom · drag to move · tap an island"),
+        React.createElement("button", { type: "button", className: "btn btn-sm btn-secondary", onClick: () => api.current && api.current.reset() }, "Reset view")
+      )
+    );
+  }
+
+  function tasteMapQueue(history, ids) {
+    if (!ids.length) return;
+    const search = new URLSearchParams(ids.map((id) => ["qs", id]));
+    search.set("autoplay", "true");
+    history.push(`/scenes/${ids[0]}?${search}`);
+  }
+
+  function TasteMapScenes({ ids, label }) {
+    const { SceneCard } = Api.components;
+    const numeric = ids.map(Number);
+    const query = GQL.useFindScenesQuery({ variables: { filter: { per_page: Math.max(1, numeric.length) }, scene_ids: numeric }, skip: !numeric.length });
+    if (!ids.length) return null;
+    const byId = new Map((query.data?.findScenes?.scenes || []).map((scene) => [String(scene.id), scene]));
+    return React.createElement(
+      "section",
+      { className: "curator-tastemap-scenes" },
+      React.createElement("h4", null, label),
+      query.loading
+        ? React.createElement("div", { role: "status", className: "curator-insight-hint" }, "Loading scenes…")
+        : React.createElement(
+          "div",
+          { className: "curator-insight-rediscovered" },
+          ids.map((id) => byId.get(String(id))).filter(Boolean).map((scene) => React.createElement(
+            "article",
+            { key: scene.id, className: "curator-card" },
+            React.createElement(SceneCard, { scene })
+          ))
+        )
+    );
+  }
+
+  function tasteMapStats(island, average) {
+    const share = island.watched / Math.max(1, island.scene_count);
+    const ratio = average > 0 ? share / average : 0;
+    const watched = island.watched
+      ? `${island.watched.toLocaleString()} watched (${ratio >= 0.95 && ratio <= 1.05 ? "about your average" : `${ratio.toFixed(1)}× your average`})`
+      : "none watched yet";
+    return `${island.scene_count.toLocaleString()} scenes · ${watched}`;
+  }
+
+  function TasteMapIsland({ island, hue, average, onClose }) {
+    const history = useHistory();
+    return React.createElement(
+      "section",
+      { className: "curator-insight-section curator-tastemap-island", style: { "--island": tasteMapColour(hue, 1) } },
+      React.createElement(
+        "div",
+        { className: "curator-tastemap-island-head" },
+        React.createElement("h3", null, island.name),
+        React.createElement("button", { type: "button", className: "btn btn-sm btn-secondary", onClick: onClose }, "Whole map")
+      ),
+      React.createElement("p", { className: "curator-insight-hint" }, tasteMapStats(island, average)),
+      React.createElement(
+        "div",
+        { className: "curator-tastemap-tags" },
+        island.tags.map((tag) => React.createElement("span", { key: tag.id }, tag.name))
+      ),
+      island.explore.length > 0 && React.createElement(
+        Button,
+        { variant: "primary", onClick: () => tasteMapQueue(history, island.explore) },
+        React.createElement(FontAwesomeIcon, { icon: faPlay }),
+        ` Explore: play ${island.explore.length} unwatched`
+      ),
+      React.createElement(TasteMapScenes, { key: `fresh-${island.id}`, ids: island.explore.slice(0, 6), label: "Still to see, best fit first" }),
+      React.createElement(TasteMapScenes, { key: `known-${island.id}`, ids: island.known, label: "You know this area" })
+    );
+  }
+
+  function TasteMapList({ title, hint, items, hues, average, onSelect }) {
+    if (!items.length) return null;
+    return React.createElement(
+      InsightSection,
+      { title, hint, className: "curator-tastemap-list" },
+      React.createElement(
+        "div",
+        { className: "curator-tastemap-areas" },
+        items.map((island) => React.createElement(
+          "button",
+          { key: island.id, type: "button", className: "curator-tastemap-area", style: { "--island": tasteMapColour(hues.get(island.id), 1) }, onClick: () => onSelect(island.id) },
+          React.createElement("b", null, island.name),
+          React.createElement("small", null, tasteMapStats(island, average))
+        ))
+      )
+    );
+  }
+
+  function TasteMap() {
+    const [data, setData] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [selected, setSelected] = React.useState(null);
+    const stageRef = React.useRef(null);
+    useCuratorActivity("insights", !data && !error, "Drawing your taste map…");
+    React.useEffect(() => {
+      let active = true;
+      operation({ operation: "get_taste_map" }).then(
+        (value) => active && setData(value),
+        (failure) => active && setError(failure.message)
+      );
+      return () => { active = false; };
+    }, []);
+    const hues = React.useMemo(() => (data?.ready ? tasteMapHues(data.islands) : new Map()), [data]);
+    if (error) return React.createElement("div", { className: "alert alert-danger" }, error);
+    if (!data) return React.createElement("div", { className: "curator-loading", role: "status" }, React.createElement("span", null, "Drawing your taste map…"));
+    if (!data.ready || !data.islands.length) {
+      return React.createElement("div", { className: "alert alert-info" }, "The taste map is drawn with the next model update. Run “Sync and build recommendations” from Tasks, then come back.");
+    }
+    const average = data.watched_count / Math.max(1, data.scene_count);
+    const island = data.islands.find((item) => item.id === selected) || null;
+    const ratio = (item) => item.watched / Math.max(1, item.scene_count);
+    const median = (values) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)] ?? 0; };
+    const withFit = data.islands.filter((item) => item.fit !== null && item.explore.length);
+    const fitMid = median(withFit.map((item) => item.fit));
+    const ratioMid = median(data.islands.map(ratio));
+    const toExplore = withFit
+      .filter((item) => item.fit > fitMid && ratio(item) < ratioMid)
+      .sort((a, b) => (b.fit - ratio(b) / average / 8) - (a.fit - ratio(a) / average / 8))
+      .slice(0, 5);
+    const all = [...data.islands].sort((a, b) => ratio(b) - ratio(a) || b.scene_count - a.scene_count);
+    const choose = (id) => {
+      setSelected(id);
+      if (id !== null && stageRef.current) stageRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    return React.createElement(
+      "div",
+      { className: "curator-tastemap" },
+      React.createElement(
+        "p",
+        { className: "curator-insight-hint", ref: stageRef },
+        `${data.scene_count.toLocaleString()} scenes placed by their tags, studio and description: alike scenes form islands. The ${data.watched_count.toLocaleString()} you've watched glow.`
+      ),
+      React.createElement(TasteMapCanvas, { data, hues, selected, onSelect: setSelected }),
+      island && React.createElement(TasteMapIsland, { key: island.id, island, hue: hues.get(island.id), average, onClose: () => setSelected(null) }),
+      React.createElement(
+        "div",
+        { className: "curator-insights" },
+        React.createElement(TasteMapList, { title: "Islands to explore", hint: "They fit your taste better than most of the map, but you've watched less of them than most.", items: toExplore, hues, average, onSelect: choose }),
+        React.createElement(TasteMapList, { title: "All islands", hint: "Most watched first, compared with your average across the library.", items: all, hues, average, onSelect: choose })
+      )
+    );
   }
 
   // Same tags: pairs of tags that mostly sit on the same scenes (or are
@@ -15876,6 +16399,9 @@
         ? route.get("section")
         : route.get("section") === "stream" ? "questions" : route.get("section") === "ladder" ? "performers" : CURATE_SECTIONS[0].value)
       : null;
+    const insightsSection = lane === "insights"
+      ? (INSIGHTS_SECTIONS.some((item) => item.value === route.get("section")) ? route.get("section") : INSIGHTS_SECTIONS[0].value)
+      : null;
     const [slate, setSlate] = React.useState(null);
     const [lastSyncAtMs, setLastSyncAtMs] = React.useState(null);
     React.useEffect(() => {
@@ -16152,6 +16678,13 @@
       for (const param of ["performer", "label", "id", "type"]) route.delete(param);
       history.push({ pathname: routeLocation.pathname, search: route.toString() });
     }
+    function openInsights(section) {
+      if (lane === "insights" && section === insightsSection) return;
+      route.set("view", "insights");
+      if (section) route.set("section", section); else route.delete("section");
+      for (const param of ["performer", "label", "id", "type", "sent_tag"]) route.delete(param);
+      history.push({ pathname: routeLocation.pathname, search: route.toString() });
+    }
     function openCurate(section, extra) {
       if (lane === "curate" && section === curateSection && (!extra || !extra.sentTag)) return;
       setFollowUps([]);
@@ -16357,7 +16890,7 @@
       undo && React.createElement(UndoToast, { key: undo.key, entry: undo, onUndo: undoRemove, onClose: () => setUndo(null) }),
       configReady && lane === "similar" && !loadingComponents && React.createElement(SimilarityPanel, { endless: endlessEnabled }),
       lane === "curate" && React.createElement(CuratePanel, { section: curateSection, onSelectSection: openCurate, sentimentQuery: route.get("sent_tag") || "" }),
-      lane === "insights" && !loadingComponents && React.createElement(InsightsPanel, { onOpenSentiment: () => openCurate("sentiment") }),
+      lane === "insights" && !loadingComponents && React.createElement(InsightsPanel, { section: insightsSection, onSelectSection: openInsights, onOpenSentiment: () => openCurate("sentiment") }),
       configReady && lane === "expand" && React.createElement(ExpandPanel, { key: "expand", endless: endlessEnabled }),
       configReady && lane === "hunt" && React.createElement(ExpandPanel, { key: "hunt", initialType: "hunt", huntOnly: true, endless: endlessEnabled }),
       configReady && lane === "whisparr" && React.createElement(WhisparrPanel, { onOpenSettings: () => openManage("settings") }),

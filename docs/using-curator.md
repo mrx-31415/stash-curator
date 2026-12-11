@@ -637,6 +637,28 @@ no new modelling, and nothing leaves your Stash:
 Windows end at your latest recorded play, not today. When the SFW Switch is on,
 every card is blurred until you hover it.
 
+**Insights → Taste map** draws your whole library as a chart. Every scene is a
+dot, placed so alike scenes sit together, and the scenes you've watched glow.
+Groups of alike scenes form coloured islands, each named by the tags that set it
+apart, such as *Doctor & Hospital*. Tap an island to see its tags, how much of it
+you've watched compared with your average, the unwatched scenes that fit you best,
+and **Explore**, which plays 12 of them as a Stash queue. Below the map, **Islands
+to explore** lists islands that fit your taste but that you've watched less of.
+
+Scenes are placed by their descriptive tags: themes, roles, places, relations
+and clothing, but not acts, finishers, shot types or how performers look. Related
+tags count partly as each other. A scene's studio and the tags of scenes with
+similar descriptions help place it, which matters most for scenes with few tags.
+Only scenes with at least three such tags form islands; the rest are placed beside
+the scenes they resemble and join an island when most of those agree. Tags in
+the **Ignored tags** setting are left out of the map too; add a tag there if it
+splits islands without saying anything about the scenes, such as one your
+tagging adds to only some scenes even though it fits nearly all of them.
+
+The map is rebuilt during **Sync and build recommendations** when tags, studios
+or descriptions have changed (seconds, even for libraries of tens of thousands of scenes). What you've
+watched is read fresh every time you open it.
+
 ## Find
 
 Find opens on Expand. Connect StashDB and refresh its candidate cache to see external

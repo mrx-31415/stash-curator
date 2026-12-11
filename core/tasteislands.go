@@ -1,0 +1,1028 @@
+// Taste map islands: groups of alike scenes and a 2-D map of the library.
+//
+// A scene is described by its descriptive tags (what the scene is about:
+// themes, roles, locations, clothing; not acts, finishers, shot types or how
+// performers look), weighted by rarity, with partial credit for related tags
+// (tags whose scenes overlap most) and hints from its studio's typical tags
+// and from the tags of scenes whose descriptions read alike. Islands are
+// Louvain communities of the nearest-neighbour graph of well-tagged scenes;
+// thinly tagged scenes are placed afterwards beside the well-tagged scenes
+// they resemble. The layout is a Barnes-Hut t-SNE of the well-tagged scenes.
+//
+// Islands depend on the library only (never on plays), so the build is keyed
+// by an input fingerprint and skipped while tags, studios and descriptions
+// are unchanged.
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"math/rand"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// tasteIslandVersion is part of the input fingerprint: bump it when the
+// algorithm or its settings change so the next model update rebuilds islands.
+const tasteIslandVersion = 6
+
+const (
+	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
+	islandMinTagShare       = 0.00125
+	islandMinTagFloor       = 5
+	islandRichTags          = 3  // scenes with this many tags seed islands
+	islandGraphK            = 15 // neighbours in the island graph
+	islandLayoutK           = 90 // neighbours for the layout
+	islandPerplexity        = 30
+	islandResolution        = 3.0
+	islandMinSize           = 30
+	islandTunedScenes       = 14000
+	islandResolutionFloor   = 0.5
+	islandMinSizeFloor      = 10
+	islandMapNeighbourCount = 15  // a scene's nearest scenes on the map
+	islandMapKeep           = 0.3 // share of them on its island to keep it
+	islandMapJoin           = 0.5 // share on another island to join that one
+	islandOnePerformer      = 0.4 // an island this much one performer is dissolved
+)
+
+const (
+	islandStudioWeight  = 0.3
+	islandTextWeight    = 0.4
+	islandRelatedTags   = 10
+	islandRelatedFloor  = 0.05
+	islandStudioScenes  = 5
+	islandTextNeighbors = 15
+	islandTextMinDF     = 5
+	islandTextMaxDF     = 0.1
+	islandTextMaxTerms  = 30000
+	islandTextMinChars  = 40
+	islandThinMinVote   = 0.5
+	islandThinMinSim    = 0.3
+	islandNameShare     = 0.2
+	islandNameLoose     = 0.1
+	islandNameTags      = 5
+	islandTogether      = 0.7 // tags that come as a pair this often say the same thing
+	islandTrim          = 0.01
+)
+
+// StashDB categories that say what happens or how it is filmed, not what a
+// scene is about. Performer looks are already out: their role is not content.
+var islandLeaveOutCategories = map[string]bool{
+	"Acts": true, "Finishers": true, "Shot Type": true, "Surfaces": true, "Misc": true,
+}
+
+// Name order: what a scene is about leads; how it looks follows.
+var islandNameLate = map[string]bool{"Clothing": true, "Orientation": true, "Age Group": true}
+
+type islandInput struct {
+	sceneIDs    []string
+	details     []string
+	studios     []string
+	tags        [][]string // content tags set on the scene itself, sorted
+	performers  [][]string
+	tagName     map[string]string
+	parents     map[string][]string
+	category    map[string]string // StashDB category name of the tag itself
+	fingerprint string
+}
+
+func loadIslandInput(db dbx) (*islandInput, error) {
+	configVersion, err := effectiveTagRoleConfigVersion(db)
+	if err != nil || configVersion == "" {
+		return nil, err
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "v%d\x00", tasteIslandVersion)
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}}
+	index := map[string]int{}
+	rows, err := db.Query(`SELECT scene_id, coalesce(details, ''), coalesce(studio_id, '') FROM source_scene ORDER BY scene_id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, details, studio string
+		if err := rows.Scan(&id, &details, &studio); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		index[id] = len(in.sceneIDs)
+		in.sceneIDs = append(in.sceneIDs, id)
+		in.details = append(in.details, details)
+		in.studios = append(in.studios, studio)
+		fmt.Fprintf(h, "s%s\x00%s\x00%s\x00", id, studio, details)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	in.tags = make([][]string, len(in.sceneIDs))
+	// The Ignored tags setting holds tag names; drop those tags by id.
+	ignoredNames := featureIgnoredTags(db)
+	for _, name := range ignoredNames {
+		fmt.Fprintf(h, "i%s\x00", name)
+	}
+	ignored, err := featureIgnoredTagIDs(db, ignoredNames)
+	if err != nil {
+		return nil, err
+	}
+	rows, err = db.Query(`
+SELECT st.scene_id, st.tag_id
+FROM scene_tag st
+JOIN tag_role r ON r.tag_id = st.tag_id AND r.config_version = ? AND r.role = 'content'
+WHERE st.provenance = 'scene'
+ORDER BY st.scene_id, st.tag_id`, configVersion)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var sceneID, tagID string
+		if err := rows.Scan(&sceneID, &tagID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		k, ok := index[sceneID]
+		if !ok || ignored[tagID] {
+			continue
+		}
+		in.tags[k] = append(in.tags[k], tagID)
+		fmt.Fprintf(h, "t%s\x00%s\x00", sceneID, tagID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	in.performers = make([][]string, len(in.sceneIDs))
+	for _, q := range []struct {
+		sql  string
+		into func(a, b string)
+	}{
+		{`SELECT scene_id, performer_id FROM scene_performer ORDER BY scene_id, performer_id`, func(a, b string) {
+			if k, ok := index[a]; ok {
+				in.performers[k] = append(in.performers[k], b)
+			}
+		}},
+		{`SELECT tag_id, name FROM source_tag ORDER BY tag_id`, func(a, b string) { in.tagName[a] = b }},
+		{`SELECT tag_id, parent_tag_id FROM tag_parent ORDER BY tag_id, parent_tag_id`, func(a, b string) { in.parents[a] = append(in.parents[a], b) }},
+		{`SELECT m.local_tag_id, c.name
+FROM tag_taxonomy_match m
+JOIN taxonomy_category c ON c.snapshot_id = m.snapshot_id AND c.category_id = m.external_category_id
+WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_snapshot_id')
+ORDER BY m.local_tag_id`, func(a, b string) { in.category[a] = b }},
+	} {
+		rows, err := db.Query(q.sql)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var a, b string
+			if err := rows.Scan(&a, &b); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			q.into(a, b)
+			fmt.Fprintf(h, "r%s\x00%s\x00", a, b)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	in.fingerprint = hex.EncodeToString(h.Sum(nil))[:32]
+	return in, nil
+}
+
+// islandResult is one build: per placed scene its island (-1 = open sea) and
+// map position, and per island its name and naming tags.
+type islandResult struct {
+	sceneIDs []string
+	island   []int
+	seeded   []bool // well-tagged: helped form the islands
+	x, y     []float64
+	islands  []islandInfo
+}
+
+type islandInfo struct {
+	name   string
+	tagIDs []string
+	tags   []string
+	size   int
+}
+
+// ancestors returns every parent tag above tagID, nearest first.
+func (in *islandInput) ancestors(tagID string) []string {
+	var out []string
+	seen := map[string]bool{tagID: true}
+	queue := []string{tagID}
+	for len(queue) > 0 {
+		t := queue[0]
+		queue = queue[1:]
+		for _, p := range in.parents[t] {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+				queue = append(queue, p)
+			}
+		}
+	}
+	return out
+}
+
+// categoryOf is the tag's StashDB category, or its nearest parent's.
+func (in *islandInput) categoryOf(tagID string) string {
+	if c, ok := in.category[tagID]; ok {
+		return c
+	}
+	for _, a := range in.ancestors(tagID) {
+		if c, ok := in.category[a]; ok {
+			return c
+		}
+	}
+	return ""
+}
+
+func (in *islandInput) leftOut(tagID string) bool {
+	out := func(t string) bool {
+		return islandLeaveOutCategories[in.category[t]] || islandLeaveOutCategories[in.tagName[t]]
+	}
+	if out(tagID) {
+		return true
+	}
+	for _, a := range in.ancestors(tagID) {
+		if out(a) {
+			return true
+		}
+	}
+	return false
+}
+
+var islandWord = regexp.MustCompile(`[a-zA-Z]{3,}`)
+
+type islandRow struct {
+	idx []int32
+	val []float32
+}
+
+func normalizeDense(v []float32) {
+	s := 0.0
+	for _, x := range v {
+		s += float64(x) * float64(x)
+	}
+	if s <= 0 {
+		return
+	}
+	n := float32(1 / math.Sqrt(s))
+	for k := range v {
+		v[k] *= n
+	}
+}
+
+func buildTasteIslands(in *islandInput, threads int) *islandResult {
+	n0 := len(in.sceneIDs)
+	count := map[string]int{}
+	for _, ts := range in.tags {
+		for _, t := range ts {
+			count[t]++
+		}
+	}
+	minCount := max(islandMinTagFloor, int(math.Round(float64(n0)*islandMinTagShare)))
+	var keep []string
+	for t, c := range count {
+		if c >= minCount && float64(c)/float64(n0) <= islandGroundShare && !in.leftOut(t) {
+			keep = append(keep, t)
+		}
+	}
+	sort.Strings(keep)
+	d := len(keep)
+	col := make(map[string]int32, d)
+	idf := make([]float32, d)
+	for j, t := range keep {
+		col[t] = int32(j)
+		idf[j] = float32(math.Log(float64(n0) / float64(count[t])))
+	}
+	studioScenes := map[string]int{}
+	for _, s := range in.studios {
+		if s != "" {
+			studioScenes[s]++
+		}
+	}
+	// Placed: scenes with a kept tag, a known studio or a real description.
+	var placed []int
+	var tagsets [][]int32
+	for i := range in.sceneIDs {
+		var ts []int32
+		for _, t := range in.tags[i] {
+			if j, ok := col[t]; ok {
+				ts = append(ts, j)
+			}
+		}
+		if len(ts) > 0 || studioScenes[in.studios[i]] >= islandStudioScenes || len(strings.TrimSpace(in.details[i])) > islandTextMinChars {
+			placed = append(placed, i)
+			tagsets = append(tagsets, ts)
+		}
+	}
+	n := len(placed)
+	if n == 0 || d == 0 {
+		return &islandResult{}
+	}
+	// Tag vectors: rarity-weighted, unit length.
+	xt := make([]islandRow, n)
+	for k, ts := range tagsets {
+		r := islandRow{idx: ts, val: make([]float32, len(ts))}
+		s := 0.0
+		for a, j := range ts {
+			r.val[a] = idf[j]
+			s += float64(idf[j]) * float64(idf[j])
+		}
+		if s > 0 {
+			for a := range r.val {
+				r.val[a] /= float32(math.Sqrt(s))
+			}
+		}
+		xt[k] = r
+	}
+	// Studio profiles: the mean tag vector of the studio's tagged scenes.
+	studioSum := map[string][]float32{}
+	studioN := map[string]int{}
+	for k, i := range placed {
+		s := in.studios[i]
+		if s == "" || studioScenes[s] < islandStudioScenes || len(tagsets[k]) == 0 {
+			continue
+		}
+		if studioSum[s] == nil {
+			studioSum[s] = make([]float32, d)
+		}
+		for a, j := range xt[k].idx {
+			studioSum[s][j] += xt[k].val[a]
+		}
+		studioN[s]++
+	}
+	for s, v := range studioSum {
+		if studioN[s] < islandStudioScenes {
+			delete(studioSum, s)
+			continue
+		}
+		normalizeDense(v)
+	}
+	text := islandTextHints(in, placed, tagsets, xt, d, threads)
+	// Related tags share credit: each tag passes its weight to the tags whose
+	// scenes overlap most with its own (cosine over scenes), top 10 each.
+	tagCount := make([]float64, d)
+	co := make([]float64, d*d)
+	for _, ts := range tagsets {
+		for a, j := range ts {
+			tagCount[j]++
+			for _, l := range ts[a+1:] {
+				co[int(j)*d+int(l)]++
+				co[int(l)*d+int(j)]++
+			}
+		}
+	}
+	type rel struct {
+		to int32
+		w  float32
+	}
+	related := make([][]rel, d)
+	row := make([]float64, d)
+	for j := 0; j < d; j++ {
+		for l := 0; l < d; l++ {
+			row[l] = 0
+			if l != j && tagCount[j] > 0 && tagCount[l] > 0 {
+				row[l] = co[j*d+l] / math.Sqrt(tagCount[j]*tagCount[l])
+			}
+		}
+		sorted := append([]float64(nil), row...)
+		sort.Float64s(sorted)
+		cut := islandRelatedFloor
+		if d >= islandRelatedTags && sorted[d-islandRelatedTags] > cut {
+			cut = sorted[d-islandRelatedTags]
+		}
+		for l := 0; l < d; l++ {
+			if row[l] >= cut && row[l] > 0 {
+				related[j] = append(related[j], rel{int32(l), float32(row[l])})
+			}
+		}
+	}
+	// Scene vectors: tags + related credit, then studio and text hints.
+	X := make([]float32, n*d)
+	tmp := make([]float32, d)
+	for k := 0; k < n; k++ {
+		for j := range tmp {
+			tmp[j] = 0
+		}
+		for a, j := range xt[k].idx {
+			w := xt[k].val[a]
+			tmp[j] += w
+			for _, r := range related[j] {
+				tmp[r.to] += w * r.w
+			}
+		}
+		normalizeDense(tmp)
+		v := X[k*d : (k+1)*d]
+		copy(v, tmp)
+		if p := studioSum[in.studios[placed[k]]]; p != nil {
+			for j := range v {
+				v[j] += islandStudioWeight * p[j]
+			}
+		}
+		if p := text[k]; p != nil {
+			for j := range v {
+				v[j] += islandTextWeight * p[j]
+			}
+		}
+		normalizeDense(v)
+	}
+	var rich, thin []int
+	for k, ts := range tagsets {
+		if len(ts) >= islandRichTags {
+			rich = append(rich, k)
+		} else {
+			thin = append(thin, k)
+		}
+	}
+	res := &islandResult{}
+	m := len(rich)
+	if m < 2*islandMinSizeFloor {
+		return res
+	}
+	dense := make([]float32, m*d)
+	for a, k := range rich {
+		copy(dense[a*d:(a+1)*d], X[k*d:(k+1)*d])
+	}
+	sp := denseToSparse(dense, m, d, islandTrim)
+	K := min(islandLayoutK, m-1)
+	nbr, sim := islandKNN(dense, sp, m, d, K, threads)
+	labRich := islandLouvain(nbr, sim, m, K, min(islandGraphK, K))
+	Y := islandTSNE(dense, m, d, nbr, sim, K, threads)
+	labRich = islandsOnTheMap(Y, labRich, m)
+	// An island that is mostly one performer is about that person, not a
+	// theme: one performer's site often tags every scene the same way.
+	perf := make([][]string, m)
+	for a, k := range rich {
+		perf[a] = in.performers[placed[k]]
+	}
+	labRich = rankIslands(islandWithoutOnePerformer(labRich, perf), 1)
+	// Thin scenes: beside the well-tagged scenes they resemble most, and on
+	// their island only when most of those agree and are close enough.
+	labels := make([]int, n)
+	px := make([]float64, n)
+	py := make([]float64, n)
+	for a, k := range rich {
+		labels[k] = labRich[a]
+		px[k], py[k] = Y[2*a], Y[2*a+1]
+	}
+	// Column index of the well-tagged rows: a thin row only touches the
+	// columns it has.
+	type entry struct {
+		row int32
+		v   float32
+	}
+	cols := make([][]entry, d)
+	for a, r := range sp {
+		for b, j := range r.idx {
+			cols[j] = append(cols[j], entry{int32(a), r.val[b]})
+		}
+	}
+	thinIdx := parallelChunks(len(thin), threads, func(start, end int) [][3]float64 {
+		out := make([][3]float64, 0, end-start)
+		sims := make([]float32, m)
+		for t := start; t < end; t++ {
+			k := thin[t]
+			for a := range sims {
+				sims[a] = 0
+			}
+			for j, v := range X[k*d : (k+1)*d] {
+				if v <= islandTrim && v >= -islandTrim {
+					continue
+				}
+				for _, e := range cols[j] {
+					sims[e.row] += v * e.v
+				}
+			}
+			top := topK(sims, islandGraphK, -1)
+			wsum, x, y, msum := 0.0, 0.0, 0.0, 0.0
+			votes := map[int]float64{}
+			for _, a := range top {
+				w := math.Max(float64(sims[a]), 1e-6)
+				wsum += w
+				msum += float64(sims[a])
+				x += w * Y[2*a]
+				y += w * Y[2*a+1]
+				votes[labRich[a]] += w
+			}
+			best, bestW := -1, -1.0
+			for c, w := range votes {
+				if w > bestW || (w == bestW && c < best) {
+					best, bestW = c, w
+				}
+			}
+			label := -1
+			if best >= 0 && bestW/wsum >= islandThinMinVote && msum/float64(len(top)) >= islandThinMinSim {
+				label = best
+				// On its island: placed among that island's neighbours only,
+				// not between two areas.
+				x, y, wsum = 0, 0, 0
+				for _, a := range top {
+					if labRich[a] == label {
+						w := math.Max(float64(sims[a]), 1e-6)
+						wsum += w
+						x += w * Y[2*a]
+						y += w * Y[2*a+1]
+					}
+				}
+			}
+			jr := rand.New(rand.NewSource(int64(k)))
+			out = append(out, [3]float64{x/wsum + jr.NormFloat64()*0.25, y/wsum + jr.NormFloat64()*0.25, float64(label)})
+		}
+		return out
+	})
+	for t, k := range thin {
+		px[k], py[k], labels[k] = thinIdx[t][0], thinIdx[t][1], int(thinIdx[t][2])
+	}
+	res.sceneIDs = make([]string, n)
+	for k, i := range placed {
+		res.sceneIDs[k] = in.sceneIDs[i]
+	}
+	res.island, res.x, res.y = labels, px, py
+	res.seeded = make([]bool, n)
+	for _, k := range rich {
+		res.seeded[k] = true
+	}
+	res.islands = nameIslands(in, keep, tagsets, labels)
+	return res
+}
+
+// denseToSparse keeps entries above trim: values under 0.01 hold about
+// 0.1% of a row's weight but half its entries.
+func denseToSparse(dense []float32, m, d int, trim float32) []islandRow {
+	out := make([]islandRow, m)
+	for i := 0; i < m; i++ {
+		var r islandRow
+		for j, v := range dense[i*d : (i+1)*d] {
+			if v > trim || v < -trim {
+				r.idx = append(r.idx, int32(j))
+				r.val = append(r.val, v)
+			}
+		}
+		out[i] = r
+	}
+	return out
+}
+
+// topK returns the indices of the k largest values (ties: lower index
+// first), skipping index skip.
+func topK(vals []float32, k, skip int) []int {
+	idx := make([]int, 0, k+1)
+	for i, v := range vals {
+		if i == skip {
+			continue
+		}
+		if len(idx) == k && !(v > vals[idx[k-1]]) {
+			continue
+		}
+		p := len(idx)
+		if p < k {
+			idx = append(idx, i)
+		} else {
+			p = k - 1
+		}
+		for p > 0 && v > vals[idx[p-1]] {
+			idx[p] = idx[p-1]
+			p--
+		}
+		idx[p] = i
+	}
+	return idx
+}
+
+// islandTextHints gives each placed scene the tags of the tagged scenes
+// whose descriptions read most alike (tf-idf over description words).
+func islandTextHints(in *islandInput, placed []int, tagsets [][]int32, xt []islandRow, d, threads int) [][]float32 {
+	n := len(placed)
+	docs := make([]map[string]int, n)
+	df := map[string]int{}
+	total := map[string]int{}
+	for k, i := range placed {
+		words := map[string]int{}
+		for _, w := range islandWord.FindAllString(in.details[i], -1) {
+			words[strings.ToLower(w)]++
+		}
+		for w, c := range words {
+			df[w]++
+			total[w] += c
+		}
+		docs[k] = words
+	}
+	var vocab []string
+	for w, c := range df {
+		if c >= islandTextMinDF && float64(c)/float64(n) <= islandTextMaxDF {
+			vocab = append(vocab, w)
+		}
+	}
+	sort.Slice(vocab, func(a, b int) bool {
+		if total[vocab[a]] != total[vocab[b]] {
+			return total[vocab[a]] > total[vocab[b]]
+		}
+		return vocab[a] < vocab[b]
+	})
+	if len(vocab) > islandTextMaxTerms {
+		vocab = vocab[:islandTextMaxTerms]
+	}
+	term := make(map[string]int32, len(vocab))
+	sort.Strings(vocab)
+	for j, w := range vocab {
+		term[w] = int32(j)
+	}
+	rows := make([]islandRow, n)
+	for k, words := range docs {
+		var r islandRow
+		for w, c := range words {
+			j, ok := term[w]
+			if !ok {
+				continue
+			}
+			r.idx = append(r.idx, j)
+			r.val = append(r.val, float32((1+math.Log(float64(c)))*(math.Log(float64(1+n)/float64(1+df[w]))+1)))
+		}
+		sortSparse(&r)
+		s := 0.0
+		for _, v := range r.val {
+			s += float64(v) * float64(v)
+		}
+		for a := range r.val {
+			r.val[a] /= float32(math.Sqrt(s))
+		}
+		rows[k] = r
+	}
+	// Inverted index over tagged scenes.
+	var tagged []int
+	for k := range placed {
+		if len(tagsets[k]) > 0 {
+			tagged = append(tagged, k)
+		}
+	}
+	type posting struct {
+		doc int32
+		w   float32
+	}
+	postings := make([][]posting, len(vocab))
+	for a, k := range tagged {
+		for b, j := range rows[k].idx {
+			postings[j] = append(postings[j], posting{int32(a), rows[k].val[b]})
+		}
+	}
+	taggedPos := make([]int, n)
+	for k := range taggedPos {
+		taggedPos[k] = -1
+	}
+	for a, k := range tagged {
+		taggedPos[k] = a
+	}
+	return parallelChunks(n, threads, func(start, end int) [][]float32 {
+		out := make([][]float32, 0, end-start)
+		acc := make([]float32, len(tagged))
+		for k := start; k < end; k++ {
+			for a := range acc {
+				acc[a] = 0
+			}
+			for b, j := range rows[k].idx {
+				w := rows[k].val[b]
+				for _, p := range postings[j] {
+					acc[p.doc] += w * p.w
+				}
+			}
+			if self := taggedPos[k]; self >= 0 {
+				acc[self] = 0
+			}
+			vals := acc
+			top := topK(vals, islandTextNeighbors, -1)
+			wsum := 0.0
+			for _, a := range top {
+				wsum += float64(vals[a])
+			}
+			if wsum <= 0.05 {
+				out = append(out, nil)
+				continue
+			}
+			v := make([]float32, d)
+			for _, a := range top {
+				w := vals[a]
+				r := xt[tagged[a]]
+				for b, j := range r.idx {
+					v[j] += w * r.val[b]
+				}
+			}
+			normalizeDense(v)
+			out = append(out, v)
+		}
+		return out
+	})
+}
+
+func sortSparse(r *islandRow) {
+	order := make([]int, len(r.idx))
+	for k := range order {
+		order[k] = k
+	}
+	sort.Slice(order, func(a, b int) bool { return r.idx[order[a]] < r.idx[order[b]] })
+	idx := make([]int32, len(order))
+	val := make([]float32, len(order))
+	for k, o := range order {
+		idx[k], val[k] = r.idx[o], r.val[o]
+	}
+	r.idx, r.val = idx, val
+}
+
+// nameIslands names each island by its most distinctive tags: tags common
+// on the island (a fifth of its scenes) and rare in the library, discounted
+// when they stand out on many islands at once. The name leads with what the
+// island is about (themes, roles, places) before how it looks (clothing,
+// age), skips a tag that nearly always comes with one already chosen, and
+// takes a third tag when two islands would share a name.
+func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int) []islandInfo {
+	d := len(keep)
+	nI := 0
+	for _, c := range labels {
+		nI = max(nI, c+1)
+	}
+	if nI == 0 {
+		return nil
+	}
+	libCount := make([]float64, d)
+	tagged := 0.0
+	share := make([][]float64, nI)
+	size := make([]int, nI)
+	for c := range share {
+		share[c] = make([]float64, d)
+	}
+	pair := map[[2]int32]int{}
+	for k, ts := range tagsets {
+		if len(ts) > 0 {
+			tagged++
+		}
+		for a, j := range ts {
+			libCount[j]++
+			for _, l := range ts[a+1:] {
+				pair[[2]int32{j, l}]++
+			}
+		}
+		if c := labels[k]; c >= 0 {
+			size[c]++
+			for _, j := range ts {
+				share[c][j]++
+			}
+		}
+	}
+	prominent := make([]float64, d)
+	for c := 0; c < nI; c++ {
+		for j := range share[c] {
+			share[c][j] /= math.Max(1, float64(size[c]))
+			if share[c][j] >= islandNameShare {
+				prominent[j]++
+			}
+		}
+	}
+	islandIDF := make([]float64, d)
+	ancestorsIn := make([]map[int]bool, d)
+	col := map[string]int{}
+	for j, t := range keep {
+		col[t] = j
+	}
+	for j, t := range keep {
+		libShare := libCount[j] / math.Max(1, tagged)
+		islandIDF[j] = math.Log(float64(nI+1) / (1 + prominent[j]))
+		ungrouped := len(in.parents[t]) == 0 && in.category[t] == ""
+		if ungrouped && (libShare > islandGroundShare || islandIDF[j] < 1) {
+			islandIDF[j] = 0
+		}
+		ancestorsIn[j] = map[int]bool{}
+		for _, a := range in.ancestors(t) {
+			if l, ok := col[a]; ok {
+				ancestorsIn[j][l] = true
+			}
+		}
+	}
+	pick := func(c int, minShare float64) []int {
+		lift := make([]float64, d)
+		var cand []int
+		for j := 0; j < d; j++ {
+			if share[c][j] >= minShare && libCount[j] > 0 {
+				lift[j] = share[c][j] / (libCount[j] / tagged) * islandIDF[j]
+			}
+			if lift[j] > 0 {
+				cand = append(cand, j)
+			}
+		}
+		sort.SliceStable(cand, func(a, b int) bool {
+			if lift[cand[a]] != lift[cand[b]] {
+				return lift[cand[a]] > lift[cand[b]]
+			}
+			return keep[cand[a]] < keep[cand[b]]
+		})
+		if len(cand) > 8 {
+			cand = cand[:8]
+		}
+		// The specific tag wins over its own parent.
+		var out []int
+		for _, j := range cand {
+			general := false
+			for _, k := range cand {
+				if k != j && ancestorsIn[k][j] {
+					general = true
+					break
+				}
+			}
+			if !general {
+				out = append(out, j)
+			}
+		}
+		if len(out) > islandNameTags {
+			out = out[:islandNameTags]
+		}
+		return out
+	}
+	together := func(a, b int) bool {
+		x, y := int32(min(a, b)), int32(max(a, b))
+		return float64(pair[[2]int32{x, y}])/math.Min(libCount[a], libCount[b]) > islandTogether
+	}
+	late := func(j int) bool { return islandNameLate[in.categoryOf(keep[j])] }
+	clean := func(name string) string {
+		if i := strings.Index(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
+			name = name[:i]
+		}
+		return strings.TrimSpace(name)
+	}
+	name := func(tags []int, words int) string {
+		order := make([]int, len(tags))
+		for k := range order {
+			order[k] = k
+		}
+		sort.SliceStable(order, func(a, b int) bool { return !late(tags[order[a]]) && late(tags[order[b]]) })
+		var chosen []int
+		for _, o := range order {
+			j := tags[o]
+			dup := false
+			for _, u := range chosen {
+				if together(tags[u], j) {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			chosen = append(chosen, o)
+			if len(chosen) == words {
+				break
+			}
+		}
+		sort.Ints(chosen)
+		var parts []string
+		seen := map[string]bool{}
+		for _, o := range chosen {
+			w := clean(in.tagName[keep[tags[o]]])
+			if w != "" && !seen[w] {
+				seen[w] = true
+				parts = append(parts, w)
+			}
+		}
+		return strings.Join(parts, " & ")
+	}
+	out := make([]islandInfo, nI)
+	for c := 0; c < nI; c++ {
+		tags := pick(c, islandNameShare)
+		if len(tags) < 2 {
+			tags = pick(c, islandNameLoose)
+		}
+		info := islandInfo{size: size[c]}
+		for _, j := range tags {
+			info.tagIDs = append(info.tagIDs, keep[j])
+			info.tags = append(info.tags, in.tagName[keep[j]])
+		}
+		info.name = name(tags, 2)
+		out[c] = info
+	}
+	used := map[string]int{}
+	for _, info := range out {
+		used[info.name]++
+	}
+	for c := range out {
+		if used[out[c].name] > 1 {
+			var tags []int
+			for _, t := range out[c].tagIDs {
+				tags = append(tags, col[t])
+			}
+			out[c].name = name(tags, 3)
+		}
+		if out[c].name == "" {
+			out[c].name = fmt.Sprintf("Island %d", c+1)
+		}
+	}
+	return out
+}
+
+func storedIslandFingerprint(db dbx) (string, error) {
+	var fp string
+	err := db.QueryRow(`SELECT input_fingerprint FROM taste_island_build WHERE build_id = 1`).Scan(&fp)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return fp, err
+}
+
+// refreshTasteIslands rebuilds islands when the library changed since the
+// last build. It returns whether a build ran.
+func refreshTasteIslands(db dbx, nowMs int64) (bool, error) {
+	in, err := loadIslandInput(db)
+	if err != nil || in == nil {
+		return false, err
+	}
+	stored, err := storedIslandFingerprint(db)
+	if err != nil || stored == in.fingerprint {
+		return false, err
+	}
+	res := buildTasteIslands(in, nthreads(0))
+	return true, storeTasteIslands(db, in.fingerprint, nowMs, res)
+}
+
+func storeTasteIslands(db dbx, fingerprint string, nowMs int64, res *islandResult) error {
+	return withTxn(db, func(conn *sql.Conn) error {
+		ctx := context.Background()
+		for _, q := range []string{`DELETE FROM taste_island_scene`, `DELETE FROM taste_island`} {
+			if _, err := conn.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		var islandRows [][]any
+		for c, info := range res.islands {
+			tags := make([]map[string]string, len(info.tagIDs))
+			for k := range info.tagIDs {
+				tags[k] = map[string]string{"id": info.tagIDs[k], "name": info.tags[k]}
+			}
+			raw, err := json.Marshal(tags)
+			if err != nil {
+				return err
+			}
+			islandRows = append(islandRows, []any{c, info.name, string(raw), info.size})
+		}
+		if err := execMultiRow(conn, `INSERT INTO taste_island(island_id, name, tags_json, scene_count) VALUES (?, ?, ?, ?)`, islandRows); err != nil {
+			return err
+		}
+		sceneRows := make([][]any, len(res.sceneIDs))
+		for k, id := range res.sceneIDs {
+			var island any
+			if res.island[k] >= 0 {
+				island = res.island[k]
+			}
+			sceneRows[k] = []any{id, island, math.Round(res.x[k]*100) / 100, math.Round(res.y[k]*100) / 100}
+		}
+		if err := execMultiRow(conn, `INSERT INTO taste_island_scene(scene_id, island_id, x, y) VALUES (?, ?, ?, ?)`, sceneRows); err != nil {
+			return err
+		}
+		_, err := conn.ExecContext(ctx, `
+INSERT INTO taste_island_build(build_id, input_fingerprint, built_at_ms, scene_count, island_count)
+VALUES (1, ?, ?, ?, ?)
+ON CONFLICT(build_id) DO UPDATE SET input_fingerprint = excluded.input_fingerprint,
+  built_at_ms = excluded.built_at_ms, scene_count = excluded.scene_count, island_count = excluded.island_count`,
+			fingerprint, nowMs, len(res.sceneIDs), len(res.islands))
+		return err
+	})
+}
+
+// islandWithoutOnePerformer moves the members of islands where a single
+// performer is in at least islandOnePerformer of the scenes to the open sea.
+func islandWithoutOnePerformer(labels []int, perf [][]string) []int {
+	size := map[int]int{}
+	count := map[int]map[string]int{}
+	for i, c := range labels {
+		if c < 0 {
+			continue
+		}
+		size[c]++
+		if count[c] == nil {
+			count[c] = map[string]int{}
+		}
+		for _, p := range perf[i] {
+			count[c][p]++
+		}
+	}
+	out := append([]int(nil), labels...)
+	for i, c := range labels {
+		if c < 0 {
+			continue
+		}
+		top := 0
+		for _, n := range count[c] {
+			top = max(top, n)
+		}
+		if float64(top) >= islandOnePerformer*float64(size[c]) {
+			out[i] = -1
+		}
+	}
+	return out
+}
