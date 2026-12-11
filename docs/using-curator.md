@@ -645,9 +645,16 @@ you've watched compared with your average, the unwatched scenes that fit you bes
 and **Explore**, which plays 12 of them as a Stash queue. Below the map, **Islands
 to explore** lists islands that fit your taste but that you've watched less of.
 
+Use the search box on the map to find a scene or performer. Stash does the
+matching, so titles, names and aliases all work. The map flies to the scene,
+rings it and opens its island. Pick a performer to light up all of their scenes
+at once, with the island that holds most of them opened.
+
 Scenes are placed by their descriptive tags: themes, roles, places, relations
-and clothing, but not acts, finishers, shot types or how performers look. Related
-tags count partly as each other. A scene's studio and the tags of scenes with
+and, more lightly, clothing, but not acts, finishers, shot types or how performers
+look. A few activities that StashDB files under acts do count, because they say
+what a scene is about: massage, nuru, striptease, twerking, bondage, washing,
+yoga, cleaning and dancing. Related tags count partly as each other. A scene's studio and the tags of scenes with
 similar descriptions help place it, which matters most for scenes with few tags.
 Only scenes with at least three such tags form islands; the rest are placed beside
 the scenes they resemble and join an island when most of those agree. Tags in
@@ -658,6 +665,18 @@ tagging adds to only some scenes even though it fits nearly all of them.
 The map is rebuilt during **Sync and build recommendations** when tags, studios
 or descriptions have changed (seconds, even for libraries of tens of thousands of scenes). What you've
 watched is read fresh every time you open it.
+
+**Insights → Performer map** does the same for performers: every woman with
+three or more scenes is a dot, placed by her looks and, more lightly, by the
+kind of scenes she's in. The looks come from Stash's performer fields: age at
+the time of her scenes, height, measurements (cup, waist, bust to hip),
+natural or enhanced, ethnicity, hair, eyes and tattoos. Alike performers form
+groups named by what they share, such as *Top hourglass · Age ≈38 · Enhanced*.
+Natural and enhanced performers never share a group. Tap a group to see how
+its looks are mixed, the performers you know best there, the unwatched ones
+whose scenes fit you best, and **Explore**, which plays one unwatched scene from
+each. Search works as on the taste map. Performers with missing fields are
+placed by what is filled in.
 
 ## Find
 

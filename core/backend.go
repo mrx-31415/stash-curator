@@ -182,6 +182,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetTasteSummary(pluginDir, payload)
 	case "get_taste_map":
 		return opGetTasteMap(pluginDir, payload)
+	case "get_performer_map":
+		return opGetPerformerMap(pluginDir, payload)
 	case "get_connection_check":
 		return opGetConnectionCheck(pluginDir, payload)
 	case "get_diagnostics":
