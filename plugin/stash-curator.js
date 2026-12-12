@@ -9879,7 +9879,9 @@
         setData(await operation({ operation: "set_tag_kind", tag_id: tag.tag_id, kind }));
         const now = kind || tag.default_kind;
         setNote({
-          text: kind
+          text: kind && kind === tag.kind && !tag.chosen
+            ? `Kept ${tag.name} as ${tagKindLabel(now).toLowerCase() === "ignore" ? "ignored" : `a ${tagKindLabel(now).toLowerCase()}`}.`
+            : kind
             ? `${tag.name} is now ${tagKindLabel(now).toLowerCase() === "ignore" ? "ignored" : `a ${tagKindLabel(now).toLowerCase()}`}. The map and recommendations follow after the next model update.`
             : `${tag.name} is back to Curator's default: ${tagKindLabel(now).toLowerCase()}.`,
           undo: undo ? { tag, kind: tag.chosen ? tag.kind : "" } : null,
@@ -9924,7 +9926,7 @@
       "div",
       { className: "curator-tag-kinds" },
       React.createElement("p", { className: "curator-insight-hint" },
-        "Curator sorts your tags into kinds using StashDB's categories. Most need nothing from you. To check lists the tags StashDB doesn't know, where Curator had to guess; search or pick a kind to change any other tag. Stash's tags stay as they are."),
+        "Curator sorts your tags into kinds using StashDB's categories. Most need nothing from you. To check lists the tags StashDB doesn't know, where Curator had to guess: pick the right kind, or ✓ if the guess is right. Search or pick a kind to change any other tag. Stash's tags stay as they are."),
       React.createElement(
         "details",
         { className: "curator-tag-kind-help", open: legendOpen },
@@ -9991,7 +9993,8 @@
               ),
               React.createElement("div", { className: "curator-tag-kind-why" },
                 tag.chosen
-                  ? `Your choice · Curator would say ${tagKindLabel(tag.default_kind).toLowerCase()} (${tagKindReason(tag.default_reason).replace(/^./, (c) => c.toLowerCase())})`
+                  ? tag.kind === tag.default_kind ? "You confirmed Curator's guess"
+                  : `Your choice · Curator would say ${tagKindLabel(tag.default_kind).toLowerCase()} (${tagKindReason(tag.default_reason).replace(/^./, (c) => c.toLowerCase())})`
                   : locked ? "In the Ignored tags setting; change it in Settings" : tagKindReason(tag.reason)),
               React.createElement(
                 "div",
@@ -10008,6 +10011,12 @@
                   kinds.map((kind) => React.createElement("option", { key: kind, value: kind },
                     kind === tag.default_kind && tag.chosen ? `${tagKindLabel(kind)} (default)` : tagKindLabel(kind)))
                 ),
+                // A guess that's already right: keep it and take it off To check.
+                tagKindGuess(tag) && React.createElement(Button, {
+                  variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+                  title: `${tagKindLabel(tag.kind)} is right`, "aria-label": `${tagKindLabel(tag.kind)} is right for ${tag.name}`,
+                  onClick: () => choose(tag, tag.kind),
+                }, React.createElement(FontAwesomeIcon, { icon: faCheckCircle })),
                 tag.chosen && React.createElement(Button, {
                   variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
                   title: `Back to ${tagKindLabel(tag.default_kind)}`, "aria-label": `Reset ${tag.name} to Curator's default`,
