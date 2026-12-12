@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func tagKindsFixture(t *testing.T) dbx {
 	t.Helper()
@@ -97,5 +100,31 @@ func TestTagKindChoiceWinsForTheMapAndRecommendations(t *testing.T) {
 	}
 	if before == after {
 		t.Fatal("a choice must change the feature fingerprint")
+	}
+}
+
+// With a choice saved, listing tags also resolves the defaults. The sidecar
+// has one connection, so that must not run while the tag rows are open.
+func TestTagKindsListWithAChoiceOnOneConnection(t *testing.T) {
+	db := tagKindsFixture(t)
+	if _, err := db.Exec(`INSERT INTO application_meta VALUES ('tag_kind_overrides', '{"kinds":{"office":"look"}}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO source_scene(scene_id, source_hash) VALUES ('s1', 'h');
+INSERT INTO scene_tag(scene_id, tag_id, provenance) VALUES ('s1', 'office', 'scene')`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := tagKindsPayload(db)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("listing tag kinds with a saved choice hung")
 	}
 }

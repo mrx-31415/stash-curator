@@ -305,6 +305,15 @@ func tagKindsPayload(db dbx) (jVal, error) {
 	if err := db.QueryRow(`SELECT count(*) FROM source_scene`).Scan(&total); err != nil {
 		return jvNull(), err
 	}
+	// The default is what the tag would be without the user's choice.
+	// Resolve it before the rows below: the sidecar has one connection.
+	var defaults map[string]tagKindResult
+	if len(overrides) > 0 {
+		defaults, err = resolveTagKindsWithout(db)
+		if err != nil {
+			return jvNull(), err
+		}
+	}
 	rows, err := db.Query(`
 SELECT t.tag_id, coalesce(t.name, ''), count(DISTINCT st.scene_id)
 FROM source_tag t JOIN scene_tag st ON st.tag_id = t.tag_id AND st.provenance = 'scene'
@@ -313,14 +322,6 @@ GROUP BY t.tag_id ORDER BY 3 DESC, 2, 1`)
 		return jvNull(), err
 	}
 	defer rows.Close()
-	// The default is what the tag would be without the user's choice.
-	var defaults map[string]tagKindResult
-	if len(overrides) > 0 {
-		defaults, err = resolveTagKindsWithout(db)
-		if err != nil {
-			return jvNull(), err
-		}
-	}
 	var items []jVal
 	for rows.Next() {
 		var tagID, name string
