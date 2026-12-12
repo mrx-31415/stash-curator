@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.67.0](https://github.com/mrx-31415/stash-curator/compare/v0.66.0...v0.67.0) (2026-12-12)
+
+
+### Features
+
+* add studio matchups ([#534](https://github.com/mrx-31415/stash-curator/issues/534)) ([2c4f67f](https://github.com/mrx-31415/stash-curator/commit/2c4f67fb251a604967680772c4707206468f76ee))
+* add the performer map and map search ([#536](https://github.com/mrx-31415/stash-curator/issues/536)) ([9e49d22](https://github.com/mrx-31415/stash-curator/commit/9e49d221f527f9ec6bfd27cb0142d60bf7a98b17))
+* add the taste map to Insights ([#535](https://github.com/mrx-31415/stash-curator/issues/535)) ([5cb2395](https://github.com/mrx-31415/stash-curator/commit/5cb2395a08cbf9983de84b4c8c63e193e28b6bd4))
+* preview scenes and performers on the maps ([#537](https://github.com/mrx-31415/stash-curator/issues/537)) ([62d2487](https://github.com/mrx-31415/stash-curator/commit/62d2487bab07fd799af466113495319fa98e1376))
+
+
+### Bug Fixes
+
+* score scenes by the mean of liked performers, not the best one ([#508](https://github.com/mrx-31415/stash-curator/issues/508)) ([3ea1981](https://github.com/mrx-31415/stash-curator/commit/3ea1981ea34b13baec0932abb0b3a01778b8bc69))
+
 ## [0.66.0](https://github.com/mrx-31415/stash-curator/compare/v0.65.1...v0.66.0) (2026-12-09)
 
 
