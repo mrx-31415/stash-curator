@@ -279,6 +279,11 @@ ORDER BY m.local_tag_id`, func(a, b string) { category[a] = b }},
 			if trimmed := strings.TrimSpace(name); strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
 				return tagKindResult{tagKindTechnical, "bracketed name"}
 			}
+			// StashDB categories without a kind of their own (Themes, Roles,
+			// Locations…) are themes; say so rather than call it a guess.
+			if cat := category[tagID]; cat != "" {
+				return tagKindResult{tagKindTheme, "StashDB: " + cat}
+			}
 			return tagKindResult{tagKindTheme, "default"}
 		}()
 	}

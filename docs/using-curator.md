@@ -337,7 +337,7 @@ evidence strength, not the probability of enjoyment.
 
 ## Curate
 
-Curate brings together Performer matchups (with its Ladder tab), Tag matchups, Tag questions, Same tags, Tag sentiment, and Impact. Pair picks have
+Curate brings together Performer matchups (with its Ladder tab), Tag matchups, Tag questions, Tag sentiment, and Impact. Pair picks have
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
@@ -558,25 +558,6 @@ correction for the scene itself, about a slight like or dislike rather than a th
 Curator learns from it that much (without adding the scene to Prune review). **Just this scene** also counts for the scene itself,
 in the answer's direction, but Curator learns nothing about its tags, performers, or
 studio from it. Answered scenes are not asked again.
-
-### Same tags
-
-Libraries often carry two names for one thing, such as **Blond Hair** and **Blonde
-Hair (Female)**, or a studio's tag next to the StashDB one. Each name then gets its
-own taste, its own share of what you watch and its own answers. Same tags suggests
-pairs that look like one tag and says why: most scenes with either carry both, the
-names match apart from wording (a "Female" qualifier, a plural, a common synonym),
-StashDB lists one as an alias of the other, or, under **Maybe a narrower kind**, one
-name adds a detail and nearly all its scenes carry the other tag too.
-
-**Treat as one** groups the pair; **Not the same** keeps it apart and stops
-suggesting it. **Group tags yourself** groups any two tags on your scenes, or adds a
-tag to an existing group. **Counted as one** lists the groups, with **Count
-separately** (↺) to undo one. A group is shown under its general tag, or the one on
-more scenes. Curator counts a group as one tag for scoring, viewing patterns, tag
-answers (several answers in a group are averaged), Why these? taps and StashDB
-results in Find. Grouping starts a model update. Stash's own tags are not changed, and
-**Never** still applies to the tag it was set on.
 
 ### Tag sentiment
 
@@ -1032,6 +1013,43 @@ you send one, ties the events of a session together even when your window
 draws a new slot; without it, a new match slot starts a new session. Send a
 pick before you record it if recording it can open your result screen, so the
 result always follows its match.
+
+## Same tags
+
+**Manage → Same tags** helps when a library carries two names for one thing, such as
+**Blond Hair** and **Blonde Hair (Female)**, or a studio's tag next to the StashDB
+one. Each name then gets its own taste, its own share of what you watch and its own
+answers. Same tags suggests pairs that look like one tag and says why: most scenes
+with either carry both, the names match apart from wording (a "Female" qualifier, a
+plural, a common synonym), StashDB lists one as an alias of the other, or, under
+**Maybe a narrower kind**, one name adds a detail and nearly all its scenes carry the
+other tag too.
+
+**Treat as one** groups the pair; **Not the same** keeps it apart and stops
+suggesting it. **Group tags yourself** groups any two tags on your scenes, or adds a
+tag to an existing group. **Counted as one** lists the groups, with **Count
+separately** (↺) to undo one. A group is shown under its general tag, or the one on
+more scenes. Curator counts a group as one tag for scoring, viewing patterns, tag
+answers (several answers in a group are averaged), Why these? taps and StashDB
+results in Find. Grouping starts a model update. Stash's own tags are not changed, and
+**Never** still applies to the tag it was set on.
+
+## Tag kinds
+
+**Manage → Tag kinds** shows what Curator counts each tag as. Every tag on your scenes
+has a kind: **Theme** (what a scene is about), **Act**, **Clothing**, **Performer
+look**, **Technical**, or **Ignore**. Curator picks the kind from the tag's StashDB
+category, a parent tag's category, and a few defaults, and each row says why. The page
+opens on **To check**: tags StashDB doesn't know, where Curator guessed from the name.
+Search, or pick a kind to browse it, to change any other tag; tags on fewer than five
+scenes show up only in a search. **Your choices** lists the tags you changed, and ↺
+puts one back to Curator's default. A choice changes how the taste map uses the tag
+(themes shape islands and their names, clothing and looks count lightly, looks never
+name an island, acts and technical tags are left out). It also changes how
+recommendations count it: looks count as performer traits, and technical and ignored
+tags don't count toward your taste. Changes start a model update. Tags in the
+**Ignored tags** setting stay ignored until you remove them there. On the taste map,
+tap a tag on an island to open it here.
 
 ## Viewing history
 
