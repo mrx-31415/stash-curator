@@ -34,11 +34,13 @@ func TestTasteIslandsOnDatabase(t *testing.T) {
 	type island struct {
 		Name string   `json:"name"`
 		Size int      `json:"size"`
-		Tags []string `json:"tags"`
+		Tags   []string  `json:"tags"`
+		Shares []float64 `json:"shares"`
+		Lib    []float64 `json:"lib"`
 	}
 	islands := make([]island, len(res.islands))
 	for k, info := range res.islands {
-		islands[k] = island{info.name, info.size, info.tags}
+		islands[k] = island{info.name, info.size, info.tags, info.shares, info.libShares}
 	}
 	raw, _ := json.Marshal(map[string]any{"id": res.sceneIDs, "island": res.island, "x": res.x, "y": res.y, "islands": islands, "kind": in.kind})
 	if err := os.WriteFile(out, raw, 0o644); err != nil {

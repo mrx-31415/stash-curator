@@ -621,8 +621,10 @@ every card is blurred until you hover it.
 **Insights → Taste map** draws your whole library as a chart. Every scene is a
 dot, placed so alike scenes sit together, and the scenes you've watched glow.
 Groups of alike scenes form coloured islands, each named by the tags that set it
-apart, such as *Doctor & Hospital*. Tap an island to see its tags, how much of it
-you've watched compared with your average, the unwatched scenes that fit you best,
+apart, such as *Doctor & Hospital*; two tags that split an island between them read
+as *A or B*. Tap an island to see the tags that are more common there than across
+your library, with the share of its scenes that carry each, how much of it you've
+watched compared with your average, the unwatched scenes that fit you best,
 and **Explore**, which plays 12 of them as a Stash queue. Below the map, **Islands
 to explore** lists islands that fit your taste but that you've watched less of.
 

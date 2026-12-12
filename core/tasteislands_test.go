@@ -289,3 +289,45 @@ func TestIslandOfOnlyLooksStillGetsAName(t *testing.T) {
 		t.Fatalf("looks-only island left unnamed: %q", out[0].name)
 	}
 }
+
+// An island split between two tags is named "A or B", and its standouts
+// are what most of its scenes share, looks included, with both shares.
+func TestIslandOfTwoHalvesAndItsStandouts(t *testing.T) {
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}, kind: map[string]string{}}
+	keep := []string{"am", "ps", "ass", "x", "y"}
+	for k, t := range keep {
+		in.category[t] = "Themes"
+		in.tagName[t] = []string{"Amateur", "Pornstar", "Big Ass", "Office", "Nurse"}[k]
+	}
+	in.kind["ass"] = tagKindLook
+	var tagsets [][]int32
+	var labels []int
+	add := func(n, label int, tags ...int32) {
+		for k := 0; k < n; k++ {
+			tagsets = append(tagsets, tags)
+			labels = append(labels, label)
+		}
+	}
+	add(20, 0, 0, 2)
+	add(20, 0, 1, 2)
+	add(40, 1, 3, 4)
+	out := nameIslands(in, keep, tagsets, labels)
+	if out[0].name != "Amateur or Pornstar" && out[0].name != "Pornstar or Amateur" {
+		t.Fatalf("split island named %q", out[0].name)
+	}
+	if strings.Contains(out[1].name, " or ") {
+		t.Fatalf("island where the tags go together named %q", out[1].name)
+	}
+	found := false
+	for k, name := range out[0].tags {
+		if name == "Big Ass" {
+			found = true
+			if out[0].shares[k] != 1 || out[0].libShares[k] != 0.5 {
+				t.Fatalf("Big Ass shares %v / %v", out[0].shares[k], out[0].libShares[k])
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("standouts %v leave out the look every scene shares", out[0].tags)
+	}
+}

@@ -10413,6 +10413,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 }
 
 /* Performer map: one row of chips per kind of look (shape, cup, age…). */
+.curator-tastemap-tag-share { opacity: 0.65; font-variant-numeric: tabular-nums; }
+
 .curator-perfmap-mix {
   display: grid;
   gap: 0.3rem;
