@@ -30,7 +30,7 @@ import (
 
 // tasteIslandVersion is part of the input fingerprint: bump it when the
 // algorithm or its settings change so the next model update rebuilds islands.
-const tasteIslandVersion = 9
+const tasteIslandVersion = 10
 
 const (
 	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
@@ -813,6 +813,7 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		}
 	}
 	islandIDF := make([]float64, d)
+	lookIDF := make([]float64, d)
 	ancestorsIn := make([]map[int]bool, d)
 	col := map[string]int{}
 	for j, t := range keep {
@@ -825,7 +826,9 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		if ungrouped && (libShare > islandGroundShare || islandIDF[j] < 1) {
 			islandIDF[j] = 0
 		}
-		// Names say what an island is about; looks only nudge where scenes sit.
+		// Names say what an island is about; looks only nudge where scenes
+		// sit, and name an island only when nothing else stands out.
+		lookIDF[j] = islandIDF[j]
 		if in.kindOf(t) == tagKindLook {
 			islandIDF[j] = 0
 		}
@@ -836,7 +839,7 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 			}
 		}
 	}
-	pick := func(c int, minShare float64) []int {
+	pick := func(c int, minShare float64, islandIDF []float64) []int {
 		lift := make([]float64, d)
 		var cand []int
 		for j := 0; j < d; j++ {
@@ -927,9 +930,12 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 	}
 	out := make([]islandInfo, nI)
 	for c := 0; c < nI; c++ {
-		tags := pick(c, islandNameShare)
+		tags := pick(c, islandNameShare, islandIDF)
 		if len(tags) < 2 {
-			tags = pick(c, islandNameLoose)
+			tags = pick(c, islandNameLoose, islandIDF)
+		}
+		if len(tags) == 0 {
+			tags = pick(c, islandNameLoose, lookIDF)
 		}
 		info := islandInfo{size: size[c]}
 		for _, j := range tags {
@@ -986,9 +992,14 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 			base[c] = name(tags, 2)
 		}
 		for _, c := range group {
+			// A tag that reads like a word already in the name adds nothing.
+			words := map[string]bool{}
+			for _, w := range strings.Split(base[c], " & ") {
+				words[w] = true
+			}
 			best, bestGap := -1, 0.0
 			for j := 0; j < d; j++ {
-				if islandIDF[j] == 0 || share[c][j] < islandNameLoose {
+				if islandIDF[j] == 0 || share[c][j] < islandNameLoose || words[clean(in.tagName[keep[j]])] {
 					continue
 				}
 				gap := share[c][j]
