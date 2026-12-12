@@ -30,7 +30,7 @@ import (
 
 // tasteIslandVersion is part of the input fingerprint: bump it when the
 // algorithm or its settings change so the next model update rebuilds islands.
-const tasteIslandVersion = 8
+const tasteIslandVersion = 9
 
 const (
 	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
@@ -71,25 +71,16 @@ const (
 	islandTrim          = 0.01
 )
 
-// StashDB categories that say what happens or how it is filmed, not what a
-// scene is about. Performer looks are already out: their role is not content.
-var islandLeaveOutCategories = map[string]bool{
-	"Acts": true, "Finishers": true, "Shot Type": true, "Surfaces": true, "Misc": true,
+// How much each tag kind (tagkinds.go) counts on the map. Acts, technical
+// and ignored tags do not count: they say what happens or how it is filmed,
+// not what a scene is about. Clothing and performer looks count lightly: a
+// massage in leggings is a massage, but a MILF teacher scene is not quite a
+// young student one.
+var islandKindWeight = map[string]float32{
+	tagKindTheme:    1,
+	tagKindClothing: 0.6,
+	tagKindLook:     0.4,
 }
-
-// Activities and settings StashDB files under Acts: they say what a scene is
-// about (a massage, a striptease, a yoga class), so they count as themes.
-var islandThemeActs = map[string]bool{
-	"Massage": true, "Nuru Massage": true, "Nuru": true, "Striptease": true, "Twerking": true,
-	"Bondage": true, "Washing": true, "Yoga": true, "Cleaning": true, "Dancing": true,
-}
-
-// Clothing says less about what a scene is about than its setting or story:
-// a massage in leggings is a massage. Clothing tags count at this weight.
-var islandClothingWeight float32 = 0.6
-
-// Name order: what a scene is about leads; how it looks follows.
-var islandNameLate = map[string]bool{"Clothing": true, "Orientation": true, "Age Group": true}
 
 type islandInput struct {
 	sceneIDs    []string
@@ -100,6 +91,7 @@ type islandInput struct {
 	tagName     map[string]string
 	parents     map[string][]string
 	category    map[string]string // StashDB category name of the tag itself
+	kind        map[string]string // tag kind (tagkinds.go); missing = theme
 	fingerprint string
 }
 
@@ -110,7 +102,7 @@ func loadIslandInput(db dbx) (*islandInput, error) {
 	}
 	h := sha256.New()
 	fmt.Fprintf(h, "v%d\x00", tasteIslandVersion)
-	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}}
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}, kind: map[string]string{}}
 	index := map[string]int{}
 	rows, err := db.Query(`SELECT scene_id, coalesce(details, ''), coalesce(studio_id, '') FROM source_scene ORDER BY scene_id`)
 	if err != nil {
@@ -133,21 +125,18 @@ func loadIslandInput(db dbx) (*islandInput, error) {
 		return nil, err
 	}
 	in.tags = make([][]string, len(in.sceneIDs))
-	// The Ignored tags setting holds tag names; drop those tags by id.
-	ignoredNames := featureIgnoredTags(db)
-	for _, name := range ignoredNames {
-		fmt.Fprintf(h, "i%s\x00", name)
-	}
-	ignored, err := featureIgnoredTagIDs(db, ignoredNames)
+	kinds, err := resolveTagKinds(db)
 	if err != nil {
 		return nil, err
+	}
+	for tagID, k := range kinds {
+		in.kind[tagID] = k.kind
 	}
 	rows, err = db.Query(`
 SELECT st.scene_id, st.tag_id
 FROM scene_tag st
-JOIN tag_role r ON r.tag_id = st.tag_id AND r.config_version = ? AND r.role = 'content'
 WHERE st.provenance = 'scene'
-ORDER BY st.scene_id, st.tag_id`, configVersion)
+ORDER BY st.scene_id, st.tag_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -158,11 +147,11 @@ ORDER BY st.scene_id, st.tag_id`, configVersion)
 			return nil, err
 		}
 		k, ok := index[sceneID]
-		if !ok || ignored[tagID] {
+		if !ok || islandKindWeight[in.kindOf(tagID)] <= 0 {
 			continue
 		}
 		in.tags[k] = append(in.tags[k], tagID)
-		fmt.Fprintf(h, "t%s\x00%s\x00", sceneID, tagID)
+		fmt.Fprintf(h, "t%s\x00%s\x00%s\x00", sceneID, tagID, in.kindOf(tagID))
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -257,22 +246,12 @@ func (in *islandInput) categoryOf(tagID string) string {
 	return ""
 }
 
-func (in *islandInput) leftOut(tagID string) bool {
-	if islandThemeActs[in.tagName[tagID]] {
-		return false
+// kindOf is the tag's kind; tags without one (tests) are themes.
+func (in *islandInput) kindOf(tagID string) string {
+	if k := in.kind[tagID]; k != "" {
+		return k
 	}
-	out := func(t string) bool {
-		return islandLeaveOutCategories[in.category[t]] || islandLeaveOutCategories[in.tagName[t]]
-	}
-	if out(tagID) {
-		return true
-	}
-	for _, a := range in.ancestors(tagID) {
-		if out(a) {
-			return true
-		}
-	}
-	return false
+	return tagKindTheme
 }
 
 var islandWord = regexp.MustCompile(`[a-zA-Z]{3,}`)
@@ -309,7 +288,7 @@ type islandVectors struct {
 // sceneThemeVectors describes each scene by its descriptive tags, with
 // related-tag credit and studio and description hints. Nil when nothing is
 // tagged.
-func sceneThemeVectors(in *islandInput, threads int) *islandVectors {
+func sceneThemeVectors(in *islandInput, threads int, weights map[string]float32) *islandVectors {
 	n0 := len(in.sceneIDs)
 	count := map[string]int{}
 	for _, ts := range in.tags {
@@ -320,7 +299,7 @@ func sceneThemeVectors(in *islandInput, threads int) *islandVectors {
 	minCount := max(islandMinTagFloor, int(math.Round(float64(n0)*islandMinTagShare)))
 	var keep []string
 	for t, c := range count {
-		if c >= minCount && float64(c)/float64(n0) <= islandGroundShare && !in.leftOut(t) {
+		if c >= minCount && float64(c)/float64(n0) <= islandGroundShare && weights[in.kindOf(t)] > 0 {
 			keep = append(keep, t)
 		}
 	}
@@ -330,10 +309,7 @@ func sceneThemeVectors(in *islandInput, threads int) *islandVectors {
 	idf := make([]float32, d)
 	for j, t := range keep {
 		col[t] = int32(j)
-		idf[j] = float32(math.Log(float64(n0) / float64(count[t])))
-		if in.categoryOf(t) == "Clothing" {
-			idf[j] *= islandClothingWeight
-		}
+		idf[j] = float32(math.Log(float64(n0)/float64(count[t]))) * weights[in.kindOf(t)]
 	}
 	studioScenes := map[string]int{}
 	for _, s := range in.studios {
@@ -471,7 +447,7 @@ func sceneThemeVectors(in *islandInput, threads int) *islandVectors {
 }
 
 func buildTasteIslands(in *islandInput, threads int) *islandResult {
-	vs := sceneThemeVectors(in, threads)
+	vs := sceneThemeVectors(in, threads, islandKindWeight)
 	if vs == nil {
 		return &islandResult{}
 	}
@@ -479,7 +455,16 @@ func buildTasteIslands(in *islandInput, threads int) *islandResult {
 	n := len(placed)
 	var rich, thin []int
 	for k, ts := range tagsets {
-		if len(ts) >= islandRichTags {
+		// A look counts as half a tag towards being well tagged.
+		about := 0.0
+		for _, j := range ts {
+			if in.kindOf(keep[j]) == tagKindLook {
+				about += 0.5
+			} else {
+				about++
+			}
+		}
+		if about >= islandRichTags {
 			rich = append(rich, k)
 		} else {
 			thin = append(thin, k)
@@ -840,6 +825,10 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		if ungrouped && (libShare > islandGroundShare || islandIDF[j] < 1) {
 			islandIDF[j] = 0
 		}
+		// Names say what an island is about; looks only nudge where scenes sit.
+		if in.kindOf(t) == tagKindLook {
+			islandIDF[j] = 0
+		}
 		ancestorsIn[j] = map[int]bool{}
 		for _, a := range in.ancestors(t) {
 			if l, ok := col[a]; ok {
@@ -890,7 +879,10 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		x, y := int32(min(a, b)), int32(max(a, b))
 		return float64(pair[[2]int32{x, y}])/math.Min(libCount[a], libCount[b]) > islandTogether
 	}
-	late := func(j int) bool { return islandNameLate[in.categoryOf(keep[j])] }
+	late := func(j int) bool {
+		k := in.kindOf(keep[j])
+		return k == tagKindClothing || in.categoryOf(keep[j]) == "Orientation"
+	}
 	clean := func(name string) string {
 		if i := strings.Index(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
 			name = name[:i]

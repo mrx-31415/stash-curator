@@ -47,7 +47,7 @@ func TestPerformerMapOnDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vs := sceneThemeVectors(in, nthreads(0))
+	vs := sceneThemeVectors(in, nthreads(0), perfMapThemeWeights())
 	res := buildPerformerMap(in, pin, vs, nthreads(0))
 	t.Logf("%v: %d performers, %d groups", time.Since(started), len(res.ids), len(res.groups))
 	sea := 0

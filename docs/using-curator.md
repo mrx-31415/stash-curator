@@ -650,17 +650,22 @@ matching, so titles, names and aliases all work. The map flies to the scene,
 rings it and opens its island. Pick a performer to light up all of their scenes
 at once, with the island that holds most of them opened.
 
-Scenes are placed by their descriptive tags: themes, roles, places, relations
-and, more lightly, clothing, but not acts, finishers, shot types or how performers
-look. A few activities that StashDB files under acts do count, because they say
-what a scene is about: massage, nuru, striptease, twerking, bondage, washing,
-yoga, cleaning and dancing. Related tags count partly as each other. A scene's studio and the tags of scenes with
-similar descriptions help place it, which matters most for scenes with few tags.
-Only scenes with at least three such tags form islands; the rest are placed beside
-the scenes they resemble and join an island when most of those agree. Tags in
-the **Ignored tags** setting are left out of the map too; add a tag there if it
-splits islands without saying anything about the scenes, such as one your
-tagging adds to only some scenes even though it fits nearly all of them.
+Scenes are placed by their descriptive tags: themes, roles, places and
+relations count fully, clothing and how performers look count more lightly, and
+acts, finishers and shot types don't count. So a MILF teacher scene sits near
+other teacher scenes, but a little apart from young-student ones. Island names
+only use what a scene is about, never looks. Curator works out what each tag is
+from its StashDB category; a few activities StashDB files under acts count as
+themes, because they say what a scene is about: massage, nuru, striptease,
+twerking, bondage, washing, yoga, cleaning and dancing. Related tags count
+partly as each other. A scene's studio and the tags of scenes with similar
+descriptions help place it, which matters most for scenes with few tags. Only
+scenes with at least three such tags (a look counts as half) form islands; the
+rest are placed beside the scenes they resemble and join an island when most of
+those agree. Tags in the **Ignored tags** setting are left out of the map, and
+of Your taste, tag questions and matchups too; add a tag there if it splits
+islands without saying anything about the scenes, such as one your tagging adds
+to only some scenes even though it fits nearly all of them.
 
 The map is rebuilt during **Sync and build recommendations** when tags, studios
 or descriptions have changed (seconds, even for libraries of tens of thousands of scenes). What you've

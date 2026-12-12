@@ -312,6 +312,15 @@ FROM source_performer ORDER BY performer_id`},
 			return "", err
 		}
 	}
+	kinds, err := readTagKindOverrides(db)
+	if err != nil {
+		return "", err
+	}
+	if part := tagKindOverridesFingerprint(kinds); part != "" {
+		if _, err := digest.Write([]byte("tag_kinds\x00" + part + "\n")); err != nil {
+			return "", err
+		}
+	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
@@ -350,12 +359,16 @@ WHERE p.blocked = 0 AND p.value <> 0 ORDER BY p.tag_id`)
 	if err != nil {
 		return nil, err
 	}
+	overrides, err := readTagKindOverrides(db)
+	if err != nil {
+		return nil, err
+	}
 	for _, tag := range tags {
 		match, err := index.resolve(db, tag.tagID, tag.name)
 		if err != nil {
 			return nil, err
 		}
-		if resolveTagRole(tag.tagID, tag.name, match).role == "performer_attribute" {
+		if withTagKindOverride(resolveTagRole(tag.tagID, tag.name, match), overrides[tag.tagID]).role == "performer_attribute" {
 			traits[tag.tagID] = true
 		}
 	}
@@ -440,11 +453,21 @@ func resolveTagRole(tagID, name string, taxonomy taxonomyMatch) tagRoleResult {
 	return tagRoleResult{"content", "content_default", taxonomy}
 }
 
-// resolveTagRoles mirrors FeatureBuilder._resolve_tag_roles.
-func resolveTagRoles(db dbx) (map[string]tagRoleResult, error) {
+// resolveTagRoles mirrors FeatureBuilder._resolve_tag_roles. Tags named in
+// the Ignored tags setting are ignored, and a user's tag-kind choice wins
+// over the defaults, so every reader of tag_role sees both.
+func resolveTagRoles(db dbx, ignoredTags []string) (map[string]tagRoleResult, error) {
 	index, err := newTaxonomyIndex(db)
 	if err != nil {
 		return nil, err
+	}
+	overrides, err := readTagKindOverrides(db)
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for _, name := range ignoredTags {
+		ignored[name] = true
 	}
 	type tagRow struct {
 		tagID string
@@ -473,7 +496,11 @@ func resolveTagRoles(db dbx) (map[string]tagRoleResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		roles[tag.tagID] = resolveTagRole(tag.tagID, tag.name, match)
+		result := resolveTagRole(tag.tagID, tag.name, match)
+		if ignored[tag.name] {
+			result = tagRoleResult{"ignored", "configured_ignored_tags", match}
+		}
+		roles[tag.tagID] = withTagKindOverride(result, overrides[tag.tagID])
 	}
 	return roles, nil
 }
@@ -1426,7 +1453,7 @@ ON CONFLICT(feature_version) DO UPDATE SET status='building', error=NULL`,
 	err = rec.stage("feature_build", "", func() error {
 		if err := rec.stage("", "feature.roles", func() error {
 			var err error
-			roles, err = resolveTagRoles(db)
+			roles, err = resolveTagRoles(db, ignoredTags)
 			return err
 		}); err != nil {
 			return err

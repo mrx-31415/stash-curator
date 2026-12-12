@@ -20,7 +20,14 @@ from curator.features.measurements import (
     presence_category,
 )
 from curator.features.tag_groups import read_tag_groups
-from curator.features.tag_roles import TagRole, TagRoleResolver, TagRoleResult
+from curator.features.tag_roles import (
+    TagRole,
+    TagRoleResolver,
+    TagRoleResult,
+    read_tag_kind_overrides,
+    tag_kind_overrides_fingerprint,
+    with_tag_kind_override,
+)
 from curator.profiling import record_duration, span
 from curator.storage import transaction
 from curator.storage.artifacts import (
@@ -297,6 +304,8 @@ class FeatureBuilder:
             digest.update(f"answered_traits\0{','.join(sorted(traits))}\n".encode())
         if part := read_tag_groups(self.connection).fingerprint():
             digest.update(f"tag_groups\0{part}\n".encode())
+        if part := tag_kind_overrides_fingerprint(read_tag_kind_overrides(self.connection)):
+            digest.update(f"tag_kinds\0{part}\n".encode())
         return digest.hexdigest()
 
     def _answered_trait_tag_ids(self) -> frozenset[str]:
@@ -317,26 +326,32 @@ class FeatureBuilder:
             return frozenset()
         resolver = TagRoleResolver(self.config.feature)
         taxonomy = TaxonomyIndex(self.connection)
+        overrides = read_tag_kind_overrides(self.connection)
         return frozenset(
             str(row[0])
             for row in rows
-            if resolver.resolve(str(row[0]), row[1], taxonomy.resolve(str(row[0]), row[1])).role
+            if with_tag_kind_override(
+                resolver.resolve(str(row[0]), row[1], taxonomy.resolve(str(row[0]), row[1])),
+                overrides.get(str(row[0])),
+            ).role
             is TagRole.PERFORMER_ATTRIBUTE
         )
 
     def _resolve_tag_roles(self) -> dict[str, TagRoleResult]:
+        """Tags named in Ignored tags are ignored; a user's tag-kind choice wins."""
         resolver = TagRoleResolver(self.config.feature)
         taxonomy = TaxonomyIndex(self.connection)
-        return {
-            str(row["tag_id"]): resolver.resolve(
-                str(row["tag_id"]),
-                row["name"],
-                taxonomy.resolve(str(row["tag_id"]), row["name"]),
-            )
-            for row in self.connection.execute(
-                "SELECT tag_id, name FROM source_tag ORDER BY tag_id"
-            )
-        }
+        overrides = read_tag_kind_overrides(self.connection)
+        ignored = frozenset(self.config.feature.ignored_tags)
+        roles: dict[str, TagRoleResult] = {}
+        for row in self.connection.execute("SELECT tag_id, name FROM source_tag ORDER BY tag_id"):
+            tag_id = str(row["tag_id"])
+            match = taxonomy.resolve(tag_id, row["name"])
+            result = resolver.resolve(tag_id, row["name"], match)
+            if (row["name"] or "") in ignored:
+                result = TagRoleResult(TagRole.IGNORED, "configured_ignored_tags", match)
+            roles[tag_id] = with_tag_kind_override(result, overrides.get(tag_id))
+        return roles
 
     def _tag_weights(
         self, base: dict[str, float], document_frequency: dict[str, int], total: int

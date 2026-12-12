@@ -280,6 +280,10 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetSceneAffinities(pluginDir, payload)
 	case "get_tag_questions":
 		return opGetTagQuestions(pluginDir, payload)
+	case "get_tag_kinds":
+		return opGetTagKinds(pluginDir, payload)
+	case "set_tag_kind":
+		return opSetTagKind(pluginDir, payload)
 	case "get_tag_groups":
 		return opGetTagGroups(pluginDir, payload)
 	case "set_tag_group":

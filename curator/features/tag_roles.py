@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -108,3 +109,46 @@ class TagRoleResolver:
                 TagRole.WORKFLOW_ADMINISTRATIVE, "bracketed_automation_default", taxonomy
             )
         return TagRoleResult(TagRole.CONTENT, "content_default", taxonomy)
+
+
+TAG_KIND_OVERRIDES_META_KEY = "tag_kind_overrides"
+TAG_KINDS = ("theme", "act", "clothing", "look", "technical", "ignore")
+_KIND_ROLES = {
+    "look": TagRole.PERFORMER_ATTRIBUTE,
+    "technical": TagRole.QUALITY_TECHNICAL,
+    "ignore": TagRole.IGNORED,
+}
+
+
+def read_tag_kind_overrides(connection: sqlite3.Connection) -> dict[str, str]:
+    """The user's tag-kind choices (tag_id -> kind); mirrors readTagKindOverrides."""
+    row = connection.execute(
+        "SELECT value FROM application_meta WHERE key=?", (TAG_KIND_OVERRIDES_META_KEY,)
+    ).fetchone()
+    if row is None:
+        return {}
+    try:
+        kinds = json.loads(row[0]).get("kinds") or {}
+    except (ValueError, AttributeError):
+        return {}
+    if not isinstance(kinds, dict):
+        return {}
+    return {
+        str(tag_id).strip(): kind
+        for tag_id, kind in kinds.items()
+        if str(tag_id).strip() and kind in TAG_KINDS
+    }
+
+
+def tag_kind_overrides_fingerprint(kinds: dict[str, str]) -> str:
+    """Mirrors tagKindOverridesFingerprint: "" without choices."""
+    return ",".join(f"{tag_id}={kinds[tag_id]}" for tag_id in sorted(kinds))
+
+
+def with_tag_kind_override(result: TagRoleResult, kind: str | None) -> TagRoleResult:
+    """A user's choice replaces the resolved role; mirrors withTagKindOverride."""
+    if not kind:
+        return result
+    return TagRoleResult(
+        _KIND_ROLES.get(kind, TagRole.CONTENT), f"user_choice:{kind}", result.taxonomy
+    )

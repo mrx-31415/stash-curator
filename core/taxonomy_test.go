@@ -75,7 +75,7 @@ VALUES ('missing','https://stashdb.org/graphql','remote-missing'),('empty','http
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles, err := resolveTagRoles(db)
+	roles, err := resolveTagRoles(db, nil)
 	if err != nil || len(roles) != 2 {
 		t.Fatalf("resolve roles: %v, %v", roles, err)
 	}
