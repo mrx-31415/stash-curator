@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.68.0](https://github.com/mrx-31415/stash-curator/compare/v0.67.0...v0.68.0) (2026-12-12)
+
+
+### Features
+
+* decide what each tag means in one place, with user choices ([#538](https://github.com/mrx-31415/stash-curator/issues/538)) ([9817154](https://github.com/mrx-31415/stash-curator/commit/981715418256563bcf86b718f92375e202d5cf13))
+
 ## [0.67.0](https://github.com/mrx-31415/stash-curator/compare/v0.66.0...v0.67.0) (2026-12-12)
 
 
