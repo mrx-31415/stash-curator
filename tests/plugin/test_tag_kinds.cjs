@@ -50,3 +50,6 @@ assert.match(source, /view=manage&section=tag_kinds&tag=\$\{encodeURIComponent\(
 // Same tags sits under Manage too, and old Curate links still reach it.
 assert.match(source, /value: "same_tags",\n\s+label: "Same tags",\n\s+icon: faClone,\n\s+maintenance: true,/);
 assert.match(source, /requestedView === "curate" && route\.get\("section"\) === "same_tags"/);
+
+// A right guess can be kept with one tap, which takes it off To check.
+assert.match(source, /tagKindGuess\(tag\) && React\.createElement\(Button, \{[\s\S]{0,300}onClick: \(\) => choose\(tag, tag\.kind\)/);

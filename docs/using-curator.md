@@ -1040,16 +1040,16 @@ results in Find. Grouping starts a model update. Stash's own tags are not change
 has a kind: **Theme** (what a scene is about), **Act**, **Clothing**, **Performer
 look**, **Technical**, or **Ignore**. Curator picks the kind from the tag's StashDB
 category, a parent tag's category, and a few defaults, and each row says why. The page
-opens on **To check**: tags StashDB doesn't know, where Curator guessed from the name.
-Search, or pick a kind to browse it, to change any other tag; tags on fewer than five
-scenes show up only in a search. **Your choices** lists the tags you changed, and ↺
-puts one back to Curator's default. A choice changes how the taste map uses the tag
-(themes shape islands and their names, clothing and looks count lightly, looks never
-name an island, acts and technical tags are left out). It also changes how
-recommendations count it: looks count as performer traits, and technical and ignored
-tags don't count toward your taste. Changes start a model update. Tags in the
-**Ignored tags** setting stay ignored until you remove them there. On the taste map,
-tap a tag on an island to open it here.
+opens on **To check**: tags StashDB doesn't know, where Curator guessed from the name;
+pick the right kind, or ✓ when the guess is right. Search, or pick a kind to browse
+it, to change any other tag; tags on fewer than five scenes show up only in a search.
+**Your choices** lists the tags you changed, and ↺ puts one back to Curator's default.
+A choice changes how the taste map uses the tag (themes shape islands and their names,
+clothing and looks count lightly, looks never name an island, acts and technical tags
+are left out). It also changes how recommendations count it: looks count as performer
+traits, and technical and ignored tags don't count toward your taste. Changes start a
+model update. Tags in the **Ignored tags** setting stay ignored until you remove them
+there. On the taste map, tap a tag on an island to open it here.
 
 ## Viewing history
 
