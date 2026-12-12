@@ -162,6 +162,20 @@
       description: "Preview and export a privacy-safe status report for bug reports.",
     },
     {
+      value: "same_tags",
+      label: "Same tags",
+      icon: faClone,
+      maintenance: true,
+      description: "Tags that mean the same thing, counted as one.",
+    },
+    {
+      value: "tag_kinds",
+      label: "Tag kinds",
+      icon: libraries.FontAwesomeSolid.faTags || faTag,
+      maintenance: true,
+      description: "What each tag counts as: theme, act, clothing, performer look, technical, or ignored.",
+    },
+    {
       value: "settings",
       label: "Settings",
       icon: faCog,
@@ -220,7 +234,7 @@
     value: "manage",
     label: "Manage",
     icon: faWrench,
-    description: "Feedback history, recent recommendations, sentiment review, prune queues, backups, tasks, diagnostics, settings, and profiling.",
+    description: "Feedback history, recent recommendations, sentiment review, prune queues, backups, tasks, diagnostics, same tags, tag kinds, settings, and profiling.",
   };
   // Find groups the three "find new content" surfaces (Similar, Expand,
   // Performer Hunt) under one primary nav item with inner tabs (issue #192).
@@ -264,12 +278,6 @@
       label: "Tag questions",
       icon: faCircleQuestion,
       description: "A few quick questions about the tags that would change your recommendations most.",
-    },
-    {
-      value: "same_tags",
-      label: "Same tags",
-      icon: faClone,
-      description: "Tags that mean the same thing, counted as one.",
     },
     {
       value: "reasons",
@@ -9355,8 +9363,14 @@
       React.createElement(
         "div",
         { className: "curator-tastemap-tags" },
-        island.tags.map((tag) => React.createElement("span", { key: tag.id }, tag.name))
+        island.tags.map((tag) => React.createElement("button", {
+          key: tag.id,
+          type: "button",
+          title: `Change what ${tag.name} counts as`,
+          onClick: () => history.push({ pathname: window.location.pathname, search: `?view=manage&section=tag_kinds&tag=${encodeURIComponent(tag.name)}` }),
+        }, tag.name))
       ),
+      React.createElement("p", { className: "curator-insight-hint curator-tastemap-tags-hint" }, "Tap a tag to change what it counts as."),
       island.explore.length > 0 && React.createElement(
         Button,
         { variant: "primary", onClick: () => tasteMapQueue(history, island.explore) },
@@ -9791,6 +9805,227 @@
     );
   }
 
+  // Tags: what each tag is (theme, act, clothing, look, technical, ignore),
+  // why Curator thinks so, and the user's own choice. Stash's tags never
+  // change; a choice only changes how Curator counts the tag.
+  const TAG_KIND_INFO = {
+    theme: { label: "Theme", hint: "What a scene is about. Shapes the map's islands and their names." },
+    act: { label: "Act", hint: "What happens on screen. Counts for recommendations, not for map islands." },
+    clothing: { label: "Clothing", hint: "Counts for recommendations, and lightly for map islands." },
+    look: { label: "Performer look", hint: "How performers look. Counts lightly for map islands and never names one." },
+    technical: { label: "Technical", hint: "Camera, quality or workflow. Doesn't count toward your taste." },
+    ignore: { label: "Ignore", hint: "Left out of everything in Curator. Stash keeps the tag." },
+  };
+  const TAG_KINDS_PAGE = 60;
+  // Tags on fewer scenes than this barely move anything; they stay out of
+  // the lists unless searched for.
+  const TAG_KINDS_SMALL = 5;
+
+  // Curator's real guesses: no StashDB category, decided by name alone.
+  function tagKindGuess(tag) {
+    return !tag.chosen && tag.scene_count >= TAG_KINDS_SMALL && tag.share >= 0.001
+      && (tag.reason === "default" || tag.reason === "name describes the performer");
+  }
+
+  function tagKindLabel(kind) {
+    return (TAG_KIND_INFO[kind] || { label: kind }).label;
+  }
+
+  // Why a tag has its kind, in plain words.
+  function tagKindReason(reason) {
+    if (reason === "default") return "Not on StashDB, so Curator guessed a theme";
+    if (reason === "Curator default: theme") return "On Curator's list of acts that set a theme";
+    if (reason === "StashDB: about the performer") return "StashDB says it describes the performer";
+    if (reason === "name describes the performer") return "Its name describes the performer";
+    if (reason === "bracketed name") return "Bracketed name, like a workflow tag";
+    if (reason === "Ignored tags setting") return "In the Ignored tags setting";
+    const parent = /^parent (.+) \(StashDB: (.+)\)$/.exec(reason || "");
+    if (parent) return `Sits under ${parent[1]} (StashDB ${parent[2]})`;
+    if ((reason || "").startsWith("parent ")) return `Sits under ${reason.slice(7)}`;
+    if ((reason || "").startsWith("StashDB: ")) return `StashDB category ${reason.slice(9)}`;
+    if ((reason || "").startsWith("name rule ")) return `Name starts like ${reason.slice(10)}`;
+    return reason || "";
+  }
+
+  function tagKindShare(share) {
+    if (share >= 0.1) return `${Math.round(share * 100)}%`;
+    if (share >= 0.001) return `${(share * 100).toFixed(1)}%`;
+    return "<0.1%";
+  }
+
+  function TagKinds({ initialQuery }) {
+    const [data, setData] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [busy, setBusy] = React.useState("");
+    const [note, setNote] = React.useState(null);
+    const [query, setQuery] = React.useState(initialQuery || "");
+    const [show, setShow] = React.useState("check");
+    const [limit, setLimit] = React.useState(TAG_KINDS_PAGE);
+    // Open on wide screens; on a phone it would push the list off screen.
+    const [legendOpen] = React.useState(() => window.innerWidth > 700);
+    useCuratorActivity("tag-kinds", data === null && !error, "Reading your tags…");
+
+    React.useEffect(() => {
+      operation({ operation: "get_tag_kinds" })
+        .then(setData)
+        .catch((err) => setError(String((err && err.message) || err)));
+    }, []);
+    React.useEffect(() => { setLimit(TAG_KINDS_PAGE); }, [query, show]);
+
+    const choose = async (tag, kind, undo = true) => {
+      setBusy(tag.tag_id);
+      setError("");
+      try {
+        setData(await operation({ operation: "set_tag_kind", tag_id: tag.tag_id, kind }));
+        const now = kind || tag.default_kind;
+        setNote({
+          text: kind
+            ? `${tag.name} is now ${tagKindLabel(now).toLowerCase() === "ignore" ? "ignored" : `a ${tagKindLabel(now).toLowerCase()}`}. The map and recommendations follow after the next model update.`
+            : `${tag.name} is back to Curator's default: ${tagKindLabel(now).toLowerCase()}.`,
+          undo: undo ? { tag, kind: tag.chosen ? tag.kind : "" } : null,
+        });
+      } catch (err) {
+        setError(String((err && err.message) || err));
+      } finally {
+        setBusy("");
+      }
+    };
+
+    if (data === null) {
+      return error
+        ? React.createElement("div", { className: "alert alert-danger" }, error)
+        : React.createElement("p", { className: "curator-insight-hint" }, "Reading your tags…");
+    }
+    const tags = data.tags || [];
+    const kinds = data.kinds || Object.keys(TAG_KIND_INFO);
+    const counts = new Map();
+    for (const tag of tags) counts.set(tag.kind, (counts.get(tag.kind) || 0) + 1);
+    const chosen = tags.filter((tag) => tag.chosen).length;
+    const guesses = tags.filter(tagKindGuess).length;
+    const needle = query.trim().toLowerCase();
+    // A search looks through every tag; otherwise the chip picks the list.
+    const shown = needle
+      ? tags.filter((tag) => tag.name.toLowerCase().includes(needle) || tag.tag_id === needle)
+      : tags.filter((tag) => (show === "check" ? tagKindGuess(tag)
+        : show === "chosen" ? tag.chosen
+          : tag.kind === show && (tag.chosen || tag.scene_count >= TAG_KINDS_SMALL)));
+    const small = !needle && show !== "check" && show !== "chosen"
+      ? tags.filter((tag) => tag.kind === show && !tag.chosen && tag.scene_count < TAG_KINDS_SMALL).length : 0;
+    const chip = (value, label, count) => React.createElement("button", {
+      key: value,
+      type: "button",
+      className: "curator-tag-kind-chip",
+      "aria-pressed": !needle && show === value,
+      title: TAG_KIND_INFO[value]?.hint,
+      onClick: () => setShow(value),
+    }, label, React.createElement("span", { className: "curator-tag-kind-chip-count" }, count.toLocaleString()));
+
+    return React.createElement(
+      "div",
+      { className: "curator-tag-kinds" },
+      React.createElement("p", { className: "curator-insight-hint" },
+        "Curator sorts your tags into kinds using StashDB's categories. Most need nothing from you. To check lists the tags StashDB doesn't know, where Curator had to guess; search or pick a kind to change any other tag. Stash's tags stay as they are."),
+      React.createElement(
+        "details",
+        { className: "curator-tag-kind-help", open: legendOpen },
+        React.createElement("summary", null, "What each kind does"),
+        React.createElement(
+          "dl",
+          { className: "curator-tag-kind-legend" },
+          kinds.map((kind) => React.createElement(
+            React.Fragment,
+            { key: kind },
+            React.createElement("dt", null, tagKindLabel(kind)),
+            React.createElement("dd", null, TAG_KIND_INFO[kind]?.hint || "")
+          ))
+        )
+      ),
+      error && React.createElement("div", { className: "alert alert-danger" }, error),
+      note && React.createElement(
+        "div",
+        { className: "curator-tag-groups-note", role: "status" },
+        React.createElement("span", null, note.text),
+        note.undo && React.createElement(Button, {
+          variant: "link", size: "sm", disabled: Boolean(busy),
+          onClick: () => { const { tag, kind } = note.undo; choose(tags.find((item) => item.tag_id === tag.tag_id) || tag, kind, false); },
+        }, "Undo")
+      ),
+      React.createElement(
+        "div",
+        { className: "curator-tag-kind-filters" },
+        React.createElement("input", {
+          type: "search",
+          className: "form-control form-control-sm curator-tag-kind-search",
+          placeholder: "Find a tag",
+          "aria-label": "Find a tag",
+          value: query,
+          onChange: (event) => setQuery(event.target.value),
+        }),
+        React.createElement(
+          "div",
+          { className: "curator-tag-kind-chips", role: "group", "aria-label": "Show tags of kind" },
+          chip("check", "To check", guesses),
+          chosen > 0 && chip("chosen", "Your choices", chosen),
+          kinds.filter((kind) => counts.get(kind)).map((kind) => chip(kind, tagKindLabel(kind), counts.get(kind)))
+        )
+      ),
+      shown.length === 0
+        ? React.createElement("p", { className: "curator-insight-hint" }, needle ? `No tag matching ${query.trim()}.`
+          : show === "check" ? "Nothing to check: StashDB knows every tag on more than a few of your scenes." : "No tags here.")
+        : React.createElement(
+          "ul",
+          { className: "curator-tag-kind-list" },
+          shown.slice(0, limit).map((tag) => {
+            const locked = !tag.chosen && tag.reason === "Ignored tags setting";
+            return React.createElement(
+              "li",
+              { key: tag.tag_id, className: "curator-tag-kind-row", "data-kind": tag.kind },
+              React.createElement(
+                "div",
+                { className: "curator-tag-kind-main" },
+                React.createElement("a", { href: `/tags/${tag.tag_id}`, className: "curator-tag-kind-name" }, tag.name),
+                React.createElement("span", { className: "curator-tag-kind-count" },
+                  `${tagGroupScenes(tag.scene_count)} · ${tagKindShare(tag.share)}`),
+                React.createElement("span", { className: "curator-tag-kind-share", "aria-hidden": "true" },
+                  React.createElement("span", { style: { width: `${Math.max(2, Math.round(Math.sqrt(tag.share) * 100))}%` } }))
+              ),
+              React.createElement("div", { className: "curator-tag-kind-why" },
+                tag.chosen
+                  ? `Your choice · Curator would say ${tagKindLabel(tag.default_kind).toLowerCase()} (${tagKindReason(tag.default_reason).replace(/^./, (c) => c.toLowerCase())})`
+                  : locked ? "In the Ignored tags setting; change it in Settings" : tagKindReason(tag.reason)),
+              React.createElement(
+                "div",
+                { className: "curator-tag-kind-actions" },
+                React.createElement(
+                  "select",
+                  {
+                    className: "form-control form-control-sm curator-tag-kind-select",
+                    "aria-label": `Kind of ${tag.name}`,
+                    value: tag.kind,
+                    disabled: Boolean(busy) || locked,
+                    onChange: (event) => choose(tag, event.target.value === tag.default_kind && tag.chosen ? "" : event.target.value),
+                  },
+                  kinds.map((kind) => React.createElement("option", { key: kind, value: kind },
+                    kind === tag.default_kind && tag.chosen ? `${tagKindLabel(kind)} (default)` : tagKindLabel(kind)))
+                ),
+                tag.chosen && React.createElement(Button, {
+                  variant: "outline-secondary", size: "sm", disabled: Boolean(busy),
+                  title: `Back to ${tagKindLabel(tag.default_kind)}`, "aria-label": `Reset ${tag.name} to Curator's default`,
+                  onClick: () => choose(tag, ""),
+                }, React.createElement(FontAwesomeIcon, { icon: faRotateLeft }))
+              )
+            );
+          })
+        ),
+      small > 0 && React.createElement("p", { className: "curator-insight-hint" },
+        `${small.toLocaleString()} more on fewer than ${TAG_KINDS_SMALL} scenes each; search to find one.`),
+      shown.length > limit && React.createElement(Button, {
+        variant: "secondary", size: "sm", className: "curator-tag-kind-more",
+        onClick: () => setLimit(limit + TAG_KINDS_PAGE * 2),
+      }, `Show more (${(shown.length - limit).toLocaleString()} left)`)
+    );
+  }
+
   function CuratePanel({ section, onSelectSection, sentimentQuery }) {
     const active = CURATE_SECTIONS.find((item) => item.value === section) || CURATE_SECTIONS[0];
     const chatFeed = React.useMemo(() => pageChatCurateFeed(active.value), [active.value]);
@@ -9799,7 +10034,6 @@
       performers: () => React.createElement(Matchups, { kind: MATCHUP_KINDS.performers }),
       "tag-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.tags }),
       "studio-matchups": () => React.createElement(Matchups, { kind: MATCHUP_KINDS.studios }),
-      same_tags: () => React.createElement(TagGroups),
       reasons: () => React.createElement(SceneReasons),
       sentiment: () => React.createElement(TasteProfilePanel, { embedded: true, initialQuery: sentimentQuery }),
       progress: () => React.createElement(CurateProgress, { onFixTag: (tagId) => onSelectSection("sentiment", { sentTag: tagId }) }),
@@ -16093,6 +16327,9 @@
     profiling: () => React.createElement(ProfilingPanel),
     settings: (extra) => React.createElement(SettingsPanel, extra),
     tasks: () => React.createElement(TasksPanel),
+    same_tags: () => React.createElement(TagGroups),
+    // ?tag= opens a tag from the taste map.
+    tag_kinds: () => React.createElement(TagKinds, { initialQuery: new URLSearchParams(window.location.search).get("tag") || "" }),
   };
 
   // The side-menu shell used by Manage: a section list on the left, the
@@ -16832,7 +17069,9 @@
     // as a soft alias into Manage forever — it resolves lane/currentSection
     // directly with no history.replace, so old bookmarks render identically
     // without ever rewriting the address bar to the canonical ?section= form.
+    // Same tags moved from Curate to Manage; old Curate links still open it.
     const lane = requestedView === "manage" || MAINTENANCE_ITEMS.some((item) => item.value === requestedView)
+      || (requestedView === "curate" && route.get("section") === "same_tags")
       ? "manage"
       : PRIMARY_NAV_ITEMS.some((item) => item.value === requestedView) ? requestedView : "for_you";
     const currentSection = lane === "manage"
@@ -17121,7 +17360,7 @@
       setFollowUps([]);
       route.set("view", "manage");
       if (section) route.set("section", section); else route.delete("section");
-      for (const param of ["performer", "label", "id", "type"]) route.delete(param);
+      for (const param of ["performer", "label", "id", "type", "tag"]) route.delete(param);
       history.push({ pathname: routeLocation.pathname, search: route.toString() });
     }
     function openInsights(section) {

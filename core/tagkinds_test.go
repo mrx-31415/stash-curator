@@ -53,6 +53,10 @@ func TestTagKindsFollowDefaultsInOrder(t *testing.T) {
 			t.Errorf("%s: got %q (%s), want %q", tagID, kinds[tagID].kind, kinds[tagID].reason, kind)
 		}
 	}
+	// A StashDB category without its own kind is named, not called a guess.
+	if got := kinds["office"].reason; got != "StashDB: Themes" {
+		t.Errorf("office reason %q, want StashDB: Themes", got)
+	}
 }
 
 func TestTagKindChoiceWinsForTheMapAndRecommendations(t *testing.T) {
