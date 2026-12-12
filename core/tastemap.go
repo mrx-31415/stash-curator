@@ -169,13 +169,20 @@ ORDER BY s.scene_id`, modelID)
 			return out
 		}
 		var tags []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID       string   `json:"id"`
+			Name     string   `json:"name"`
+			Share    *float64 `json:"share"`
+			LibShare *float64 `json:"lib_share"`
 		}
 		_ = json.Unmarshal([]byte(r.tagsJSON), &tags)
 		tagList := jvArr()
 		for _, t := range tags {
-			tagList.arr = append(tagList.arr, jvObj(jvKey("id", jvStr(t.ID)), jvKey("name", jvStr(t.Name))))
+			tag := jvObj(jvKey("id", jvStr(t.ID)), jvKey("name", jvStr(t.Name)))
+			if t.Share != nil && t.LibShare != nil {
+				tag = jvObj(jvKey("id", jvStr(t.ID)), jvKey("name", jvStr(t.Name)),
+					jvKey("share", jvFloat(*t.Share)), jvKey("lib_share", jvFloat(*t.LibShare)))
+			}
+			tagList.arr = append(tagList.arr, tag)
 		}
 		fit := jvNull()
 		if r.fitN > 0 {

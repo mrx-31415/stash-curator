@@ -9360,17 +9360,24 @@
         React.createElement("button", { type: "button", className: "btn btn-sm btn-secondary", onClick: onClose }, "Whole map")
       ),
       React.createElement("p", { className: "curator-insight-hint" }, tasteMapStats(island, average)),
-      React.createElement(
-        "div",
-        { className: "curator-tastemap-tags" },
-        island.tags.map((tag) => React.createElement("button", {
-          key: tag.id,
-          type: "button",
-          title: `Change what ${tag.name} counts as`,
-          onClick: () => history.push({ pathname: window.location.pathname, search: `?view=manage&section=tag_kinds&tag=${encodeURIComponent(tag.name)}` }),
-        }, tag.name))
-      ),
-      React.createElement("p", { className: "curator-insight-hint curator-tastemap-tags-hint" }, "Tap a tag to change what it counts as."),
+      island.tags.length > 0
+        ? React.createElement(
+          "div",
+          { className: "curator-tastemap-tags" },
+          island.tags.map((tag) => React.createElement("button", {
+            key: tag.id,
+            type: "button",
+            title: tag.share != null
+              ? `On ${Math.round(tag.share * 100)}% of this island's scenes, ${Math.round(tag.lib_share * 100)}% of your library. Tap to change what ${tag.name} counts as.`
+              : `Change what ${tag.name} counts as`,
+            onClick: () => history.push({ pathname: window.location.pathname, search: `?view=manage&section=tag_kinds&tag=${encodeURIComponent(tag.name)}` }),
+          }, tag.name, tag.share != null && React.createElement("span", { className: "curator-tastemap-tag-share" }, ` ${Math.round(tag.share * 100)}%`)))
+        )
+        : React.createElement("p", { className: "curator-insight-hint" }, "No tag is much more common here than across your library."),
+      island.tags.length > 0 && React.createElement("p", { className: "curator-insight-hint curator-tastemap-tags-hint" },
+        island.tags.some((tag) => tag.share != null)
+          ? "More common here than across your library, with the share of this island's scenes. Tap a tag to change what it counts as."
+          : "Tap a tag to change what it counts as."),
       island.explore.length > 0 && React.createElement(
         Button,
         { variant: "primary", onClick: () => tasteMapQueue(history, island.explore) },

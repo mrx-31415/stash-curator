@@ -30,7 +30,7 @@ import (
 
 // tasteIslandVersion is part of the input fingerprint: bump it when the
 // algorithm or its settings change so the next model update rebuilds islands.
-const tasteIslandVersion = 10
+const tasteIslandVersion = 11
 
 const (
 	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
@@ -67,6 +67,15 @@ const (
 	islandNameShare     = 0.2
 	islandNameLoose     = 0.1
 	islandNameTags      = 5
+	// Standout tags shown with an island: on at least this share of its
+	// scenes, this much more common than in the library, at most this many.
+	islandStandoutShare = 0.25
+	islandStandoutLift  = 1.5
+	islandStandoutGain  = 0.1
+	islandStandoutTags  = 6
+	// Two tags read as "A & B" only when this share of the rarer one's
+	// scenes on the island carry both; otherwise "A or B".
+	islandNameTogether = 0.33
 	islandTogether      = 0.7 // tags that come as a pair this often say the same thing
 	islandTrim          = 0.01
 )
@@ -208,10 +217,15 @@ type islandResult struct {
 }
 
 type islandInfo struct {
-	name   string
-	tagIDs []string
-	tags   []string
-	size   int
+	name    string
+	nameIDs []string // the tags the name was chosen from
+	// What sets the island apart: tags clearly more common on it than in
+	// the library, of any kind, with both shares.
+	tagIDs    []string
+	tags      []string
+	shares    []float64
+	libShares []float64
+	size      int
 }
 
 // ancestors returns every parent tag above tagID, nearest first.
@@ -892,7 +906,31 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		}
 		return strings.TrimSpace(name)
 	}
-	name := func(tags []int, words int) string {
+	// together on island c: do a and b mostly sit on the same scenes there?
+	togetherOn := func(c, a, b int) bool {
+		var na, nb, both float64
+		for k, ts := range tagsets {
+			if labels[k] != c {
+				continue
+			}
+			var ha, hb bool
+			for _, j := range ts {
+				ha = ha || int(j) == a
+				hb = hb || int(j) == b
+			}
+			if ha {
+				na++
+			}
+			if hb {
+				nb++
+			}
+			if ha && hb {
+				both++
+			}
+		}
+		return both >= islandNameTogether*math.Min(na, nb)
+	}
+	name := func(c int, tags []int, words int) string {
 		order := make([]int, len(tags))
 		for k := range order {
 			order[k] = k
@@ -918,13 +956,19 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		}
 		sort.Ints(chosen)
 		var parts []string
+		var partTags []int
 		seen := map[string]bool{}
 		for _, o := range chosen {
 			w := clean(in.tagName[keep[tags[o]]])
 			if w != "" && !seen[w] {
 				seen[w] = true
 				parts = append(parts, w)
+				partTags = append(partTags, tags[o])
 			}
+		}
+		// Two tags that split the island between them are one or the other.
+		if len(parts) == 2 && !togetherOn(c, partTags[0], partTags[1]) {
+			return parts[0] + " or " + parts[1]
 		}
 		return strings.Join(parts, " & ")
 	}
@@ -939,10 +983,33 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		}
 		info := islandInfo{size: size[c]}
 		for _, j := range tags {
+			info.nameIDs = append(info.nameIDs, keep[j])
+		}
+		info.name = name(c, tags, 2)
+		var stand []int
+		for j := 0; j < d; j++ {
+			lib := libCount[j] / math.Max(1, tagged)
+			if share[c][j] >= islandStandoutShare && share[c][j] >= islandStandoutLift*lib && share[c][j]-lib >= islandStandoutGain {
+				stand = append(stand, j)
+			}
+		}
+		sort.SliceStable(stand, func(a, b int) bool {
+			ga := share[c][stand[a]] - libCount[stand[a]]/math.Max(1, tagged)
+			gb := share[c][stand[b]] - libCount[stand[b]]/math.Max(1, tagged)
+			if ga != gb {
+				return ga > gb
+			}
+			return keep[stand[a]] < keep[stand[b]]
+		})
+		if len(stand) > islandStandoutTags {
+			stand = stand[:islandStandoutTags]
+		}
+		for _, j := range stand {
 			info.tagIDs = append(info.tagIDs, keep[j])
 			info.tags = append(info.tags, in.tagName[keep[j]])
+			info.shares = append(info.shares, share[c][j])
+			info.libShares = append(info.libShares, libCount[j]/math.Max(1, tagged))
 		}
-		info.name = name(tags, 2)
 		out[c] = info
 	}
 	// Names alike in any word order ("Oil & Massage", "Massage & Oil") count
@@ -963,10 +1030,10 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 			if used[key(out[c].name)] > 1 {
 				clash = true
 				var tags []int
-				for _, t := range out[c].tagIDs {
+				for _, t := range out[c].nameIDs {
 					tags = append(tags, col[t])
 				}
-				out[c].name = name(tags, words)
+				out[c].name = name(c, tags, words)
 			}
 		}
 		if !clash {
@@ -986,10 +1053,10 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		base := map[int]string{}
 		for _, c := range group {
 			var tags []int
-			for _, t := range out[c].tagIDs {
+			for _, t := range out[c].nameIDs {
 				tags = append(tags, col[t])
 			}
-			base[c] = name(tags, 2)
+			base[c] = name(c, tags, 2)
 		}
 		for _, c := range group {
 			// A tag that reads like a word already in the name adds nothing.
@@ -1063,9 +1130,10 @@ func storeTasteIslands(db dbx, fingerprint string, nowMs int64, res *islandResul
 		}
 		var islandRows [][]any
 		for c, info := range res.islands {
-			tags := make([]map[string]string, len(info.tagIDs))
+			tags := make([]map[string]any, len(info.tagIDs))
 			for k := range info.tagIDs {
-				tags[k] = map[string]string{"id": info.tagIDs[k], "name": info.tags[k]}
+				tags[k] = map[string]any{"id": info.tagIDs[k], "name": info.tags[k],
+					"share": math.Round(info.shares[k]*1000) / 1000, "lib_share": math.Round(info.libShares[k]*1000) / 1000}
 			}
 			raw, err := json.Marshal(tags)
 			if err != nil {
