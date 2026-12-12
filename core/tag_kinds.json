@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kinds": ["theme", "act", "clothing", "look", "technical", "ignore"],
+  "categories": {
+    "Acts": "act",
+    "Finishers": "act",
+    "Surfaces": "act",
+    "Shot Type": "technical",
+    "Misc": "technical",
+    "Clothing": "clothing",
+    "Age Group": "look",
+    "Ass": "look",
+    "Body Type": "look",
+    "Breasts": "look",
+    "Face": "look",
+    "Genitals": "look",
+    "Hair Color": "look",
+    "Hair Style": "look",
+    "Height": "look",
+    "Piercings": "look",
+    "Race": "look",
+    "Skin Tone": "look",
+    "Tattoos": "look"
+  },
+  "theme_tags": [
+    "Massage", "Nuru Massage", "Nuru", "Striptease", "Twerking",
+    "Bondage", "Washing", "Yoga", "Cleaning", "Dancing"
+  ]
+}

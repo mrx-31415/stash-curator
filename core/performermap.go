@@ -374,6 +374,18 @@ func (m perfMeasurements) figure() (string, string) {
 	return shape, w
 }
 
+// perfMapThemeWeights are the taste map's tag weights without performer
+// looks: a performer's own looks are the other half of her vector already.
+func perfMapThemeWeights() map[string]float32 {
+	w := map[string]float32{}
+	for kind, v := range islandKindWeight {
+		if kind != tagKindLook {
+			w[kind] = v
+		}
+	}
+	return w
+}
+
 func buildPerformerMap(in *islandInput, pin *perfMapInput, vs *islandVectors, threads int) *perfMapResult {
 	m := len(pin.ids)
 	res := &perfMapResult{}

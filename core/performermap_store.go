@@ -43,7 +43,7 @@ func refreshPerformerMap(db dbx, in *islandInput, nowMs int64) (bool, error) {
 		return false, err
 	}
 	threads := nthreads(0)
-	res := buildPerformerMap(in, pin, sceneThemeVectors(in, threads), threads)
+	res := buildPerformerMap(in, pin, sceneThemeVectors(in, threads, perfMapThemeWeights()), threads)
 	return true, storePerformerMap(db, pin.fingerprint, nowMs, res)
 }
 

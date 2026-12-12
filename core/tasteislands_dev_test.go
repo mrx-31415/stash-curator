@@ -21,7 +21,10 @@ func TestTasteIslandsOnDatabase(t *testing.T) {
 	}
 	defer db.Close()
 	if v, err := strconv.ParseFloat(os.Getenv("CURATOR_ISLAND_CLOTHING"), 32); err == nil {
-		islandClothingWeight = float32(v)
+		islandKindWeight[tagKindClothing] = float32(v)
+	}
+	if v, err := strconv.ParseFloat(os.Getenv("CURATOR_ISLAND_LOOK"), 32); err == nil {
+		islandKindWeight[tagKindLook] = float32(v)
 	}
 	in, err := loadIslandInput(db)
 	if err != nil || in == nil {
@@ -37,7 +40,7 @@ func TestTasteIslandsOnDatabase(t *testing.T) {
 	for k, info := range res.islands {
 		islands[k] = island{info.name, info.size, info.tags}
 	}
-	raw, _ := json.Marshal(map[string]any{"id": res.sceneIDs, "island": res.island, "x": res.x, "y": res.y, "islands": islands})
+	raw, _ := json.Marshal(map[string]any{"id": res.sceneIDs, "island": res.island, "x": res.x, "y": res.y, "islands": islands, "kind": in.kind})
 	if err := os.WriteFile(out, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
