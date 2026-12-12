@@ -10211,12 +10211,72 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   background: rgba(15, 19, 25, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--curator-radius);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   color: #e8ecf2;
   font-size: 0.8rem;
-  max-width: 16rem;
-  padding: 0.3rem 0.55rem;
+  overflow: hidden;
   pointer-events: none;
   position: absolute;
+  width: 14rem;
+  z-index: 2;
+}
+.curator-tastemap-tip.is-portrait {
+  width: 9.5rem;
+}
+.curator-tastemap-tip.is-in {
+  animation: curator-tastemap-tip-in 160ms ease-out;
+}
+@keyframes curator-tastemap-tip-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+}
+.curator-tastemap-tip-media {
+  aspect-ratio: 16 / 9;
+  background: rgba(255, 255, 255, 0.05);
+  position: relative;
+}
+.curator-tastemap-tip.is-portrait .curator-tastemap-tip-media {
+  aspect-ratio: 2 / 3;
+}
+.curator-tastemap-tip-media img,
+.curator-tastemap-tip-media video {
+  height: 100%;
+  inset: 0;
+  object-fit: cover;
+  opacity: 0;
+  position: absolute;
+  transition: opacity 200ms ease;
+  width: 100%;
+}
+.curator-tastemap-tip-media img.is-loaded,
+.curator-tastemap-tip-media video.is-playing {
+  opacity: 1;
+}
+.curator-tastemap-tip-text {
+  display: block;
+  line-height: 1.3;
+  padding: 0.35rem 0.55rem 0.4rem;
+}
+.curator-tastemap-tip.is-tapped {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.curator-tastemap-tip-open {
+  color: #8fb4ff;
+  display: none;
+  font-size: 0.75rem;
+  padding: 0 0.55rem 0.45rem;
+}
+.curator-tastemap-tip.is-tapped .curator-tastemap-tip-open {
+  display: block;
+}
+.curator-sfw .curator-tastemap-tip-media,
+.sfw-content-mode .curator-tastemap-tip-media {
+  filter: blur(12px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .curator-tastemap-tip.is-in {
+    animation: none;
+  }
 }
 
 .curator-tastemap-legend {
