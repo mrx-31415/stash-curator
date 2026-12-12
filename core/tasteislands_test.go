@@ -269,3 +269,23 @@ func TestIslandsWithTheSameTopTagsGetTheirOwnNames(t *testing.T) {
 		t.Fatalf("both islands named %q", out[0].name)
 	}
 }
+
+func TestIslandOfOnlyLooksStillGetsAName(t *testing.T) {
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}, kind: map[string]string{}}
+	keep := []string{"l1", "l2", "x", "y"}
+	for k, t := range keep {
+		in.category[t] = "Themes"
+		in.tagName[t] = []string{"Redhead", "Freckles", "Office", "Nurse"}[k]
+	}
+	in.kind["l1"], in.kind["l2"] = tagKindLook, tagKindLook
+	var tagsets [][]int32
+	var labels []int
+	for k := 0; k < 20; k++ {
+		tagsets, labels = append(tagsets, []int32{0, 1}), append(labels, 0)
+		tagsets, labels = append(tagsets, []int32{2, 3}), append(labels, 1)
+	}
+	out := nameIslands(in, keep, tagsets, labels)
+	if strings.HasPrefix(out[0].name, "Island ") {
+		t.Fatalf("looks-only island left unnamed: %q", out[0].name)
+	}
+}
