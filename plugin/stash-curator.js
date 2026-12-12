@@ -8664,6 +8664,9 @@
     const api = apiRef || ownApi;
     const onSelectRef = React.useRef(onSelect);
     onSelectRef.current = onSelect;
+    const history = useHistory();
+    const historyRef = React.useRef(history);
+    historyRef.current = history;
     React.useEffect(() => {
       const canvas = canvasRef.current;
       const tip = tipRef.current;
@@ -8743,17 +8746,8 @@
         cctx.fillRect(0, 0, W, H);
         const r = Math.min(3.4, 1 + zoom * 0.35) + 0.5;
         const dim = sel !== null;
-        for (let i = 0; i < n; i += 1) {
-          if (lit[i]) continue;
-          const x = sx(xs[i]);
-          const y = sy(ys[i]);
-          if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
-          const hue = hues.get(isl[i]);
-          cctx.fillStyle = hue === undefined
-            ? `rgba(130, 148, 180, ${dim ? 0.06 : 0.16})`
-            : dim && isl[i] !== sel ? tasteMapColour(hue, 0.07, 50) : tasteMapColour(hue, isl[i] === sel ? 0.9 : 0.58);
-          cctx.fillRect(x - r / 2, y - r / 2, r, r);
-        }
+        // Watched scenes glow gold behind their dot; every dot keeps its
+        // island's colour so a lit one still says where it belongs up close.
         cctx.globalCompositeOperation = "lighter";
         const R = 4 + zoom * 1.5;
         for (let i = 0; i < n; i += 1) {
@@ -8766,6 +8760,18 @@
         }
         cctx.globalAlpha = 1;
         cctx.globalCompositeOperation = "source-over";
+        for (let i = 0; i < n; i += 1) {
+          const x = sx(xs[i]);
+          const y = sy(ys[i]);
+          if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+          const hue = hues.get(isl[i]);
+          const on = lit[i] && !(dim && isl[i] !== sel);
+          cctx.fillStyle = hue === undefined
+            ? `rgba(130, 148, 180, ${on ? 0.6 : dim ? 0.06 : 0.16})`
+            : dim && isl[i] !== sel ? tasteMapColour(hue, 0.07, 50) : tasteMapColour(hue, on || isl[i] === sel ? 0.9 : 0.58);
+          const d = lit[i] ? r * 1.4 : r;
+          cctx.fillRect(x - d / 2, y - d / 2, d, d);
+        }
         cacheView = { zoom, panX, panY, W, H };
       }
       const draw = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(paint); };
@@ -8961,8 +8967,76 @@
         panY = my - H / 2 - (my - H / 2 - panY) * f;
         zoom = next;
       }
+      // The hover card: a scene's screenshot, then its preview clip once the
+      // pointer rests on it; a performer's portrait. Shown on mouse only.
+      const tipImg = tip?.querySelector("img");
+      const tipVideo = tip?.querySelector("video");
+      const tipText = tip?.querySelector(".curator-tastemap-tip-text");
+      const portraits = kind === TASTE_MAP_KINDS.performers;
+      let tipShown = -1;
+      let tipTapped = false;
+      const tipLine = (i) => {
+        const island = islands.get(isl[i]);
+        return `${scenes.name ? `${scenes.name[i]} · ` : ""}${island ? island.name : "Open sea"}${lit[i] ? " · watched" : ""}`;
+      };
+      let tipClip = 0;
+      const stopClip = () => {
+        clearTimeout(tipClip);
+        if (tipVideo && tipVideo.getAttribute("src")) { tipVideo.pause(); tipVideo.removeAttribute("src"); tipVideo.load(); }
+        if (tipVideo) tipVideo.classList.remove("is-playing");
+      };
+      // A tap (touch) pins the card next to its dot; tapping the card opens it.
+      const showTip = (i, tapped) => {
+        const id = scenes.id[i];
+        const fresh = tip.hidden || tipShown !== i;
+        tipShown = i;
+        tipTapped = tapped;
+        tip.classList.toggle("is-tapped", tapped);
+        stopClip();
+        tipText.textContent = tipLine(i);
+        tipImg.classList.remove("is-loaded");
+        tipImg.src = portraits ? `/performer/${id}/image` : `/scene/${id}/screenshot`;
+        tip.hidden = false;
+        if (fresh && !still) { tip.classList.remove("is-in"); void tip.offsetWidth; }
+        tip.classList.add("is-in");
+        if (!portraits && !still) {
+          tipClip = setTimeout(() => {
+            if (tipShown !== i) return;
+            tipVideo.src = `/scene/${id}/preview`;
+            tipVideo.play().catch(() => {});
+          }, 450);
+        }
+      };
+      const placeTip = (at) => {
+        const w = tip.offsetWidth || 224;
+        const h = tip.offsetHeight || 160;
+        const left = at.x + 16 + w > W ? at.x - 16 - w : at.x + 16;
+        const top = at.y + 14 + h > H ? Math.max(4, at.y - 14 - h) : at.y + 14;
+        tip.style.left = `${Math.max(4, left)}px`;
+        tip.style.top = `${top}px`;
+      };
+      const hideTip = () => {
+        if (!tip) return;
+        tip.hidden = true;
+        tip.classList.remove("is-in", "is-tapped");
+        tipShown = -1;
+        tipTapped = false;
+        stopClip();
+      };
+      if (tip) {
+        tip.onclick = () => {
+          if (!tipTapped || tipShown < 0) return;
+          const id = scenes.id[tipShown];
+          hideTip();
+          historyRef.current.push(portraits ? `/performers/${id}` : `/scenes/${id}`);
+        };
+      }
+      if (tipImg) tipImg.onload = () => tipImg.classList.add("is-loaded");
+      if (tipImg) tipImg.onerror = () => tipImg.classList.remove("is-loaded");
+      if (tipVideo) tipVideo.onplaying = () => tipVideo.classList.add("is-playing");
       const onDown = (event) => {
         if (flight) { cancelAnimationFrame(flight); flight = 0; }
+        if (tipTapped) hideTip();
         canvas.setPointerCapture(event.pointerId);
         pointers.set(event.pointerId, local(event));
         if (pointers.size === 1) drag = { start: local(event), px: panX, py: panY, moved: false };
@@ -8996,14 +9070,10 @@
         const i = nearest(at.x, at.y, 10);
         if (i !== hover) { hover = i; draw(); }
         if (i >= 0 && tip) {
-          const island = islands.get(isl[i]);
-          tip.hidden = false;
-          tip.style.left = `${Math.min(at.x + 14, W - 220)}px`;
-          tip.style.top = `${at.y + 12}px`;
-          const who = scenes.name ? `${scenes.name[i]} · ` : "";
-          tip.textContent = `${who}${island ? island.name : "Open sea"}${lit[i] ? " · watched" : ""}`;
-        } else if (tip) {
-          tip.hidden = true;
+          if (tip.hidden || tipShown !== i || tipTapped) showTip(i, false);
+          placeTip(at);
+        } else if (tip && !tipTapped) {
+          hideTip();
         }
       };
       const onUp = (event) => {
@@ -9016,6 +9086,12 @@
             const at = local(event);
             const i = nearest(at.x, at.y, event.pointerType === "mouse" ? 18 : 28);
             onSelectRef.current(i >= 0 && isl[i] >= 0 ? isl[i] : null);
+            if (tip && event.pointerType !== "mouse" && i >= 0) {
+              showTip(i, true);
+              placeTip({ x: sx(xs[i]), y: sy(ys[i]) });
+              hover = i;
+              draw();
+            }
           }
           drag = null;
         } else if (pointers.size === 1) {
@@ -9023,7 +9099,7 @@
           drag = { start: p, px: panX, py: panY, moved: true };
         }
       };
-      const onLeave = () => { if (tip) tip.hidden = true; if (hover >= 0) { hover = -1; draw(); } };
+      const onLeave = (event) => { if (event.pointerType !== "mouse") return; hideTip(); if (hover >= 0) { hover = -1; draw(); } };
       const onWheel = (event) => {
         event.preventDefault();
         if (flight) { cancelAnimationFrame(flight); flight = 0; }
@@ -9075,6 +9151,7 @@
       return () => {
         cancelAnimationFrame(frame);
         clearTimeout(settleTimer);
+        hideTip();
         if (resize) resize.disconnect();
         canvas.removeEventListener("pointerdown", onDown);
         canvas.removeEventListener("pointermove", onMove);
@@ -9094,7 +9171,12 @@
       { className: "curator-tastemap-stage" },
       children,
       React.createElement("canvas", { ref: canvasRef, className: "curator-tastemap-canvas", role: "img", "aria-label": `${kind.title}: ${data.scene_count.toLocaleString()} ${kind.noun} in ${data.islands.length} ${kind.groups}` }),
-      React.createElement("div", { ref: tipRef, className: "curator-tastemap-tip", hidden: true }),
+      React.createElement("div", { ref: tipRef, className: `curator-tastemap-tip${kind === TASTE_MAP_KINDS.performers ? " is-portrait" : ""}`, hidden: true },
+        React.createElement("div", { className: "curator-tastemap-tip-media" },
+          React.createElement("img", { alt: "", decoding: "async" }),
+          React.createElement("video", { muted: true, loop: true, playsInline: true, preload: "none" })),
+        React.createElement("span", { className: "curator-tastemap-tip-text" }),
+        React.createElement("span", { className: "curator-tastemap-tip-open" }, kind === TASTE_MAP_KINDS.performers ? "Tap to open her page" : "Tap to open the scene")),
       React.createElement(
         "div",
         { className: "curator-tastemap-legend" },
