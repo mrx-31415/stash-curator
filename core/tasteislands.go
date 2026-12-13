@@ -26,11 +26,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // tasteIslandVersion is part of the input fingerprint: bump it when the
 // algorithm or its settings change so the next model update rebuilds islands.
-const tasteIslandVersion = 11
+const tasteIslandVersion = 15
 
 const (
 	islandGroundShare       = 0.20 // tags on more than this share of scenes describe nothing
@@ -45,15 +46,16 @@ const (
 	islandTunedScenes       = 14000
 	islandResolutionFloor   = 0.5
 	islandMinSizeFloor      = 10
-	islandMapNeighbourCount = 15  // a scene's nearest scenes on the map
-	islandMapKeep           = 0.3 // share of them on its island to keep it
-	islandMapJoin           = 0.5 // share on another island to join that one
-	islandOnePerformer      = 0.4 // an island this much one performer is dissolved
+	islandMapNeighbourCount = 15   // a scene's nearest scenes on the map
+	islandMapKeep           = 0.3  // share of them on its island to keep it
+	islandMapJoin           = 0.35 // share on another island to join that one
+	islandOnePerformer      = 0.4  // an island this much one performer is dissolved
+	islandTagAgree          = 0.8  // share of a sea scene's most alike scenes on one island to join it
 )
 
 const (
-	islandStudioWeight  = 0.3
-	islandTextWeight    = 0.4
+	islandStudioWeight  = 0
+	islandTextWeight    = 0.2
 	islandRelatedTags   = 10
 	islandRelatedFloor  = 0.05
 	islandStudioScenes  = 5
@@ -76,8 +78,11 @@ const (
 	// Two tags read as "A & B" only when this share of the rarer one's
 	// scenes on the island carry both; otherwise "A or B".
 	islandNameTogether = 0.33
-	islandTogether      = 0.7 // tags that come as a pair this often say the same thing
-	islandTrim          = 0.01
+	// Two tags tagged together on this share of the rarer one's scenes in
+	// the library are related, so "A or B" still reads as one theme.
+	islandRelatedTogether = 0.35
+	islandTogether        = 0.7 // tags that come as a pair this often say the same thing
+	islandTrim            = 0.01
 )
 
 // How much each tag kind (tagkinds.go) counts on the map. Acts, technical
@@ -498,7 +503,9 @@ func buildTasteIslands(in *islandInput, threads int) *islandResult {
 	nbr, sim := islandKNN(dense, sp, m, d, K, threads)
 	labRich := islandLouvain(nbr, sim, m, K, min(islandGraphK, K))
 	Y := islandTSNE(dense, m, d, nbr, sim, K, threads)
+	grouped := labRich
 	labRich = islandsOnTheMap(Y, labRich, m)
+	labRich = islandsByTags(Y, grouped, labRich, nbr, sim, m, K, min(islandGraphK, K))
 	// An island that is mostly one performer is about that person, not a
 	// theme: one performer's site often tags every scene the same way.
 	perf := make([][]string, m)
@@ -930,6 +937,51 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 		}
 		return both >= islandNameTogether*math.Min(na, nb)
 	}
+	// related: two tags share a theme. A common parent below the category
+	// groups (Doctor, Roleplay; not Themes or Relations), a common word
+	// (Step Daughter, Step Son), or often tagged together in the library.
+	categoryNames := map[string]bool{}
+	for _, cat := range in.category {
+		categoryNames[strings.ToLower(cat)] = true
+	}
+	for cat := range tagKindDefaults.categories {
+		categoryNames[strings.ToLower(cat)] = true
+	}
+	nameWords := func(t string) map[string]bool {
+		out := map[string]bool{}
+		for _, w := range strings.FieldsFunc(strings.ToLower(clean(in.tagName[t])), func(r rune) bool {
+			return !unicode.IsLetter(r)
+		}) {
+			if len(w) >= 4 {
+				out[w] = true
+			}
+		}
+		return out
+	}
+	related := func(a, b int) bool {
+		x, y := int32(min(a, b)), int32(max(a, b))
+		if float64(pair[[2]int32{x, y}])/math.Max(1, math.Min(libCount[a], libCount[b])) >= islandRelatedTogether {
+			return true
+		}
+		wa := nameWords(keep[a])
+		for w := range nameWords(keep[b]) {
+			if wa[w] {
+				return true
+			}
+		}
+		above := map[string]bool{}
+		for _, p := range in.ancestors(keep[a]) {
+			if !categoryNames[strings.ToLower(strings.TrimSpace(in.tagName[p]))] {
+				above[p] = true
+			}
+		}
+		for _, p := range in.ancestors(keep[b]) {
+			if above[p] {
+				return true
+			}
+		}
+		return false
+	}
 	name := func(c int, tags []int, words int) string {
 		order := make([]int, len(tags))
 		for k := range order {
@@ -966,9 +1018,16 @@ func nameIslands(in *islandInput, keep []string, tagsets [][]int32, labels []int
 				partTags = append(partTags, tags[o])
 			}
 		}
-		// Two tags that split the island between them are one or the other.
+		// Two tags that split the island between them are one or the other,
+		// when they share a theme; otherwise the island is its stronger half.
 		if len(parts) == 2 && !togetherOn(c, partTags[0], partTags[1]) {
-			return parts[0] + " or " + parts[1]
+			if related(partTags[0], partTags[1]) {
+				return parts[0] + " or " + parts[1]
+			}
+			if share[c][partTags[1]] > share[c][partTags[0]] {
+				return parts[1]
+			}
+			return parts[0]
 		}
 		return strings.Join(parts, " & ")
 	}

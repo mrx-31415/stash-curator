@@ -907,3 +907,68 @@ func islandGraph(nbr []int32, sim []float32, m, K, G int) []louvainEdge {
 	})
 	return edges
 }
+
+// islandsByTags brings back scenes the map check left in the open sea though
+// their tags put them on an island: the layout drew them, often a whole clump
+// of them, away from the rest of it. A sea scene joins the island its
+// grouping gave it when nearly all of its most alike scenes by tags (the
+// first G of each row's K neighbours) are on that island or were grouped
+// there too, and is redrawn among those on it. grouped holds the labels
+// before the map check, labels after; an island's grouped label is the one
+// most of its scenes had.
+func islandsByTags(Y []float64, grouped, labels []int, nbr []int32, sim []float32, m, K, G int) []int {
+	votes := map[int]map[int]int{}
+	for i := 0; i < m; i++ {
+		if grouped[i] >= 0 && labels[i] >= 0 {
+			if votes[grouped[i]] == nil {
+				votes[grouped[i]] = map[int]int{}
+			}
+			votes[grouped[i]][labels[i]]++
+		}
+	}
+	island := map[int]int{} // grouped label -> island now
+	for g, v := range votes {
+		best, bestN := -1, 0
+		for c, n := range v {
+			if n > bestN || n == bestN && c < best {
+				best, bestN = c, n
+			}
+		}
+		island[g] = best
+	}
+	out := append([]int(nil), labels...)
+	for i := 0; i < m; i++ {
+		if labels[i] >= 0 || grouped[i] < 0 {
+			continue
+		}
+		target, ok := island[grouped[i]]
+		if !ok {
+			continue
+		}
+		agree, on := 0, 0
+		x, y := 0.0, 0.0
+		for k := 0; k < G; k++ {
+			j := nbr[i*K+k]
+			if j == math.MaxInt32 || sim[i*K+k] <= 0 {
+				break
+			}
+			switch {
+			case labels[j] == target:
+				agree++
+				on++
+				x += Y[2*j]
+				y += Y[2*j+1]
+			case labels[j] < 0 && grouped[j] == grouped[i]:
+				agree++
+			}
+		}
+		if on < 3 || float64(agree) < islandTagAgree*float64(G) {
+			continue
+		}
+		out[i] = target
+		jr := rand.New(rand.NewSource(int64(i)))
+		Y[2*i] = x/float64(on) + jr.NormFloat64()*0.25
+		Y[2*i+1] = y/float64(on) + jr.NormFloat64()*0.25
+	}
+	return out
+}
