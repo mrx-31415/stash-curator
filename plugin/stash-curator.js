@@ -8983,9 +8983,32 @@
       const portraits = kind === TASTE_MAP_KINDS.performers;
       let tipShown = -1;
       let tipTapped = false;
+      // Open sea says where a dot sits: the islands of its nearest placed
+      // dots, or that it has too few tags to place.
+      const seaNear = new Map();
+      const seaWhere = (i) => {
+        if (scenes.few && scenes.few[i]) return "Open sea · too few descriptive tags to place";
+        if (!seaNear.has(i)) {
+          const near = [];
+          for (let j = 0; j < isl.length; j++) {
+            if (isl[j] < 0 || !islands.has(isl[j])) continue;
+            const d = (xs[j] - xs[i]) ** 2 + (ys[j] - ys[i]) ** 2;
+            if (near.length < 15) near.push([d, isl[j]]);
+            else if (d < near[14][0]) near[14] = [d, isl[j]];
+            else continue;
+            near.sort((a, b) => a[0] - b[0]);
+          }
+          const count = new Map();
+          for (const [, c] of near) count.set(c, (count.get(c) || 0) + 1);
+          const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([c]) => islands.get(c).name);
+          seaNear.set(i, top);
+        }
+        const top = seaNear.get(i);
+        return top.length === 2 ? `Open sea · between ${top[0]} and ${top[1]}` : top.length === 1 ? `Open sea · near ${top[0]}` : "Open sea";
+      };
       const tipLine = (i) => {
         const island = islands.get(isl[i]);
-        return `${scenes.name ? `${scenes.name[i]} · ` : ""}${island ? island.name : "Open sea"}${lit[i] ? " · watched" : ""}`;
+        return `${scenes.name ? `${scenes.name[i]} · ` : ""}${island ? island.name : seaWhere(i)}${lit[i] ? " · watched" : ""}`;
       };
       let tipClip = 0;
       const stopClip = () => {

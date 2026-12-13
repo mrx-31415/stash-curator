@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strings"
@@ -149,6 +150,34 @@ func TestTasteIslandsBuildStoreAndMap(t *testing.T) {
 			t.Fatalf("unnamed island: %s", island.marshalSortedKeys())
 		}
 	}
+	// Open sea says why: a scene with one tag has too few to place, a
+	// well-tagged one doesn't; scenes on islands are never marked.
+	var thinID, richID string
+	if err := db.QueryRow(`SELECT scene_id FROM scene_tag GROUP BY scene_id HAVING count(*) = 1 LIMIT 1`).Scan(&thinID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT scene_id FROM scene_tag GROUP BY scene_id HAVING count(*) >= 3 LIMIT 1`).Scan(&richID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE taste_island_scene SET island_id = NULL WHERE scene_id IN (?, ?)`, thinID, richID); err != nil {
+		t.Fatal(err)
+	}
+	seaMap, err := tasteMap(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := seaMap.get("scenes")
+	for k, id := range sc.get("id").arr {
+		few, island := sc.get("few").arr[k].num, sc.get("island").arr[k].num
+		switch {
+		case id.s == thinID && few != "1":
+			t.Fatalf("one-tag sea scene %s not marked", id.s)
+		case id.s == richID && few != "0":
+			t.Fatalf("well-tagged sea scene %s marked", id.s)
+		case island != "-1" && few != "0":
+			t.Fatalf("scene %s on island %s marked", id.s, island)
+		}
+	}
 	// A changed library rebuilds.
 	if _, err := db.Exec(`UPDATE source_scene SET details = 'A new description for this scene that is long enough.' WHERE scene_id = '1000'`); err != nil {
 		t.Fatal(err)
@@ -290,7 +319,7 @@ func TestIslandOfOnlyLooksStillGetsAName(t *testing.T) {
 	}
 }
 
-// An island split between two tags is named "A or B", and its standouts
+// An island split between two unrelated tags takes one name, and its standouts
 // are what most of its scenes share, looks included, with both shares.
 func TestIslandOfTwoHalvesAndItsStandouts(t *testing.T) {
 	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}, kind: map[string]string{}}
@@ -312,8 +341,9 @@ func TestIslandOfTwoHalvesAndItsStandouts(t *testing.T) {
 	add(20, 0, 1, 2)
 	add(40, 1, 3, 4)
 	out := nameIslands(in, keep, tagsets, labels)
-	if out[0].name != "Amateur or Pornstar" && out[0].name != "Pornstar or Amateur" {
-		t.Fatalf("split island named %q", out[0].name)
+	// Amateur and Pornstar share no theme: the island is its stronger half.
+	if out[0].name != "Amateur" && out[0].name != "Pornstar" {
+		t.Fatalf("split island of unrelated halves named %q", out[0].name)
 	}
 	if strings.Contains(out[1].name, " or ") {
 		t.Fatalf("island where the tags go together named %q", out[1].name)
@@ -329,5 +359,82 @@ func TestIslandOfTwoHalvesAndItsStandouts(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("standouts %v leave out the look every scene shares", out[0].tags)
+	}
+}
+
+// Halves that share a theme (a common parent below the category groups)
+// read "A or B".
+func TestIslandOfTwoRelatedHalvesReadsOr(t *testing.T) {
+	in := &islandInput{tagName: map[string]string{}, parents: map[string][]string{}, category: map[string]string{}, kind: map[string]string{}}
+	keep := []string{"fd", "md", "x", "y", "doc", "roles"}
+	for k, t := range keep {
+		in.tagName[t] = []string{"Female Doctor", "Male Doctor", "Office", "Nurse", "Doctor", "Roles"}[k]
+	}
+	in.tagName["roles"] = "Roles"
+	in.category["fd"], in.category["md"], in.category["x"], in.category["y"] = "Roles", "Roles", "Themes", "Themes"
+	in.parents["fd"], in.parents["md"] = []string{"doc"}, []string{"doc"}
+	in.parents["doc"] = []string{"roles"}
+	var tagsets [][]int32
+	var labels []int
+	add := func(n, label int, tags ...int32) {
+		for k := 0; k < n; k++ {
+			tagsets = append(tagsets, tags)
+			labels = append(labels, label)
+		}
+	}
+	add(20, 0, 0)
+	add(20, 0, 1)
+	add(40, 1, 2, 3)
+	out := nameIslands(in, keep[:4], tagsets, labels)
+	if out[0].name != "Female Doctor or Male Doctor" && out[0].name != "Male Doctor or Female Doctor" {
+		t.Fatalf("split island of related halves named %q", out[0].name)
+	}
+}
+
+// A clump of an island drawn away from it, which the map check sent to sea,
+// rejoins it when its most alike scenes by tags agree, and is redrawn beside
+// the island; a sea scene whose alike scenes are on another island stays.
+func TestIslandsByTagsBringsBackAClumpDrawnAway(t *testing.T) {
+	const m, K, G = 20, 5, 5
+	grouped := make([]int, m)
+	labels := make([]int, m)
+	Y := make([]float64, 2*m)
+	for i := 0; i < m; i++ {
+		switch {
+		case i < 10: // island 0 at the origin
+			grouped[i], labels[i] = 0, 0
+		case i < 15: // grouped on island 0, drawn far away, sent to sea
+			grouped[i], labels[i] = 0, -1
+			Y[2*i], Y[2*i+1] = 50, 50
+		default: // island 1
+			grouped[i], labels[i] = 1, 1
+			Y[2*i], Y[2*i+1] = -50, 0
+		}
+	}
+	labels[19] = -1 // grouped on island 1, but alike island 0 scenes
+	nbr := make([]int32, m*K)
+	sim := make([]float32, m*K)
+	for i := 0; i < m; i++ {
+		var ns []int32
+		switch {
+		case i >= 10 && i < 15:
+			ns = []int32{int32(10 + (i-9)%5), int32(10 + (i-8)%5), 0, 1, 2}
+		case i == 19:
+			ns = []int32{0, 1, 2, 3, 4}
+		default:
+			ns = []int32{int32((i + 1) % m), int32((i + 2) % m), int32((i + 3) % m), int32((i + 4) % m), int32((i + 5) % m)}
+		}
+		for k, j := range ns {
+			nbr[i*K+k], sim[i*K+k] = j, 0.9
+		}
+	}
+	out := islandsByTags(Y, grouped, labels, nbr, sim, m, K, G)
+	for i := 10; i < 15; i++ {
+		if out[i] != 0 || math.Hypot(Y[2*i], Y[2*i+1]) > 3 {
+			t.Fatalf("clump scene %d: island %d at (%.1f, %.1f)", i, out[i], Y[2*i], Y[2*i+1])
+		}
+	}
+	if out[19] != -1 {
+		t.Fatalf("scene grouped elsewhere joined island %d", out[19])
 	}
 }

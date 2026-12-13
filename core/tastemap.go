@@ -82,6 +82,12 @@ ORDER BY s.scene_id`, modelID)
 	if err := rows.Err(); err != nil {
 		return jvNull(), err
 	}
+	// Open-sea scenes with few descriptive tags: the map can't place them,
+	// and tagging them is what would.
+	few, err := tasteMapFewTags(db, scenes)
+	if err != nil {
+		return jvNull(), err
+	}
 	excluded := map[string]bool{}
 	exRows, err := db.Query(`SELECT entity_id FROM exclusion WHERE entity_type = 'scene' AND (expires_at_ms IS NULL OR expires_at_ms > ?)`, nowMs())
 	if err == nil {
@@ -202,8 +208,13 @@ ORDER BY s.scene_id`, modelID)
 		))
 	}
 	// Scenes as parallel arrays: the map draws every one of them.
-	idArr, xArr, yArr, islandArr, watchedArr := jvArr(), jvArr(), jvArr(), jvArr(), jvArr()
+	idArr, xArr, yArr, islandArr, watchedArr, fewArr := jvArr(), jvArr(), jvArr(), jvArr(), jvArr(), jvArr()
 	for _, s := range scenes {
+		f := int64(0)
+		if few[s.id] {
+			f = 1
+		}
+		fewArr.arr = append(fewArr.arr, jvInt(f))
 		idArr.arr = append(idArr.arr, jvStr(s.id))
 		xArr.arr = append(xArr.arr, jvFloat(s.x))
 		yArr.arr = append(yArr.arr, jvFloat(s.y))
@@ -222,7 +233,55 @@ ORDER BY s.scene_id`, modelID)
 		jvKey("islands", islandList),
 		jvKey("scenes", jvObj(
 			jvKey("id", idArr), jvKey("x", xArr), jvKey("y", yArr),
-			jvKey("island", islandArr), jvKey("watched", watchedArr),
+			jvKey("island", islandArr), jvKey("watched", watchedArr), jvKey("few", fewArr),
 		)),
 	), nil
+}
+
+// tasteMapFewTags marks the open-sea scenes with fewer descriptive tags
+// than it takes to seed an island (a look counts half), by tag kind.
+func tasteMapFewTags(db dbx, scenes []tasteMapScene) (map[string]bool, error) {
+	sea := map[string]bool{}
+	for _, s := range scenes {
+		if s.island < 0 {
+			sea[s.id] = true
+		}
+	}
+	out := map[string]bool{}
+	if len(sea) == 0 {
+		return out, nil
+	}
+	kinds, err := resolveTagKinds(db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT st.scene_id, st.tag_id FROM scene_tag st
+JOIN taste_island_scene t ON t.scene_id = st.scene_id AND t.island_id IS NULL
+WHERE st.provenance = 'scene'`)
+	if err != nil {
+		return nil, err
+	}
+	about := map[string]float64{}
+	for rows.Next() {
+		var sceneID, tagID string
+		if err := rows.Scan(&sceneID, &tagID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if k := kinds[tagID].kind; k == tagKindLook {
+			about[sceneID] += 0.5
+		} else if islandKindWeight[k] > 0 {
+			about[sceneID]++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for id := range sea {
+		if about[id] < islandRichTags {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
