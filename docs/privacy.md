@@ -58,7 +58,7 @@ choose them, and a removal never deletes files.
 ## Scene hooks (optional)
 
 **Scene hooks** is off by default. Turned on, Curator downloads llama.cpp's server
-(17 MB, from Curator's GitHub releases) and the Llama 3.2 3B model (about 2 GB, from
+(about 16 MB, from Curator's GitHub releases) and the Llama 3.2 3B model (about 2 GB, from
 Hugging Face) once, both checked against pinned checksums, into a shared folder beside Stash's plugins. It runs them on this
 machine, on localhost only, to write a one-line hook from a scene's title and
 description. Nothing about your library, viewing or taste is sent anywhere; the
