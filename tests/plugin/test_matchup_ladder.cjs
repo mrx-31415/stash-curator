@@ -361,3 +361,38 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(asked[0], { gender: { value: "FEMALE", modifier: "EQUALS" } });
   same([...await matchupPoolExtra({ base: "all", gender: "FEMALE", performerTag: { id: "7", name: "Blonde" }, sceneTag: null, studio: null })], ["w2"]);
 })().catch((failure) => { console.error(failure); process.exit(1); });
+
+// Settings → Sync ladder to Stash ratings: off writes nothing;
+// on writes the answered performers whose Stash rating is out of date,
+// recording each before setting it, and keeps ratings set elsewhere.
+(async () => {
+  const block = source.slice(source.indexOf("  // Writes planned ladder ratings"), source.indexOf("  // Curate -> Your ladder: every performer"));
+  const calls = [];
+  const sandbox = {
+    settings: { ladderRatingSync: false },
+    ladderRatingPlan: context.ladderRatingPlan,
+    setTimeout, clearTimeout,
+    operation: async (args) => {
+      calls.push(args.operation);
+      if (args.operation === "get_performer_ladder") {
+        return { ladder: [
+          { performer_id: "a", name: "A", answers: 3 }, { performer_id: "b", name: "B", answers: 1 },
+          { performer_id: "c", name: "C", answers: 2 }, { performer_id: "u", name: "U", answers: 0 },
+        ] };
+      }
+      if (args.operation === "record_rating_writes") calls.push(args.items.map((item) => `${item.performer_id}:${item.current_rating100}>${item.written_rating100}`).join(","));
+      return {};
+    },
+    stashPerformerRatings: async () => ({ a: null, b: 55, c: 20 }),
+    setStashPerformerRatings: async (items) => { calls.push(items.map((item) => `${item.id}=${item.rating100}`).join(",")); },
+  };
+  sandbox.getPluginSettings = async () => sandbox.settings;
+  const sync = vm.runInNewContext(`${block}; syncLadderRatings`, sandbox);
+  assert.equal(await sync(), 0);
+  same(calls, []);
+  sandbox.settings = { ladderRatingSync: true };
+  // a (unrated) gets 100; b keeps the 55 set elsewhere; c already holds its 20;
+  // u was never answered about.
+  assert.equal(await sync(), 1);
+  same(calls, ["get_performer_ladder", "record_rating_writes", "a:null>100", "a=100"]);
+})().catch((failure) => { console.error(failure); process.exit(1); });

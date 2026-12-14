@@ -3220,8 +3220,8 @@
         matchupFocus = "";
         return operation({ operation: "get_performer_matchups", limit: 5, exclude_performer_ids: exclude, ...(focus ? { focus_performer_id: focus } : {}), ...(only ? { only_performer_ids: only } : {}) });
       },
-      submit: (left, right, outcome) => operation({ operation: "submit_performer_matchup", left_performer_id: left, right_performer_id: right, outcome }),
-      undo: (matchupId) => operation(matchupId == null ? { operation: "undo_performer_matchup" } : { operation: "undo_performer_matchup", matchup_id: matchupId }),
+      submit: (left, right, outcome) => operation({ operation: "submit_performer_matchup", left_performer_id: left, right_performer_id: right, outcome }).then((result) => { scheduleLadderRatingSync(); return result; }),
+      undo: (matchupId) => operation(matchupId == null ? { operation: "undo_performer_matchup" } : { operation: "undo_performer_matchup", matchup_id: matchupId }).then((result) => { scheduleLadderRatingSync(); return result; }),
       list: (limit) => operation({ operation: "list_performer_matchups", limit }),
       portrait: (id) => `/performer/${id}/image`,
       motion: () => "",
@@ -4094,7 +4094,7 @@
     );
   }
 
-  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, onWrite = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
     const kind = React.useContext(MatchupKindContext);
     const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
     const strip = ladderLayout(ladder, pairIds, "strip", mode);
@@ -4172,7 +4172,8 @@
           "div",
           { className: "curator-ladder-head" },
           React.createElement("strong", null, "Ladder"),
-          onShowAll && React.createElement(Button, { size: "sm", variant: "link", className: "curator-ladder-all", onClick: onShowAll, title: "The whole ladder, to browse, filter and write to Stash ratings (L)" }, "All ›"),
+          onShowAll && React.createElement(Button, { size: "sm", variant: "link", className: "curator-ladder-all", onClick: () => onShowAll(), title: "The whole ladder, to browse and filter (L)" }, "All ›"),
+          onWrite && React.createElement(Button, { size: "sm", variant: "link", className: "curator-ladder-all", onClick: onWrite, title: "Turn the ladder into Stash ratings: #1 gets 5 stars, the last 1" }, "★ To Stash"),
           React.createElement(Button, { size: "sm", variant: "secondary", "aria-pressed": named, onClick: () => onNamed(!named) }, named ? "Hide names" : "Names"),
           named && React.createElement(
             "div",
@@ -5098,6 +5099,46 @@
       onProgress(Math.min(items.length, i + batch.length));
     }
   }
+  // Writes planned ladder ratings: recorded first, so Restore can always put
+  // back what they replaced, then set in Stash.
+  async function writeLadderRatings(items, onProgress) {
+    await operation({ operation: "record_rating_writes", items: items.map((item) => ({ performer_id: item.performer_id, current_rating100: item.current, written_rating100: item.next })) });
+    await setStashPerformerRatings(items.map((item) => ({ id: item.performer_id, rating100: item.next })), onProgress);
+  }
+  // The ladder's Stash ratings that are out of date: the performers you've
+  // answered about, keeping ratings set elsewhere (what the automatic sync
+  // writes, and what the Ladder tab's Update offers).
+  async function ladderRatingsBehind(ladder) {
+    const answered = (ladder || []).filter((rung) => Number(rung.answers) > 0);
+    if (!answered.length) return [];
+    return ladderRatingPlan(answered, await stashPerformerRatings(answered.map((rung) => rung.performer_id)), true);
+  }
+  // Settings → Sync ladder to Stash ratings: a while after the
+  // last answer (so a run of picks writes once), the out-of-date ratings are
+  // written.
+  const LADDER_SYNC_DELAY_MS = 15000;
+  let ladderSyncTimer = 0;
+  let ladderSyncing = null;
+  function scheduleLadderRatingSync() {
+    clearTimeout(ladderSyncTimer);
+    ladderSyncTimer = setTimeout(() => { syncLadderRatings().catch(() => {}); }, LADDER_SYNC_DELAY_MS);
+  }
+  async function syncLadderRatings() {
+    if (ladderSyncing) return ladderSyncing;
+    ladderSyncing = (async () => {
+      try {
+        if ((await getPluginSettings().catch(() => ({}))).ladderRatingSync !== true) return 0;
+        const result = await operation({ operation: "get_performer_ladder" });
+        const items = await ladderRatingsBehind(result?.ladder);
+        if (items.length) await writeLadderRatings(items);
+        return items.length;
+      } finally {
+        ladderSyncing = null;
+      }
+    })();
+    return ladderSyncing;
+  }
+
 
   // Curate -> Your ladder: every performer on your matchup ladder, in order,
   // to browse, filter and sort; place anyone again; and write the order to
@@ -5116,7 +5157,7 @@
     { value: "scenes", label: "Scenes" },
     { value: "answers", label: "Answers" },
   ];
-  function PerformerLadderPage({ active = true, onBack = null, onPlace = null }) {
+  function PerformerLadderPage({ active = true, onBack = null, onPlace = null, openWrite = 0 }) {
     const routerHistory = useHistory();
     const routeLocation = useLocation();
     const pageRef = React.useRef(null);
@@ -5139,6 +5180,31 @@
     const [note, setNote] = React.useState("");
     const load = React.useCallback(() => operation({ operation: "get_performer_ladder" })
       .then((result) => { setData(result); setError(""); }, (failure) => setError(failure.message)), []);
+    // The side ladder's "To Stash" opens the write panel here.
+    React.useEffect(() => { if (openWrite) setPanel("write"); }, [openWrite]);
+    // How far Stash's ratings have fallen behind the ladder; with the
+    // automatic sync on, it catches up instead.
+    const [behind, setBehind] = React.useState(null);
+    const [autoSync, setAutoSync] = React.useState(false);
+    React.useEffect(() => {
+      if (!active || !data) return undefined;
+      let current = true;
+      (async () => {
+        const settings = await getPluginSettings().catch(() => ({}));
+        if (!current) return;
+        setAutoSync(settings.ladderRatingSync === true);
+        if (settings.ladderRatingSync === true) {
+          const wrote = await syncLadderRatings().catch(() => 0);
+          if (current && wrote) load();
+          if (current) setBehind([]);
+          return;
+        }
+        if (!(data.rating_writes || []).length) { setBehind(null); return; }
+        const items = await ladderRatingsBehind(data.ladder).catch(() => null);
+        if (current) setBehind(items);
+      })();
+      return () => { current = false; };
+    }, [active, data, load]);
     // Fresh each time the tab opens: answers since change the order.
     React.useEffect(() => { if (active) load(); }, [load, active]);
     // Keys: / searches, W opens Write, Esc closes a panel (or goes back to
@@ -5188,8 +5254,7 @@
       const items = plan.items;
       setProgress({ done: 0, total: items.length });
       try {
-        await operation({ operation: "record_rating_writes", items: items.map((item) => ({ performer_id: item.performer_id, current_rating100: item.current, written_rating100: item.next })) });
-        await setStashPerformerRatings(items.map((item) => ({ id: item.performer_id, rating100: item.next })), (done) => setProgress({ done, total: items.length }));
+        await writeLadderRatings(items, (done) => setProgress({ done, total: items.length }));
         setNote(`Wrote ${items.length} ${items.length === 1 ? "rating" : "ratings"} to Stash. Restore puts the earlier ones back.`);
         setPanel(null);
       } catch (failure) {
@@ -5288,6 +5353,22 @@
           React.createElement("strong", null, `${ladder.length} performers`),
           React.createElement("small", null, ` · ${answered.length} answered about${writes.length ? ` · ${writes.length} rated by Curator` : ""}`)),
         React.createElement("span", { className: "curator-matchup-spacer" }),
+        autoSync
+          ? React.createElement("small", { className: "curator-ladder-sync" }, "Stash ratings follow the ladder (Settings)")
+          : behind?.length > 0 && React.createElement("small", { className: "curator-ladder-sync" },
+            `${behind.length} Stash ${behind.length === 1 ? "rating is" : "ratings are"} behind the ladder · `,
+            React.createElement(Button, { size: "sm", variant: "link", disabled: !!progress, onClick: async () => {
+              setProgress({ done: 0, total: behind.length });
+              try {
+                await writeLadderRatings(behind, (done) => setProgress({ done, total: behind.length }));
+                setNote(`Updated ${behind.length} ${behind.length === 1 ? "rating" : "ratings"} in Stash.`);
+              } catch (failure) {
+                setError(failure.message);
+              } finally {
+                setProgress(null);
+                load();
+              }
+            } }, "Update")),
         writes.length > 0 && React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => setPanel(panel === "restore" ? null : "restore") }, "Restore earlier ratings…"),
         React.createElement(Button, { size: "sm", variant: "primary", disabled: !ladder.length, onClick: () => setPanel(panel === "write" ? null : "write") }, "Write to Stash ratings…")),
       writePanel, restorePanel,
@@ -5543,7 +5624,9 @@
     const [ladderSeen, setLadderSeen] = React.useState(tab === "ladder");
     React.useEffect(() => { if (tab === "ladder") setLadderSeen(true); }, [tab]);
     const control = React.useRef(null);
-    const setTab = (next) => {
+    const [openWrite, setOpenWrite] = React.useState(0);
+    const setTab = (next, write = false) => {
+      if (write) setOpenWrite((n) => n + 1);
       const params = new URLSearchParams(routeLocation.search);
       if (next === "ladder") params.set("tab", "ladder"); else params.delete("tab");
       if (params.get("section") === "ladder") params.set("section", "performers");
@@ -5557,7 +5640,7 @@
       tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": `${kind.nouns.One} matchups` },
         tabButton("play", "🆚 Matchups", "M"), tabButton("ladder", "🪜 Ladder", "L")),
       React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "play" },
-        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: () => setTab("ladder"), onLadderData: kind.ladder === "tag" ? setTagData : kind.ladder === "studio" ? setStudioData : null })),
+        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: (write) => setTab("ladder", write === true), onLadderData: kind.ladder === "tag" ? setTagData : kind.ladder === "studio" ? setStudioData : null })),
       tabbed && ladderSeen && React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "ladder" },
         kind.ladder === "studio"
           ? React.createElement(StudioLadderPage, {
@@ -5566,7 +5649,7 @@
           })
           : kind.ladder === "performer"
           ? React.createElement(PerformerLadderPage, {
-            active: tab === "ladder",
+            active: tab === "ladder", openWrite,
             onBack: () => setTab("play"),
             onPlace: (performer) => { setTab("play"); control.current?.place(performer); },
           })
@@ -7175,6 +7258,7 @@
           runOpen: run ? runOpenIds(run) : poolSet,
           onPlace: kind.place ? (rung) => startPlacement({ id: rung.performer_id, name: rung.name }) : null,
           onShowAll: onShowLadder,
+          onWrite: kind.ladder === "performer" && onShowLadder ? () => onShowLadder(true) : null,
           outcome,
           mode: ladderPrefs.mode,
           reach: railReach,
@@ -15790,6 +15874,7 @@
         { key: "hideCardRatings", type: "BOOLEAN", label: "Hide card ratings and confidence", description: "Hide Curator's badges on Stash scene and performer cards. Off by default." },
         { key: "hidePageComments", type: "BOOLEAN", label: "Hide Curator's comments", description: "Hide Curator's chat bubbles on its own pages (welcome-backs, lane comments, card notes, Insights) and on Stash's scene and performer pages. Off by default." },
         { key: "chatVoice", type: "SELECT", default: "friend", options: [{ value: "friend", label: "Friend: warm and casual" }, { value: "clerk", label: "Clerk: dry and understated" }, { value: "connoisseur", label: "Connoisseur: refined" }, { value: "wit", label: "Wit: deadpan" }, { value: "minimalist", label: "Minimalist: just the facts" }, { value: "detective", label: "Detective: hardboiled noir" }, { value: "captain", label: "Captain: ship's log" }, { value: "butler", label: "Butler: at your service" }, { value: "classic", label: "Classic: the original chatty voice" }], label: "Curator's voice", description: "How Curator's comments sound, on its pages, Stash's scene and performer pages, and in ranking plugins. Each voice says the same things its own way." },
+        { key: "ladderRatingSync", type: "BOOLEAN", label: "Sync ladder to Stash ratings", description: "After performer matchups, update performers' Stash ratings from your ladder by itself: your #1 gets 5 stars, the last 1. Only performers you've answered about, and ratings you set elsewhere are kept; Restore on the Ladder tab puts earlier ratings back. Off by default." },
         { key: "hideRankingComments", type: "BOOLEAN", label: "Hide comments in ranking plugins", description: "Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default." },
         { key: "pageSize", configKey: "page_size", type: "NUMBER", label: "Results per page", description: "Results per page, or per fetch when endless scrolling is enabled. Applies to recommendations, Similar, and Expand. Default 20." },
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },

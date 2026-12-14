@@ -10124,6 +10124,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-placement-done > .curator-bracket { margin-top: 1rem; }
 
 /* Performer matchups' tabs: the matchups, and the whole ladder. */
+.curator-ladder-sync { color: var(--curator-text-muted); }
+.curator-ladder-sync .btn-link { padding: 0; vertical-align: baseline; }
 .curator-matchup-tabs { display: inline-flex; gap: 0.2rem; margin: 0 0 0.6rem; padding: 0.2rem; border-radius: 999px; background: var(--curator-surface); }
 .curator-matchup-tabs.curator-tastemap-tabs { flex-wrap: wrap; margin-top: 1rem; }
 .curator-matchup-tab {

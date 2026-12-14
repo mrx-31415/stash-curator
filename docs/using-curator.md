@@ -455,6 +455,13 @@ filter performers in Stash itself: your #1 gets 100 (5 stars) and the last 20 (1
 star), evenly by place. Choose the performers you've answered about or the whole
 ladder, and whether to keep ratings set elsewhere (only unrated performers get one)
 or replace them. A preview lists what changes before anything is written.
+**★ To Stash** beside **All ›** on the Matchups tab's ladder opens the same panel.
+
+After you've written once, the Ladder tab says when Stash's ratings have fallen
+behind your answers, with **Update** to catch them up. To have that happen by itself,
+turn on **Sync ladder to Stash ratings** in Settings: a few seconds
+after your last pick, Curator writes the ratings of the performers you've answered
+about whose place changed, keeping ratings you set elsewhere.
 
 Curator remembers every rating it replaces. **Restore earlier ratings…** puts them
 back (or makes a performer unrated again), except where the rating was changed in
