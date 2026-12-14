@@ -72,6 +72,32 @@ var llamaServers = map[string]mlFile{
 		size:   15494032,
 		exec:   true,
 	},
+	// Windows and macOS use llama.cpp's own release archives, unpacked flat:
+	// the server needs the libraries beside it (and Macs get Metal).
+	"windows-x64": {
+		name:    "llama-b13132-bin-win-cpu-x64.zip",
+		urls:    []string{"https://github.com/ggml-org/llama.cpp/releases/download/b13132/llama-b13132-bin-win-cpu-x64.zip"},
+		sha256:  "a6e7c6fc3473e09dd2af53cb6a1ee5db97278afa27e8e423d88098e698819938",
+		size:    25646806,
+		all:     true,
+		library: "llama-server.exe",
+	},
+	"darwin-arm64": {
+		name:    "llama-b13132-bin-macos-arm64.tar.gz",
+		urls:    []string{"https://github.com/ggml-org/llama.cpp/releases/download/b13132/llama-b13132-bin-macos-arm64.tar.gz"},
+		sha256:  "32af61fb235f2cced4a291977c425926884e6f2dc59bdd72017fa8285cabe7db",
+		size:    17266103,
+		all:     true,
+		library: "llama-server",
+	},
+	"darwin-x64": {
+		name:    "llama-b13132-bin-macos-x64.tar.gz",
+		urls:    []string{"https://github.com/ggml-org/llama.cpp/releases/download/b13132/llama-b13132-bin-macos-x64.tar.gz"},
+		sha256:  "74bfdbd08e8443ed6773c5027c9b2b9b71a5c557da68e95fffae665fa7d7cc34",
+		size:    12840545,
+		all:     true,
+		library: "llama-server",
+	},
 }
 
 func init() {
@@ -358,6 +384,7 @@ writer=excluded.writer, written_at_ms=excluded.written_at_ms`,
 type llamaServer struct {
 	cmd  *exec.Cmd
 	base string
+	done chan struct{} // closed once the process has exited
 }
 
 // startLlamaServer runs the server for one batch: one slot, a small
@@ -373,25 +400,25 @@ func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, 
 	cmd := exec.Command(serverPath, "-m", modelPath, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
 		"-t", strconv.Itoa(threads), "-c", "1024", "-np", "1", "--no-repack", "--jinja", "--no-webui", "--log-disable")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	cmd.SysProcAttr = llamaSysProcAttr()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("could not start llama.cpp: %w", err)
 	}
 	lowerPriority(cmd.Process.Pid)
-	server := &llamaServer{cmd: cmd, base: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	server := &llamaServer{cmd: cmd, base: fmt.Sprintf("http://127.0.0.1:%d", port), done: make(chan struct{})}
+	var exitErr error
+	go func() { exitErr = cmd.Wait(); close(server.done) }()
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
 		select {
-		case err := <-exited:
-			return nil, fmt.Errorf("llama.cpp stopped while loading the model: %v", err)
+		case <-server.done:
+			return nil, fmt.Errorf("llama.cpp stopped while loading the model: %v", exitErr)
 		case <-time.After(500 * time.Millisecond):
 		}
 		resp, err := http.Get(server.base + "/health")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				go func() { <-exited }()
 				return server, nil
 			}
 		}
@@ -401,16 +428,18 @@ func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, 
 }
 
 func (s *llamaServer) stop() {
-	if s == nil || s.cmd.Process == nil {
+	if s == nil || s.cmd == nil || s.cmd.Process == nil {
 		return
 	}
-	_ = s.cmd.Process.Signal(os.Interrupt)
-	done := make(chan struct{})
-	go func() { _, _ = s.cmd.Process.Wait(); close(done) }()
+	// Windows has no interrupt to send: the server is killed there.
+	if err := s.cmd.Process.Signal(os.Interrupt); err != nil {
+		_ = s.cmd.Process.Kill()
+	}
 	select {
-	case <-done:
+	case <-s.done:
 	case <-time.After(5 * time.Second):
 		_ = s.cmd.Process.Kill()
+		<-s.done
 	}
 }
 

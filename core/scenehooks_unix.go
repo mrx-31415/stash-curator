@@ -8,3 +8,5 @@ import "syscall"
 func lowerPriority(pid int) {
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 10)
 }
+
+func llamaSysProcAttr() *syscall.SysProcAttr { return nil }

@@ -373,6 +373,16 @@ func mlUntar(data []byte, dir string, f mlFile) error {
 		if err != nil {
 			return err
 		}
+		// A flat archive keeps its symlinks to files beside them (macOS
+		// programs load libfoo.1.dylib through one); any other link is skipped.
+		if header.Typeflag == tar.TypeSymlink && f.all && !strings.ContainsAny(header.Linkname, `/\`) && header.Linkname != ".." {
+			if name := mlMemberName(f, header.Name); name != "" && name != header.Linkname {
+				if err := os.Symlink(header.Linkname, filepath.Join(dir, name)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if header.Typeflag != tar.TypeReg {
 			continue
 		}
