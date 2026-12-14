@@ -7,6 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.
 const storage = new Map();
 let state;
 const context = {
+  useSceneHook: () => "",
   window: { localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) } },
   React: {
     useState: initial => [state = typeof initial === "function" ? initial() : initial, value => { state = value; }],

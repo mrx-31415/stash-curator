@@ -10651,9 +10651,15 @@
         : payload.curator_local_match?.type === "phash" ? sleekBadge("is-local", "Likely local", "A local scene has the same exact PHash.")
         : item.shortlisted ? sleekBadge("is-shortlisted", "Shortlisted", "On your Find shortlist")
         : item.sources?.includes("wildcard") ? sleekBadge("is-wildcard", "Wildcard", "Popularity wildcard: selected outside preference-derived seeds.") : null;
-      const badge = React.createElement(React.Fragment, null,
-        payload.studio?.name && React.createElement("span", { className: "curator-sleek-lane is-studio", title: payload.studio.name }, React.createElement("span", null, payload.studio.name)),
-        status && React.createElement("span", { className: `curator-sleek-status-chip${payload.studio?.name ? "" : " is-alone"}` }, status));
+      // The studio chip holds the reason (see SleekFrame's reasonInBadge);
+      // with no studio, a plain Why chip does.
+      const badge = (why) => {
+        const studio = payload.studio?.name && React.createElement("span", { className: "curator-sleek-lane is-studio", title: why ? undefined : payload.studio.name }, React.createElement("span", null, payload.studio.name));
+        const corner = studio || (why && React.createElement("span", { className: "curator-sleek-lane is-studio" }, React.createElement("span", null, "Why")));
+        return React.createElement(React.Fragment, null,
+          corner && (why ? why(corner) : corner),
+          status && React.createElement("span", { className: `curator-sleek-status-chip${corner ? "" : " is-alone"}` }, status));
+      };
       const renderWhy = ({ className, onClose }) => React.createElement(SleekWhyPanel, { className, onClose },
         explanation ? React.createElement(ExplanationView, { explanation }) : React.createElement(FindSceneReason, { item }));
       const actions = (labels, onDone, extra = {}) => React.createElement(ExternalSleekActions, {
@@ -10668,7 +10674,7 @@
         cardRef: setCardElement,
         className: `curator-sleek-find${hiddenKind ? " curator-external-hidden" : ""}`,
         hoverId: item.id, href, external: true, image: imageProps, title, badge, score,
-        meta, people: names, reason, keepMeta: true,
+        meta, people: names, reason, keepMeta: true, reasonInBadge: true,
         actions: actions(false, null, { only: FIND_SLEEK_TOP }),
         quick: actions(false, null, { only: FIND_SLEEK_QUICK, quick: true }),
         status: message,
@@ -11594,6 +11600,8 @@
   // grid has room, one where it does not.
   function TonightsPick({ item, scenes, sleek = false }) {
     const [columns, setColumns] = React.useState(1);
+    const [why, setWhy] = React.useState(false);
+    const [preview, setPreview] = React.useState(false);
     const box = React.useRef(null);
     React.useEffect(() => {
       const grid = box.current?.parentElement;
@@ -11606,22 +11614,81 @@
     }, []);
     const scene = scenes.get(String(item.scene_id));
     const reason = cardReason(item, scene)?.teaser || "";
+    const hook = useSceneHook(item.scene_id);
     const label = tonightLabel();
     const span = Math.min(2, columns);
     const evening = label === tonightLabel(21);
+    const title = scene?.title || `Scene ${item.scene_id}`;
+    const who = [sleekPeople(scene), scene?.studio?.name].filter(Boolean).join(" · ");
+    const previewSrc = scene?.paths?.preview;
+    // The hook leads when there is one: it says why this scene, in a line;
+    // the reason waits in the ribbon (hover, or a tap on touch screens).
     return React.createElement(
       "article",
-      { ref: box, className: `curator-tonight${columns < 2 ? " is-solo" : ""}${sleek ? " is-sleek" : ""}`, style: { gridColumn: `span ${span}`, gridRow: sleek && columns >= 3 ? "span 2" : undefined }, "aria-label": label },
+      {
+        ref: box, className: `curator-tonight${columns < 2 ? " is-solo" : ""}${sleek ? " is-sleek" : ""}${hook ? " has-hook" : ""}`,
+        style: { gridColumn: `span ${span}`, gridRow: sleek && columns >= 3 ? "span 2" : undefined }, "aria-label": label,
+        onMouseEnter: previewSrc ? () => setPreview(true) : undefined, onMouseLeave: () => setPreview(false),
+      },
       React.createElement("a", { key: item.scene_id, className: "curator-tonight-card scene-card", href: `/scenes/${item.scene_id}` },
         React.createElement("img", { className: "scene-card-image", src: `/scene/${item.scene_id}/screenshot`, alt: "", loading: "lazy" }),
-        React.createElement("span", { className: "curator-tonight-ribbon" }, React.createElement(FontAwesomeIcon, { icon: evening ? faMoon : faSun }), ` ${label}`),
+        preview && React.createElement("video", { className: "curator-tonight-video", src: previewSrc, ref: keepPreviewMuted, muted: true, loop: true, playsInline: true, autoPlay: true }),
         React.createElement("div", { className: "card-section curator-tonight-copy" },
-          React.createElement("h3", { className: "card-section-title" }, scene?.title || `Scene ${item.scene_id}`),
-          scene?.studio?.name && React.createElement("span", { className: "curator-tonight-meta" }, scene.studio.name),
-          reason && React.createElement("p", { className: "curator-tonight-reason" }, reason))),
+          hook && React.createElement("p", { className: "curator-tonight-hook" }, hook),
+          React.createElement("h3", { className: "card-section-title" }, title),
+          who && React.createElement("span", { className: "curator-tonight-meta" }, who))),
+      React.createElement("button", {
+        type: "button", className: `curator-tonight-ribbon${reason ? " has-reason" : ""}${why ? " is-open" : ""}`,
+        "aria-label": reason ? `${label}: why this? ${reason}` : label, "aria-expanded": reason ? why : undefined,
+        onClick: () => reason && setWhy(!why),
+      },
+        React.createElement(FontAwesomeIcon, { icon: evening ? faMoon : faSun }), ` ${label}`,
+        reason && React.createElement("span", { className: "curator-tonight-reason" }, reason)),
       React.createElement("div", { className: "curator-tonight-actions" },
         React.createElement("a", { className: "btn btn-light btn-sm", href: `/scenes/${item.scene_id}` }, React.createElement(FontAwesomeIcon, { icon: faPlay }), " Play"))
     );
+  }
+
+
+  // Scene hooks: a one-line premise per scene, written in the background by
+  // a local model (Settings → Scene hooks). Cards ask for theirs; requests
+  // made in the same moment go out as one get_scene_hooks call.
+  const sceneHookCache = new Map();
+  const sceneHookWaiting = new Set();
+  const sceneHookListeners = new Set();
+  let sceneHookTimer = 0;
+  let sceneHooksOff = false;
+  function requestSceneHooks() {
+    clearTimeout(sceneHookTimer);
+    sceneHookTimer = setTimeout(async () => {
+      const ids = [...sceneHookWaiting].slice(0, 200);
+      ids.forEach((id) => sceneHookWaiting.delete(id));
+      if (!ids.length || sceneHooksOff) return;
+      try {
+        const result = await operation({ operation: "get_scene_hooks", scene_ids: ids });
+        if (result?.enabled === false) sceneHooksOff = true;
+        ids.forEach((id) => sceneHookCache.set(id, result?.hooks?.[id] || ""));
+      } catch {
+        ids.forEach((id) => sceneHookCache.set(id, ""));
+      }
+      sceneHookListeners.forEach((listener) => listener());
+      if (sceneHookWaiting.size) requestSceneHooks();
+    }, 30);
+  }
+  function useSceneHook(sceneId) {
+    const id = sceneId == null ? "" : String(sceneId);
+    const [, setTick] = React.useState(0);
+    React.useEffect(() => {
+      const bump = () => setTick((n) => n + 1);
+      if (!id || sceneHooksOff) return undefined;
+      sceneHookListeners.add(bump);
+      if (!sceneHookCache.has(id)) {
+        sceneHookWaiting.add(id);
+        requestSceneHooks();
+      }
+      return () => sceneHookListeners.delete(bump);
+    }, [id]);
+    return sceneHookCache.get(id) || "";
   }
 
   // Sleek view: the image fills the card and the text sits on it. Hover or
@@ -12072,7 +12139,7 @@
     return React.createElement(React.Fragment, null, marker, layer && ReactDOM.createPortal(React.createElement("span", { className: "curator-detailed-motion", "aria-hidden": "true" }, layer), target));
   }
 
-  function SleekFrame({ cardRef, className = "", style, attrs, hoverId, href, external = false, image, previewSrc, sprite = null, title, badge, score, overlays, meta, people, reason, keepMeta = false, quick = null, progress = 0, actions, status, renderWhy, renderSheet }) {
+  function SleekFrame({ cardRef, className = "", style, attrs, hoverId, href, external = false, image, previewSrc, sprite = null, title, hook = "", badge, score, overlays, meta, people, reason, keepMeta = false, reasonInBadge = false, quick = null, progress = 0, actions, status, renderWhy, renderSheet }) {
     const [preview, setPreview] = React.useState(false);
     const [why, setWhy] = React.useState(false);
     const [sheet, setSheet] = React.useState(false);
@@ -12111,6 +12178,12 @@
     const scrubFrame = scrubbing && frames && scrub !== null ? frames.frames[Math.min(frames.frames.length - 1, Math.floor(scrub * frames.frames.length))] : null;
     const showVideo = previewSrc && !(scrubbing && frames) && (preview || playing);
     const more = (extra) => React.createElement("button", { type: "button", className: extra, "aria-label": `Details: ${title}`, title: "Details", onClick: () => setSheet(true) }, "⋯");
+    // reasonInBadge: the reason waits in a corner chip (hover shows it, a
+    // click or tap opens Why this?) instead of taking a row of the card.
+    const whyChip = reasonInBadge && reason
+      ? (chip) => React.createElement("button", { type: "button", className: "curator-sleek-badge-why", "aria-label": `Why this? ${reason}`, "aria-expanded": why, onClick: () => renderWhy && setWhy(!why) },
+        chip, React.createElement("span", { className: "curator-sleek-badge-reason" }, reason))
+      : null;
     return React.createElement("article", {
       ref: setRef,
       className: `curator-sleek-card scene-card${quick ? " has-quick" : ""}${playing && !preview ? " is-playing" : ""} ${className}`.trim(),
@@ -12133,12 +12206,21 @@
           // The pointer can move before the preview loads; catch up once it has.
           onLoadedMetadata: scrubbing ? (event) => { if (scrub !== null) event.currentTarget.currentTime = scrub * event.currentTarget.duration; } : undefined }),
         scrubbing && scrub !== null && React.createElement("span", { className: "curator-sleek-scrub", "aria-hidden": "true" }, React.createElement("i", { style: { left: `${Math.round(scrub * 100)}%` } }))),
-      badge,
+      // reasonInBadge: the reason waits in the lane chip (hover shows it,
+      // a click or tap opens Why this?) instead of taking a row of the card.
+      // A badge may be a function of the trigger, to say which chip holds it.
+      typeof badge === "function" ? badge(whyChip) : whyChip ? whyChip(badge) : badge,
       score && React.createElement("span", { className: "curator-sleek-score", title: score.title }, score.text,
         React.createElement("i", { "aria-hidden": "true", style: { "--v": `${Math.round(clamp01(score.fraction) * 100)}%` } })),
       overlays,
-      React.createElement("div", { className: "card-section curator-sleek-copy" },
+      reasonInBadge ? React.createElement("div", { className: "card-section curator-sleek-copy is-hooked" },
         React.createElement("h3", { className: "card-section-title" }, title),
+        (people || meta) && React.createElement("p", { className: "curator-sleek-names" }, people || meta),
+        hook && React.createElement("p", { className: "curator-hook" }, hook),
+        people && meta && React.createElement("p", { className: `curator-sleek-meta ${keepMeta ? "is-kept" : "is-on-hover"}` }, meta))
+      : React.createElement("div", { className: "card-section curator-sleek-copy" },
+        React.createElement("h3", { className: "card-section-title" }, title),
+        hook && React.createElement("p", { className: "curator-hook" }, hook),
         // keepMeta (Find): studio and date stay put, everywhere; the
         // performers get a line of their own on hover instead of replacing them.
         keepMeta
@@ -12181,6 +12263,7 @@
     const laneLabel = laneName || (item.source_lane === "score_review" ? "Sentiment review" : (laneByValue.get(item.source_lane)?.label || item.source_lane));
     const title = scene?.title || `Scene ${item.scene_id}`;
     const reason = cardReason(item, scene)?.teaser || "";
+    const hook = useSceneHook(item.scene_id);
     const meta = sleekMeta(scene);
     const people = sleekPeople(scene);
     const duration = Number(scene?.files?.[0]?.duration) || 0;
@@ -12195,10 +12278,10 @@
       className: `curator-card-enter curator-source-${item.source_lane}${leaving ? " curator-card-leaving" : ""}`,
       style: { "--curator-enter-i": Math.min(Math.max(0, enterIndex), CARD_ENTER_STAGGER_MAX) },
       attrs: { "data-endless-item": String(item.scene_id), onClickCapture: (event) => rememberRecommendationOrigin(event, item, slate) },
-      hoverId: item.scene_id, href, image, previewSrc: scene?.paths?.preview, sprite: sleekSprite(scene), title, badge,
+      hoverId: item.scene_id, href, image, previewSrc: scene?.paths?.preview, sprite: sleekSprite(scene), title, hook, badge,
       score: score || { text: appeal, fraction: item.appeal, title: `Appeal ${appeal}` },
       overlays: movement && React.createElement(MovementBadge, { movement }),
-      meta, people, reason, progress,
+      meta, people, reason, progress, reasonInBadge: true,
       actions: React.createElement(SleekReactions, { feedback }),
       status: feedback.message,
       renderWhy,
@@ -13225,6 +13308,7 @@
   const CARD_ENTER_STAGGER_MAX = 11;
   function RecommendationCard({ item, scene, slate, onRemove, onReaction, evidenceScenes, enterIndex = 0, movement = null }) {
     const { SceneCard } = Api.components;
+    const hook = useSceneHook(item.scene_id);
     const card = React.useRef(null);
     const [leaving, setLeaving] = React.useState(false);
     const leaveTimer = React.useRef(0);
@@ -13277,6 +13361,7 @@
         ? React.createElement(SceneCard, { scene, curatorAppeal: item.appeal })
         : React.createElement("div", { className: "curator-card-placeholder" }, `Scene ${item.scene_id}`),
       scene && React.createElement(DetailedMotion, { scene }),
+      hook && React.createElement("p", { className: "curator-card-hook" }, hook),
       React.createElement(
         "div",
         { className: "curator-card-body" },
@@ -15878,6 +15963,8 @@
         { key: "hideRankingComments", type: "BOOLEAN", label: "Hide comments in ranking plugins", description: "Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default." },
         { key: "pageSize", configKey: "page_size", type: "NUMBER", label: "Results per page", description: "Results per page, or per fetch when endless scrolling is enabled. Applies to recommendations, Similar, and Expand. Default 20." },
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
+        { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes. Nothing is sent anywhere. Linux x64 only for now. Off by default." },
+        { key: "sceneHookThreads", configKey: "scene_hook_threads", type: "NUMBER", label: "Scene hook threads", description: "CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],
     },

@@ -121,6 +121,15 @@ Curator's **Manage → Settings**. Useful early choices are:
   portrait video counts too; letterboxed widescreen counts by its width). Setting
   it starts a short **Read video resolutions** task; until it finishes, no scene
   is hidden.
+- **Scene hooks:** off by default. Turned on, recommendation cards and the top pick
+  show a one-line hook, the scene's premise as a friend would sum it up, written
+  from the title and description by a small language model that runs on your
+  machine (Llama 3.2 3B; [built with Llama]({{ '/llama-notice/' | relative_url }})).
+  The first run downloads about 2 GB.
+  Hooks are written in the background, a few seconds each, for scenes in your lanes
+  and kept until a description changes; scenes without much of a description get
+  none. **Scene hook threads** (default 2) sets how much CPU the writer may use.
+  Linux x64 only for now.
 - **Disable recommendation variety:** leave unchecked to avoid repeating performers,
   studios, and similar content; check it for score-first ordering.
 - **Prune tag:** defaults to `[Prune]`.

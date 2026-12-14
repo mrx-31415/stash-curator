@@ -270,6 +270,8 @@ func runTaskMode(db dbx, pluginDir string, payload jVal, mode string, settings j
 			return jvNull(), err
 		}
 		return jvObj(jvKey("local_scene_matches_ready", jvBool(true))), nil
+	case sceneHooksTask:
+		return taskSceneHooks(db, pluginDir, payload)
 	case "backup":
 		return taskBackup(db, pluginDir, payload, settings, startedAtMs)
 	case "compact":

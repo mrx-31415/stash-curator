@@ -183,6 +183,14 @@ settings:
     displayName: Minimum recommended resolution
     description: "Leave scenes below this resolution out of recommendations: 0 (any, the default), 480, 720, 1080 or 2160. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task."
     type: NUMBER
+  sceneHooks:
+    displayName: Scene hooks
+    description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB. Hooks are written in the background for scenes in your lanes and kept until a description changes. Nothing is sent anywhere. Off by default; Linux x64 only for now."
+    type: BOOLEAN
+  sceneHookThreads:
+    displayName: Scene hook threads
+    description: CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written.
+    type: NUMBER
   expandHorizonDays:
     displayName: Expand recent-release horizon (days)
     description: Recent-release window used by Expand. Default 90.
@@ -248,6 +256,10 @@ settings:
     description: Stop retrying a scene this many days after it was sent. Default 60 (1 to 365).
     type: NUMBER
 tasks:
+  - name: Write scene hooks
+    description: Write one-line hooks for scenes in your lanes that lack one. Needs the Scene hooks setting; runs by itself in the background when it is on.
+    execArgs:
+      - scene-hooks
   - name: Prepare local scene matches
     description: Check your library for scenes already owned before browsing Expand.
     execArgs:
