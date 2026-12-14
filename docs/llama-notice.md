@@ -18,4 +18,6 @@ The model is run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT
 License, Copyright © 2023–2026 The ggml authors). Curator's build of its server, for Linux
 x64 and arm64, is attached to the
 [llama-server-b13132 release](https://github.com/mrx-31415/stash-curator/releases/tag/llama-server-b13132)
-with llama.cpp's licence; `scripts/build_llama_server.sh` rebuilds it.
+with llama.cpp's licence; `scripts/build_llama_server.sh` rebuilds it. On Windows
+and macOS, Curator uses llama.cpp's own
+[b13132 release builds](https://github.com/ggml-org/llama.cpp/releases/tag/b13132).
