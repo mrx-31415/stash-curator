@@ -225,9 +225,14 @@ ORDER BY s.scene_id`, modelID)
 		}
 		watchedArr.arr = append(watchedArr.arr, jvInt(w))
 	}
+	spread, err := tasteMapSpread(db, scenes)
+	if err != nil {
+		return jvNull(), err
+	}
 	return jvObj(
 		jvKey("ready", jvBool(true)),
 		jvKey("built_at_ms", jvInt(builtAt)),
+		jvKey("performer_spread", spread),
 		jvKey("scene_count", jvInt(int64(len(scenes)))),
 		jvKey("watched_count", jvInt(int64(watchedTotal))),
 		jvKey("islands", islandList),

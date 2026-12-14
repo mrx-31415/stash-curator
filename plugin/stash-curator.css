@@ -10125,6 +10125,7 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 
 /* Performer matchups' tabs: the matchups, and the whole ladder. */
 .curator-matchup-tabs { display: inline-flex; gap: 0.2rem; margin: 0 0 0.6rem; padding: 0.2rem; border-radius: 999px; background: var(--curator-surface); }
+.curator-matchup-tabs.curator-tastemap-tabs { flex-wrap: wrap; margin-top: 1rem; }
 .curator-matchup-tab {
   padding: 0.25rem 0.9rem;
   border: 0;
