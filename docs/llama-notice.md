@@ -16,6 +16,6 @@ Platforms, Inc. All Rights Reserved. Use of the model is subject to the
 
 The model is run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT
 License, Copyright © 2023–2026 The ggml authors). Curator's build of its server, for Linux
-x64, is attached to the
+x64 and arm64, is attached to the
 [llama-server-b13132 release](https://github.com/mrx-31415/stash-curator/releases/tag/llama-server-b13132)
 with llama.cpp's licence; `scripts/build_llama_server.sh` rebuilds it.

@@ -65,6 +65,13 @@ var llamaServers = map[string]mlFile{
 		size:   17054520,
 		exec:   true,
 	},
+	"linux-arm64": {
+		name:   "llama-server",
+		urls:   []string{"https://github.com/mrx-31415/stash-curator/releases/download/llama-server-b13132/llama-server-linux-arm64"},
+		sha256: "a8cdded32f5ba8110d6c2b5379d74aa3d3715bfb0fda81bcf25a6b5cad3560e9",
+		size:   15494032,
+		exec:   true,
+	},
 }
 
 func init() {
