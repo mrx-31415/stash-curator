@@ -9270,9 +9270,9 @@
         try {
           const found = await stashQuery(TASTE_MAP_SEARCH.performerScenes, { id: item.id });
           const hits = (found.findScenes?.scenes || []).map((scene) => index.get(String(scene.id))).filter((i) => i !== undefined);
-          onPick({ label: item.label, indices: hits });
+          onPick({ label: item.label, indices: hits, performerId: item.id });
         } catch (_) {
-          onPick({ label: item.label, indices: [] });
+          onPick({ label: item.label, indices: [], performerId: item.id });
         }
         setBusy(false);
       } else {
@@ -9491,19 +9491,80 @@
     );
   }
 
+  // Performers by how spread out their scenes are on the taste map: 1 is as
+  // scattered as the library, near 0 is all on one island. A click lights
+  // their scenes up, as picking them in the search does.
+  function TasteMapSpreadList({ title, hint, items, islands, hues, onPick }) {
+    if (!items?.length) return null;
+    const names = new Map(islands.map((island) => [island.id, island.name]));
+    return React.createElement(InsightSection, { title, hint, className: "curator-tastemap-list" },
+      React.createElement("div", { className: "curator-tastemap-areas" }, items.map((item) => React.createElement(
+        "button",
+        { key: item.performer_id, type: "button", className: "curator-tastemap-area", style: { "--island": tasteMapColour(hues.get(item.top_island), 1) }, onClick: () => onPick({ label: item.name, indices: item.scenes, performerId: item.performer_id }) },
+        React.createElement("b", null, item.name),
+        React.createElement("small", null, [
+          `${item.scenes.length} scenes`,
+          `spread ${item.spread.toFixed(2)}`,
+          names.has(item.top_island) && `${Math.round(item.top_share * 100)}% ${names.get(item.top_island)}`,
+        ].filter(Boolean).join(" · "))
+      ))));
+  }
+
+  // A picked performer: their own scenes on the map, not the island's.
+  function TasteMapPicked({ picked, data, hues, onClose }) {
+    const history = useHistory();
+    const ids = picked.indices.map((i) => String(data.scenes.id[i]));
+    const fresh = ids.filter((_, k) => !data.scenes.watched[picked.indices[k]]);
+    const known = ids.filter((_, k) => data.scenes.watched[picked.indices[k]]);
+    const count = new Map();
+    for (const i of picked.indices) {
+      const g = data.scenes.island[i];
+      if (g >= 0) count.set(g, (count.get(g) || 0) + 1);
+    }
+    const names = new Map(data.islands.map((island) => [island.id, island.name]));
+    const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    return React.createElement(
+      "section",
+      { className: "curator-insight-section curator-tastemap-island", style: { "--island": tasteMapColour(hues.get(top[0]?.[0]), 1) } },
+      React.createElement(
+        "div",
+        { className: "curator-tastemap-island-head" },
+        React.createElement("h3", null, picked.performerId
+          ? React.createElement("a", { href: `/performers/${picked.performerId}` }, picked.label)
+          : picked.label),
+        React.createElement("button", { type: "button", className: "btn btn-sm btn-secondary", onClick: onClose }, "Whole map")
+      ),
+      React.createElement("p", { className: "curator-insight-hint" }, [
+        `${ids.length} scene${ids.length === 1 ? "" : "s"} on the map`,
+        known.length ? `${known.length} watched` : "none watched yet",
+        count.size && `on ${count.size} island${count.size === 1 ? "" : "s"}`,
+      ].filter(Boolean).join(" · ")),
+      top.length > 0 && React.createElement("div", { className: "curator-tastemap-tags" },
+        top.map(([id, n]) => React.createElement("span", { key: id }, `${names.get(id)} ${n}`))),
+      fresh.length > 0 && React.createElement(
+        Button,
+        { variant: "primary", onClick: () => tasteMapQueue(history, fresh) },
+        React.createElement(FontAwesomeIcon, { icon: faPlay }),
+        ` Play ${fresh.length} unwatched`
+      ),
+      React.createElement(TasteMapScenes, { key: `fresh-${picked.label}`, ids: fresh.slice(0, 12), label: fresh.length > 12 ? `Not watched yet (12 of ${fresh.length})` : "Not watched yet" }),
+      React.createElement(TasteMapScenes, { key: `known-${picked.label}`, ids: known.slice(0, 12), label: known.length > 12 ? `Watched (12 of ${known.length})` : "Watched" })
+    );
+  }
+
   // What differs between the scene map and the performer map; the canvas,
   // lists and exploring logic are shared.
   const TASTE_MAP_KINDS = {
     scenes: {
       op: "get_taste_map", title: "Taste map", noun: "scenes", group: "island", groups: "islands",
       intro: (data) => `${data.scene_count.toLocaleString()} scenes placed by their tags, studio and description: alike scenes form islands. The ${data.watched_count.toLocaleString()} you've watched glow.`,
-      exploreTitle: "Islands to explore", exploreHint: "They fit your taste better than most of the map, but you've watched less of them than most.",
+      exploreTitle: "Islands to explore", exploreHint: "Islands you've watched less of than most, best fit for your taste first.",
       allTitle: "All islands", panel: (props) => React.createElement(TasteMapIsland, props),
     },
     performers: {
       op: "get_performer_map", title: "Performer map", noun: "performers", group: "group", groups: "groups",
       intro: (data) => `${data.scene_count.toLocaleString()} women with three or more scenes, placed by their looks (body, age, height, ethnicity) and, more lightly, by the kind of scenes they're in: alike performers form groups. The ${data.watched_count.toLocaleString()} you've watched glow.`,
-      exploreTitle: "Groups to explore", exploreHint: "Their scenes fit your taste better than most, but you've watched fewer of them than most.",
+      exploreTitle: "Groups to explore", exploreHint: "Groups you've watched fewer of than most, best fit for your taste first.",
       allTitle: "All groups", panel: (props) => React.createElement(PerformerMapGroup, props),
     },
   };
@@ -9513,6 +9574,7 @@
     const [error, setError] = React.useState("");
     const [selected, setSelected] = React.useState(null);
     const [picked, setPicked] = React.useState(null);
+    const [tab, setTab] = React.useState("explore");
     const stageRef = React.useRef(null);
     const mapApi = React.useRef(null);
     const drawing = `Drawing your ${kind.title.toLowerCase()}…`;
@@ -9530,6 +9592,7 @@
     // A search hit opens the group most of its dots sit in.
     const onPick = (hit) => {
       setPicked(hit);
+      if (hit?.performerId) { setSelected(null); return; } // their own panel shows their scenes
       if (!hit || !hit.indices.length) return;
       const count = new Map();
       for (const i of hit.indices) {
@@ -9549,14 +9612,14 @@
     const ratio = (item) => item.watched / Math.max(1, item.scene_count);
     const median = (values) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)] ?? 0; };
     const withFit = data.islands.filter((item) => item.fit !== null && item.explore.length);
-    const fitMid = median(withFit.map((item) => item.fit));
     const ratioMid = median(data.islands.map(ratio));
     const toExplore = withFit
-      .filter((item) => item.fit > fitMid && ratio(item) < ratioMid)
+      .filter((item) => ratio(item) < ratioMid)
       .sort((a, b) => (b.fit - ratio(b) / average / 8) - (a.fit - ratio(a) / average / 8))
-      .slice(0, 5);
+      .slice(0, 20);
     const all = [...data.islands].sort((a, b) => ratio(b) - ratio(a) || b.scene_count - a.scene_count);
     const choose = (id) => {
+      setPicked(null);
       setSelected(id);
       if (id !== null && stageRef.current) stageRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
       if (id !== null && mapApi.current) mapApi.current.frameIsland(id);
@@ -9564,6 +9627,17 @@
     const wholeMap = () => {
       setSelected(null);
       if (mapApi.current) mapApi.current.reset();
+    };
+    const spread = kind.noun === "scenes" ? data.performer_spread : null;
+    const tabs = [
+      ["explore", kind.exploreTitle],
+      ["all", kind.allTitle],
+      ...(spread?.spread?.length ? [["spread", "Most spread out"], ["focused", "Most focused"]] : []),
+    ];
+    const shownTab = tabs.some(([value]) => value === tab) ? tab : "explore";
+    const pickPerformer = (hit) => {
+      onPick(hit);
+      if (stageRef.current) stageRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
     };
     return React.createElement(
       "div",
@@ -9575,15 +9649,27 @@
       ),
       React.createElement(
         TasteMapCanvas,
-        { data, hues, selected, onSelect: setSelected, kind, marks: picked ? picked.indices : null, apiRef: mapApi },
+        { data, hues, selected, onSelect: (id) => { if (id !== null && picked?.performerId) setPicked(null); setSelected(id); }, kind, marks: picked ? picked.indices : null, apiRef: mapApi },
         React.createElement(TasteMapSearch, { kind, data, index, onPick, picked })
       ),
-      island && kind.panel({ key: island.id, island, hue: hues.get(island.id), average, onClose: wholeMap }),
+      picked?.performerId
+        ? React.createElement(TasteMapPicked, { key: picked.performerId, picked, data, hues, onClose: () => { onPick(null); wholeMap(); } })
+        : island && kind.panel({ key: island.id, island, hue: hues.get(island.id), average, onClose: wholeMap }),
+      React.createElement(
+        "div",
+        { className: "curator-matchup-tabs curator-tastemap-tabs", role: "tablist", "aria-label": `${kind.title} lists` },
+        tabs.map(([value, label]) => React.createElement("button", {
+          key: value, type: "button", role: "tab", "aria-selected": shownTab === value,
+          className: `curator-matchup-tab${shownTab === value ? " is-active" : ""}`, onClick: () => setTab(value),
+        }, label))
+      ),
       React.createElement(
         "div",
         { className: "curator-insights" },
-        React.createElement(TasteMapList, { title: kind.exploreTitle, hint: kind.exploreHint, items: toExplore, hues, average, onSelect: choose, noun: kind.noun }),
-        React.createElement(TasteMapList, { title: kind.allTitle, hint: "Most watched first, compared with your average across the library.", items: all, hues, average, onSelect: choose, noun: kind.noun })
+        shownTab === "explore" && React.createElement(TasteMapList, { title: kind.exploreTitle, hint: kind.exploreHint, items: toExplore, hues, average, onSelect: choose, noun: kind.noun }),
+        shownTab === "all" && React.createElement(TasteMapList, { title: kind.allTitle, hint: "Most watched first, compared with your average across the library.", items: all, hues, average, onSelect: choose, noun: kind.noun }),
+        shownTab === "spread" && React.createElement(TasteMapSpreadList, { title: "Most spread out", hint: `Performers with ${spread.min_scenes}+ scenes whose scenes scatter furthest over the map (1.00 = as scattered as your whole library). Click one to see their scenes.`, items: spread.spread, islands: data.islands, hues, onPick: pickPerformer }),
+        shownTab === "focused" && React.createElement(TasteMapSpreadList, { title: "Most focused", hint: "Performers whose scenes gather in one place: a niche, or one studio's way of tagging. Click one to see their scenes.", items: spread.focused, islands: data.islands, hues, onPick: pickPerformer })
       )
     );
   }

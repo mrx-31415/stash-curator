@@ -625,13 +625,18 @@ apart, such as *Doctor & Hospital*; two tags that split an island between them r
 as *A or B*. Tap an island to see the tags that are more common there than across
 your library, with the share of its scenes that carry each, how much of it you've
 watched compared with your average, the unwatched scenes that fit you best,
-and **Explore**, which plays 12 of them as a Stash queue. Below the map, **Islands
-to explore** lists islands that fit your taste but that you've watched less of.
+and **Explore**, which plays 12 of them as a Stash queue. Tabs below the map
+list **Islands to explore** (islands you've watched less of than most, best fit
+first), **All islands**, and performers with 10 or more scenes on the map by how
+spread out those scenes are: **Most spread out** (scenes on many islands, 1.00 is as
+scattered as your whole library) and **Most focused** (scenes in one place: a niche,
+or one studio's way of tagging).
 
 Use the search box on the map to find a scene or performer. Stash does the
 matching, so titles, names and aliases all work. The map flies to the scene,
-rings it and opens its island. Pick a performer to light up all of their scenes
-at once, with the island that holds most of them opened.
+rings it and opens its island. Pick a performer, in the search or a spread list, to
+light up all of their scenes at once; the panel then shows their scenes, watched
+and not, the islands that hold most of them, and **Play** for the unwatched ones.
 
 Scenes are placed by their descriptive tags: themes, roles, places and relations count
 fully, clothing and how performers look count more lightly, and acts, finishers and
