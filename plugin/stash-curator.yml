@@ -35,6 +35,10 @@ settings:
     displayName: Curator's voice
     description: How Curator's comments sound. friend (default), clerk, connoisseur, wit, minimalist, detective, captain, butler, or classic. Choose under Curator → Manage → Settings → Page settings, or enter one here.
     type: STRING
+  ladderRatingSync:
+    displayName: Sync ladder to Stash ratings
+    description: After performer matchups, update performers' Stash ratings from your ladder by itself (your #1 gets 5 stars, the last 1). Only performers you've answered about; ratings you set elsewhere are kept. Restore on the Ladder tab puts earlier ratings back. Off by default.
+    type: BOOLEAN
   hideRankingComments:
     displayName: Hide comments in ranking plugins
     description: Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default; takes effect the next time the ranking plugin opens.
