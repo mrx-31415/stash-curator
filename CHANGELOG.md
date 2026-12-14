@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.68.0](https://github.com/mrx-31415/stash-curator/compare/v0.67.0...v0.68.0) (2026-12-14)
+
+
+### Features
+
+* add Manage → Tag kinds and move Same tags to Manage ([#541](https://github.com/mrx-31415/stash-curator/issues/541)) ([6038272](https://github.com/mrx-31415/stash-curator/commit/603827217f180af05b882abc383d75df1bb0a9ff))
+* decide what each tag means in one place, with user choices ([#538](https://github.com/mrx-31415/stash-curator/issues/538)) ([9817154](https://github.com/mrx-31415/stash-curator/commit/981715418256563bcf86b718f92375e202d5cf13))
+* keep a right guess on Tag kinds with one tap ([#544](https://github.com/mrx-31415/stash-curator/issues/544)) ([4ad3b67](https://github.com/mrx-31415/stash-curator/commit/4ad3b671d9d1a1127ac884f76109175f69354a59))
+* put the ladder's Stash ratings in reach and keep them in sync ([#547](https://github.com/mrx-31415/stash-curator/issues/547)) ([269303f](https://github.com/mrx-31415/stash-curator/commit/269303fe908cf37f94ba25053f46612051fb479b))
+* show how spread out performers are on the taste map ([#546](https://github.com/mrx-31415/stash-curator/issues/546)) ([db6410e](https://github.com/mrx-31415/stash-curator/commit/db6410e18b812a872dd9c399b601502e9003e321))
+
+
+### Bug Fixes
+
+* keep taste map island names from repeating a word ([#540](https://github.com/mrx-31415/stash-curator/issues/540)) ([283b194](https://github.com/mrx-31415/stash-curator/commit/283b1942b44c949f20df1f6b2108aaeab67b2c76))
+* keep the Tag kinds page from hanging once a tag has a choice ([#542](https://github.com/mrx-31415/stash-curator/issues/542)) ([c4226ce](https://github.com/mrx-31415/stash-curator/commit/c4226ce57013aa9f401138a41a45de03ebf82ce5))
+* make taste map islands themes, not studio piles, and leave fewer scenes at sea ([#545](https://github.com/mrx-31415/stash-curator/issues/545)) ([bdbcc19](https://github.com/mrx-31415/stash-curator/commit/bdbcc19b73a8bd55ae18805617976e4e9f50504c))
+* show what really sets a taste map island apart ([#543](https://github.com/mrx-31415/stash-curator/issues/543)) ([3affcf7](https://github.com/mrx-31415/stash-curator/commit/3affcf7b16912d79acfa6590359cd47bac716ff9))
+
 ## [0.67.0](https://github.com/mrx-31415/stash-curator/compare/v0.66.0...v0.67.0) (2026-12-12)
 
 
