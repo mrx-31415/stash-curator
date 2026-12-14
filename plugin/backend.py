@@ -574,6 +574,8 @@ def _apply_plugin_settings(connection: Any, settings: dict[str, Any]) -> None:
         "ignoredTags": ("ignored_tags", str),
         "newArrivalsIncludeUnorganized": ("new_arrivals_include_unorganized", bool),
         "minVideoHeight": ("min_video_height", int),
+        "sceneHooks": ("scene_hooks", bool),
+        "sceneHookThreads": ("scene_hook_threads", int),
     }
     overrides = {
         key: convert(settings[source])

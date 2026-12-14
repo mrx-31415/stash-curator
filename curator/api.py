@@ -103,6 +103,8 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "ignored_tags": "",
     "new_arrivals_include_unorganized": False,
     "min_video_height": 0,
+    "scene_hooks": False,
+    "scene_hook_threads": 2,
     "together_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "expand_horizon_days": 90,
@@ -1834,6 +1836,8 @@ class CuratorAPI:
             "diversity_enabled",
             "new_arrivals_include_unorganized",
             "min_video_height",
+            "scene_hooks",
+            "scene_hook_threads",
             "rotation_cooldown_days",
             "sync_page_size",
             "debounce_ms",
@@ -1951,6 +1955,14 @@ class CuratorAPI:
             isinstance(min_height, bool) or min_height not in (0, 480, 720, 1080, 2160)
         ):
             raise ValueError("min_video_height must be 0, 480, 720, 1080 or 2160")
+        hooks = values.get("scene_hooks")
+        if hooks is not None and not isinstance(hooks, bool):
+            raise ValueError("scene_hooks must be true or false")
+        threads = values.get("scene_hook_threads")
+        if threads is not None and (
+            isinstance(threads, bool) or not isinstance(threads, int) or not 1 <= threads <= 8
+        ):
+            raise ValueError("scene_hook_threads must be a whole number from 1 to 8")
         for key in (
             "schedule_expand_refresh_at_hour",
             "schedule_sync_build_at_hour",

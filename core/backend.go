@@ -117,7 +117,7 @@ func writeOutput(output jVal) {
 // unknown modes error like Python's "unknown Curator task" (runTaskMode).
 func taskModeNative(mode string) bool {
 	switch mode {
-	case "backup", "compact", "vacuum", "prepare", "sync-plays", "expand-refresh", "expand-rebuild", localMatchTask, fileQualityTask,
+	case "backup", "compact", "vacuum", "prepare", "sync-plays", "expand-refresh", "expand-rebuild", localMatchTask, fileQualityTask, sceneHooksTask,
 		"build", "force-build", "update-model", "sync-build", "full-sync-build", whisparrSearchTask:
 		return true
 	}
@@ -182,6 +182,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetTasteSummary(pluginDir, payload)
 	case "get_taste_map":
 		return opGetTasteMap(pluginDir, payload)
+	case "get_scene_hooks":
+		return opGetSceneHooks(pluginDir, payload)
 	case "get_performer_map":
 		return opGetPerformerMap(pluginDir, payload)
 	case "get_connection_check":

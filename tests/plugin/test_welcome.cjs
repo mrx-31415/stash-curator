@@ -17,7 +17,7 @@ const context = {
   laneByValue: new Map([["best_bets", { label: "Best Bets" }]]), formatAppealValue: (value) => Number(value).toFixed(2), clamp01: (value) => Math.max(0, Math.min(1, Number(value) || 0)),
   useQualifiedImpression: () => {}, rememberRecommendationOrigin: () => {}, announcePageChatHover: () => {}, keepPreviewMuted: () => {},
   CARD_LEAVE_MS: 340, CARD_ENTER_STAGGER_MAX: 11, MovementBadge: "MovementBadge",
-  formatTimeAgo: () => "3 days ago", cardReason: () => ({ teaser: "Matches your preference for Outdoor." }),
+  formatTimeAgo: () => "3 days ago", cardReason: () => ({ teaser: "Matches your preference for Outdoor." }), useSceneHook: () => "",
   operation: async () => ({}),
 };
 vm.runInNewContext(source.slice(source.indexOf("  // Welcome back: what is new since the last visit"), source.indexOf("  // Placeholder cards that shimmer while a lane loads")), context);
@@ -95,8 +95,12 @@ const reactions = expand(all(sleekCard).find((node) => node.props?.className ===
 assert.deepEqual(all(reactions).filter((node) => node.type === "Button").map((node) => node.props["aria-label"]), ["Useful", "Not for me", "Not now"]);
 assert.match(text(sleekSection), /Studio N · .*2026 · 34 min/);
 assert.match(text(sleekSection), /Performer A, Performer B/);
-assert.match(text(sleekSection), /Matches your preference for Outdoor\./);
-assert.match(text(sleekCard), /BEST BETS|Best Bets/);
+// The reason waits in the lane chip (a Why button), not in a row of the card.
+assert.doesNotMatch(text(sleekSection), /Matches your preference for Outdoor\./);
+const whyChip = all(sleekCard).find((node) => node.props?.className === "curator-sleek-badge-why");
+assert.match(whyChip.props["aria-label"], /Why this\? Matches your preference for Outdoor\./);
+assert.match(text(whyChip), /Best Bets/);
+assert.equal(all(sleekSection).find((node) => node.props?.className === "curator-sleek-names").children.join(""), "Performer A, Performer B");
 assert.equal(all(sleekCard).find((node) => node.props?.className === "curator-sleek-progress").props.style.width, "25%");
 // Find's frame keeps the meta line and gives the performers their own line.
 const kept = expand(context.SleekFrame({ title: "T", meta: "Studio X · Oct 3, 2026", people: "Performer A", keepMeta: true }));

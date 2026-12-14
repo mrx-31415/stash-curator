@@ -39,6 +39,7 @@ var taskDisplayNames = map[string]string{
 	"expand-refresh":   "Refresh Expand cache",
 	localMatchTask:     "Prepare local scene matches",
 	fileQualityTask:    "Read video resolutions",
+	sceneHooksTask:     "Write scene hooks",
 	whisparrSearchTask: "Search Whisparr for missing scenes",
 }
 

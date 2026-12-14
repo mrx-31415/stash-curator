@@ -196,8 +196,14 @@ function harness() {
   tree = sleekCard({});
   assert.equal(tree.type, "sleek-frame");
   assert.equal(tree.props.meta, "2026-11-14 · 30 min", "the studio has its own chip");
-  const studioChip = nodes(tree.props.badge).find((node) => /is-studio/.test(node.props?.className || ""));
+  // The badge is a function of the Why trigger: the studio chip holds it.
+  assert.equal(typeof tree.props.badge, "function");
+  assert.equal(tree.props.reasonInBadge, true);
+  const studioChip = nodes(tree.props.badge(null)).find((node) => /is-studio/.test(node.props?.className || ""));
   assert.equal(text(studioChip).trim(), "Local Studio");
+  const wrapped = [];
+  nodes(tree.props.badge((chip) => { wrapped.push(chip); return chip; }));
+  assert.equal(text(wrapped[0]).trim(), "Local Studio");
   assert.equal(tree.props.people, "Local Performer, Remote Only", "the performers follow the gender filter");
   assert.equal(tree.props.external, true);
   assert.equal(tree.props.keepMeta, true, "Find keeps studio and date visible");
@@ -218,7 +224,7 @@ function harness() {
   // A scene hidden earlier offers Show again; one dismissed here becomes a
   // Sleek-shaped stub with Undo outside the SFW-blurred card-section.
   tree = sleekCard({ item: { ...ITEM, dismissed: "not_interested" } });
-  assert.ok(nodes(tree.props.badge).some((node) => node.props?.label === "Hidden"), "the status chip sits below the studio");
+  assert.ok(nodes(tree.props.badge(null)).some((node) => node.props?.label === "Hidden"), "the status chip sits below the studio");
   assert.deepEqual(sleekButtons(tree.props.actions).map((node) => node.props["aria-label"]), ["Shortlist"]);
   assert.deepEqual(sleekButtons(tree.props.quick).map((node) => node.props["aria-label"]), ["Show again"]);
   // With Whisparr wired up, it joins Not interested in the quick row.
@@ -226,7 +232,7 @@ function harness() {
   assert.deepEqual(sleekButtons(withWhisparr.props.quick).map((node) => node.props["aria-label"]), ["Not interested", "Whisparr"]);
   // Sent earlier: an In Whisparr chip, and the quick button lit but clickable.
   const earlier = sleekCard({ item: { ...ITEM, in_whisparr: true }, onWhisparr: async () => ({ status: "sent" }), whisparrEnabled: true });
-  assert.ok(nodes(earlier.props.badge).some((node) => node.props?.label === "In Whisparr"));
+  assert.ok(nodes(earlier.props.badge(null)).some((node) => node.props?.label === "In Whisparr"));
   const lit = sleekButtons(earlier.props.quick).find((node) => node.props["aria-label"] === "In Whisparr");
   assert.match(lit.props.className, /is-on/);
   assert.ok(!lit.props.disabled);
