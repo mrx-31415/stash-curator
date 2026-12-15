@@ -430,9 +430,17 @@ func stopLlamaServers() {
 	}
 }
 
-// startLlamaServer runs the server for one batch: one slot, a small
-// context, no repacked copy of the weights (the model stays a mapped file
-// the system can page out), at low priority.
+// llamaServerArgs: one slot, a small context, no repacked copy of the
+// weights (the model stays a mapped file the system can page out), and no
+// prompt cache. Every hook is a new scene, so cached prompts are never
+// reused; by default they pile up to gigabytes over a long run.
+func llamaServerArgs(modelPath string, port, threads int) []string {
+	return []string{"-m", modelPath, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
+		"-t", strconv.Itoa(threads), "-c", "1024", "-np", "1", "--no-repack", "--cache-ram", "0",
+		"--jinja", "--no-webui", "--log-disable"}
+}
+
+// startLlamaServer runs the server for one batch at low priority.
 func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -440,8 +448,7 @@ func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, 
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	cmd := exec.Command(serverPath, "-m", modelPath, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
-		"-t", strconv.Itoa(threads), "-c", "1024", "-np", "1", "--no-repack", "--jinja", "--no-webui", "--log-disable")
+	cmd := exec.Command(serverPath, llamaServerArgs(modelPath, port, threads)...)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.SysProcAttr = llamaSysProcAttr()
 	// A server left by a process that was killed before it could stop it.
