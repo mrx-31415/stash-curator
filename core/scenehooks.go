@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -382,9 +383,51 @@ writer=excluded.writer, written_at_ms=excluded.written_at_ms`,
 
 // llamaServer is a running llama.cpp server on a localhost port.
 type llamaServer struct {
-	cmd  *exec.Cmd
-	base string
-	done chan struct{} // closed once the process has exited
+	cmd     *exec.Cmd
+	base    string
+	done    chan struct{} // closed once the process has exited
+	exitErr error         // set before done closes
+}
+
+// liveLlamaServers: the servers this process started and has not stopped.
+// A cancelled job ends the worker with os.Exit, which skips the task's
+// deferred stop, so the exit paths stop these first (stopLlamaServers).
+var liveLlamaServers = struct {
+	sync.Mutex
+	set map[*llamaServer]struct{}
+}{set: map[*llamaServer]struct{}{}}
+
+// trackLlamaServer starts cmd and registers it until it exits.
+func trackLlamaServer(cmd *exec.Cmd) (*llamaServer, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	server := &llamaServer{cmd: cmd, done: make(chan struct{})}
+	liveLlamaServers.Lock()
+	liveLlamaServers.set[server] = struct{}{}
+	liveLlamaServers.Unlock()
+	go func() {
+		server.exitErr = cmd.Wait()
+		liveLlamaServers.Lock()
+		delete(liveLlamaServers.set, server)
+		liveLlamaServers.Unlock()
+		close(server.done)
+	}()
+	return server, nil
+}
+
+// stopLlamaServers stops every server this process still runs; called
+// right before the worker exits.
+func stopLlamaServers() {
+	liveLlamaServers.Lock()
+	servers := make([]*llamaServer, 0, len(liveLlamaServers.set))
+	for server := range liveLlamaServers.set {
+		servers = append(servers, server)
+	}
+	liveLlamaServers.Unlock()
+	for _, server := range servers {
+		server.stop()
+	}
 }
 
 // startLlamaServer runs the server for one batch: one slot, a small
@@ -401,18 +444,19 @@ func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, 
 		"-t", strconv.Itoa(threads), "-c", "1024", "-np", "1", "--no-repack", "--jinja", "--no-webui", "--log-disable")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.SysProcAttr = llamaSysProcAttr()
-	if err := cmd.Start(); err != nil {
+	// A server left by a process that was killed before it could stop it.
+	stopStaleLlamaServers(serverPath)
+	server, err := trackLlamaServer(cmd)
+	if err != nil {
 		return nil, fmt.Errorf("could not start llama.cpp: %w", err)
 	}
 	lowerPriority(cmd.Process.Pid)
-	server := &llamaServer{cmd: cmd, base: fmt.Sprintf("http://127.0.0.1:%d", port), done: make(chan struct{})}
-	var exitErr error
-	go func() { exitErr = cmd.Wait(); close(server.done) }()
+	server.base = fmt.Sprintf("http://127.0.0.1:%d", port)
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
 		select {
 		case <-server.done:
-			return nil, fmt.Errorf("llama.cpp stopped while loading the model: %v", exitErr)
+			return nil, fmt.Errorf("llama.cpp stopped while loading the model: %v", server.exitErr)
 		case <-time.After(500 * time.Millisecond):
 		}
 		resp, err := http.Get(server.base + "/health")

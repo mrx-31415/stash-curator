@@ -801,6 +801,7 @@ func runDaemon(pluginDir string) {
 	go func() {
 		<-sigCh
 		markRunningCancelled(loop)
+		stopLlamaServers()
 		removeWorkerPidIfOwned(pluginDir)
 		os.Exit(0)
 	}()
@@ -1048,6 +1049,7 @@ func heartbeatLoop(db dbx, jobID string, done chan struct{}) {
 				execImmediate(db, `UPDATE curator_job SET state='cancelled', finished_at_ms=?, error='cancelled'
 WHERE job_id=? AND state='running'`, now, jobID)
 				if daemonExitOnCancel {
+					stopLlamaServers()
 					os.Exit(0)
 				}
 				return
