@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"math/rand"
+	"strconv"
 	"testing"
 )
 
@@ -228,5 +230,42 @@ func TestPlacedPerformersAreNoLongerFlagged(t *testing.T) {
 		if rung.get("performer_id").asString() == "low" && rung.get("disagrees").kind != jNull {
 			t.Fatalf("placed by five answers, yet flagged: %v", rung.get("disagrees").asString())
 		}
+	}
+}
+
+// The held-out refits start from the full fit and stop after a few sweeps;
+// they must count the same as refitting each one from zero.
+func TestMatchupPredictabilityWarmStartMatchesTheFullRefit(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	strength := map[string]float64{}
+	anchors := map[string]float64{}
+	var ids []string
+	for i := 0; i < 60; i++ {
+		id := strconv.Itoa(i)
+		ids = append(ids, id)
+		strength[id] = rng.NormFloat64()
+		if i%3 == 0 {
+			anchors[id] = rng.Float64()*0.4 - 0.2
+		}
+	}
+	var answers []matchupAnswer
+	for len(answers) < 400 {
+		a, b := ids[rng.Intn(len(ids))], ids[rng.Intn(len(ids))]
+		if a == b {
+			continue
+		}
+		score := 0.0
+		if rng.Float64() < 1/(1+math.Exp(strength[b]-strength[a])) {
+			score = 1
+		}
+		if rng.Float64() < 0.05 {
+			score = 0.5
+		}
+		answers = append(answers, matchupAnswer{a, b, score})
+	}
+	wantP, wantD := matchupPredictabilityWith(answers, anchors, -1)
+	gotP, gotD := matchupPredictability(answers, anchors)
+	if gotP != wantP || gotD != wantD {
+		t.Fatalf("warm start: %d of %d, full refit: %d of %d", gotP, gotD, wantP, wantD)
 	}
 }
