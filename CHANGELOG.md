@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.69.1](https://github.com/mrx-31415/stash-curator/compare/v0.69.0...v0.69.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* count matchup percentages up from the last value, not from 0 ([#555](https://github.com/mrx-31415/stash-curator/issues/555)) ([8099247](https://github.com/mrx-31415/stash-curator/commit/809924774e8a66161247b6920146ecfe6f506246))
+
 ## [0.69.0](https://github.com/mrx-31415/stash-curator/compare/v0.68.0...v0.69.0) (2026-12-15)
 
 
