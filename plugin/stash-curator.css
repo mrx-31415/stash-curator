@@ -10712,3 +10712,11 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
     display: none;
   }
 }
+
+/* Fill the ladder: progress over the whole eligible library. */
+.curator-matchup-mode.is-rank { border-color: rgba(61, 204, 145, 0.45); }
+.curator-matchup-mode.is-rank.is-active { border-color: #3dcc91; background: rgba(61, 204, 145, 0.18); box-shadow: 0 0 0 1px rgba(61, 204, 145, 0.4); }
+.curator-rank-progress { display: grid; gap: 0.3rem; color: var(--curator-text-muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.curator-rank-meter { height: 10px; overflow: hidden; border-radius: 5px; background: var(--curator-surface); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.curator-rank-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2a9d74, #3dcc91); transition: width 600ms ease; }
+@media (prefers-reduced-motion: reduce) { .curator-rank-meter span { transition: none; } }

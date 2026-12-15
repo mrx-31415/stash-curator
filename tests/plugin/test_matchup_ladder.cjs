@@ -101,6 +101,52 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   assert.ok(done(targets, [...ladder, { performer_id: "d", answers: 1 }]) > done(targets, ladder));
 }
 
+// Fill the ladder: the least answered first, then the longest since their
+// last answer, then the most scenes; the Who filter applies to the roster.
+{
+  const { rankQueue, rankProgress, rosterAfterRun, rosterInPool } = context;
+  const roster = [
+    { id: "a", answers: 4, last_answered_ms: 50, library_scenes: 9, favorite: true },
+    { id: "b", answers: 0, last_answered_ms: 0, library_scenes: 2, favorite: false },
+    { id: "c", answers: 2, last_answered_ms: 300, library_scenes: 5, favorite: false, rating100: 80 },
+    { id: "d", answers: 2, last_answered_ms: 100, library_scenes: 1, favorite: false },
+    { id: "e", answers: 0, last_answered_ms: 0, library_scenes: 7, favorite: true },
+  ];
+  same(rankQueue(roster).map((entry) => entry.id), ["e", "b", "d", "c", "a"]);
+  same(rankQueue(roster, new Set(["e"]), 2).map((entry) => entry.id), ["b", "d"]);
+  same(rankProgress(roster, 3), { ranked: 1, total: 5 });
+  same(rankProgress(roster, 1), { ranked: 3, total: 5 });
+  // A run of 3 picks ranks b and moves it behind the others.
+  const after = rosterAfterRun(roster, "b", 3, 400);
+  same(rankProgress(after, 3), { ranked: 2, total: 5 });
+  same(rankQueue(after).map((entry) => entry.id), ["e", "d", "c", "b", "a"]);
+  same(roster.filter((entry) => rosterInPool(entry, "favourites", null)).map((entry) => entry.id), ["a", "e"]);
+  same(roster.filter((entry) => rosterInPool(entry, "rated", null)).map((entry) => entry.id), ["c"]);
+  same(roster.filter((entry) => rosterInPool(entry, "all", new Set(["b", "c"]))).map((entry) => entry.id), ["b", "c"]);
+  same(roster.filter((entry) => rosterInPool(entry, "all", "loading")).length, 5);
+}
+
+// Pairs: everyone gets an estimated spot (the ladder's order, the rest by
+// learned value), and the least answered meets an unsettled neighbour.
+{
+  const { estimatedOrder, fillPairPlan, rosterAfterAnswer, crownPairKey } = context;
+  const ladder = [{ performer_id: "a", value: 0.5 }, { performer_id: "c", value: 0.1 }, { performer_id: "x", value: 0.05 }];
+  const entries = [
+    { id: "a", answers: 6, value: 0.5 }, { id: "c", answers: 5, value: 0.1 },
+    { id: "n1", answers: 0, value: 0.3, library_scenes: 4 }, { id: "n2", answers: 1, value: -0.2 }, { id: "n3", answers: 0, value: 0.3, library_scenes: 9 },
+  ];
+  // x isn't in the pool; n3 has more scenes than n1 at the same value.
+  same(estimatedOrder(ladder, entries), ["a", "n3", "n1", "c", "n2"]);
+  const order = estimatedOrder(ladder, entries);
+  const near = () => 0.99; // never the far jump; the last of the 3 least answered
+  // Least answered: n1, n3 (0 answers), then n2. Picks n2 (last of three),
+  // whose unsettled neighbours come first: n1, n3 (0 answers) before c.
+  same(fillPairPlan(entries, order, 3, new Set(), new Set(), near), { id: "n2", opponents: ["n1", "n3", "c", "a"] });
+  // A pair met before goes behind new ones; a queued pair is left out.
+  same(fillPairPlan(entries, order, 3, new Set([crownPairKey("n2", "n1")]), new Set([crownPairKey("n2", "c")]), near).opponents, ["n3", "a", "n1"]);
+  same(rosterAfterAnswer(entries, ["n1", "a"], 5).filter((e) => e.last_answered_ms === 5).map((e) => [e.id, e.answers]), [["a", 7], ["n1", 1]]);
+}
+
 // Placement runs climb from where the performer is.
 {
   const { placementRun, placementOpponents, placementAfter, stashDisagreements, stashMarkText } = context;

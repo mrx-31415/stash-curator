@@ -133,6 +133,18 @@ func matchupAnswerCounts(answers []matchupAnswer) map[string]float64 {
 // apart (so wins and a tie against someone far lower can narrow the gap,
 // which is what such answers say). Offsets are bounded.
 func matchupOffsets(answers []matchupAnswer, anchors map[string]float64) map[string]float64 {
+	return clampMatchupOffsets(fitMatchupOffsets(answers, anchors))
+}
+
+// performerMatchupWarmSweeps: a refit without one answer, started from the
+// fit with all of them, settles in a few sweeps (one answer barely moves it).
+const performerMatchupWarmSweeps = 4
+
+// performerMatchupLevel: a held-out gap this small counts as level.
+const performerMatchupLevel = 1e-3
+
+// fitMatchupOffsets: the offsets before they are bounded.
+func fitMatchupOffsets(answers []matchupAnswer, anchors map[string]float64) map[string]float64 {
 	involved := map[string][]int{}
 	for i, a := range answers {
 		involved[a.left] = append(involved[a.left], i)
@@ -158,8 +170,12 @@ func matchupOffsets(answers []matchupAnswer, anchors map[string]float64) map[str
 			offsets[p] -= gradient / curvature
 		}
 	}
-	for _, p := range ids {
-		offsets[p] = math.Max(-performerMatchupBound, math.Min(performerMatchupBound, offsets[p]))
+	return offsets
+}
+
+func clampMatchupOffsets(offsets map[string]float64) map[string]float64 {
+	for p, value := range offsets {
+		offsets[p] = math.Max(-performerMatchupBound, math.Min(performerMatchupBound, value))
 	}
 	return offsets
 }
@@ -887,21 +903,104 @@ func matchupRankingTargets(reach map[string]float64, affinities jVal, names map[
 // and check whether the result predicts it. The share predicted is how far
 // the ladder already agrees with the user's picks.
 func matchupPredictability(answers []matchupAnswer, anchors map[string]float64) (predicted, decided int) {
+	return matchupPredictabilityWith(answers, anchors, performerMatchupWarmSweeps)
+}
+
+// matchupPredictabilityWith: each held-out refit starts from the fit with
+// every answer and runs `sweeps` sweeps (performerMatchupSweeps from zero
+// when sweeps < 0, the plain definition). Started warm, 4 sweeps land on the
+// same count as 50 from zero; on ~900 answers that is 0.1 s instead of 5 s.
+func matchupPredictabilityWith(answers []matchupAnswer, anchors map[string]float64, sweeps int) (predicted, decided int) {
+	fit := newMatchupFit(answers, anchors)
+	full := fit.solve(nil, performerMatchupSweeps, -1)
+	work := make([]float64, len(full))
 	for i, held := range answers {
 		if held.leftScore == 0.5 {
 			continue
 		}
-		others := make([]matchupAnswer, 0, len(answers)-1)
-		others = append(others, answers[:i]...)
-		others = append(others, answers[i+1:]...)
-		offsets := matchupOffsets(others, anchors)
-		gap := anchors[held.left] + offsets[held.left] - anchors[held.right] - offsets[held.right]
+		var offsets []float64
+		if sweeps < 0 {
+			offsets = fit.solve(nil, performerMatchupSweeps, i)
+		} else {
+			copy(work, full)
+			offsets = fit.solve(work, sweeps, i)
+		}
+		l, r := fit.index[held.left], fit.index[held.right]
+		clamp := func(v float64) float64 { return math.Max(-performerMatchupBound, math.Min(performerMatchupBound, v)) }
+		gap := fit.anchor[l] + clamp(offsets[l]) - fit.anchor[r] - clamp(offsets[r])
 		decided++
-		if (gap > 0) == (held.leftScore == 1) && gap != 0 {
+		// Level (within what a warm start leaves over) predicts nothing.
+		if (gap > 0) == (held.leftScore == 1) && math.Abs(gap) > performerMatchupLevel {
 			predicted++
 		}
 	}
 	return predicted, decided
+}
+
+// matchupFit is fitMatchupOffsets over integer ids, built once so many
+// refits (each leaving one answer out) skip the string maps.
+type matchupFit struct {
+	index       map[string]int
+	anchor      []float64
+	left, right []int
+	score       []float64
+	involved    [][]int
+}
+
+func newMatchupFit(answers []matchupAnswer, anchors map[string]float64) *matchupFit {
+	f := &matchupFit{index: map[string]int{}}
+	id := func(name string) int {
+		if at, ok := f.index[name]; ok {
+			return at
+		}
+		f.index[name] = len(f.anchor)
+		f.anchor = append(f.anchor, anchors[name])
+		f.involved = append(f.involved, nil)
+		return len(f.anchor) - 1
+	}
+	for i, a := range answers {
+		l, r := id(a.left), id(a.right)
+		f.left, f.right, f.score = append(f.left, l), append(f.right, r), append(f.score, a.leftScore)
+		f.involved[l] = append(f.involved[l], i)
+		f.involved[r] = append(f.involved[r], i)
+	}
+	return f
+}
+
+// solve runs `sweeps` sweeps from `offsets` (nil: zero), without answer
+// `skip` (-1: none). Performers are visited in name order, as in
+// fitMatchupOffsets.
+func (f *matchupFit) solve(offsets []float64, sweeps, skip int) []float64 {
+	if offsets == nil {
+		offsets = make([]float64, len(f.anchor))
+	}
+	order := make([]string, 0, len(f.index))
+	for name := range f.index {
+		order = append(order, name)
+	}
+	sort.Strings(order)
+	for sweep := 0; sweep < sweeps; sweep++ {
+		for _, name := range order {
+			p := f.index[name]
+			gradient := 2 * performerMatchupRidge * offsets[p]
+			curvature := 2 * performerMatchupRidge
+			for _, i := range f.involved[p] {
+				if i == skip {
+					continue
+				}
+				opponent, score := f.right[i], f.score[i]
+				if p == f.right[i] {
+					opponent, score = f.left[i], 1-f.score[i]
+				}
+				x := performerMatchupScale * (f.anchor[p] + offsets[p] - f.anchor[opponent] - offsets[opponent])
+				expected := 1 / (1 + math.Exp(-x))
+				gradient -= performerMatchupScale * (score - expected)
+				curvature += performerMatchupScale * performerMatchupScale * expected * (1 - expected)
+			}
+			offsets[p] -= gradient / curvature
+		}
+	}
+	return offsets
 }
 
 // matchupKnownOrderings counts performer pairs whose order the decided
@@ -1183,9 +1282,9 @@ GROUP BY sp.performer_id`)
 // stashMark is what Stash itself says about a performer: a rating (by hand
 // or from a ranking plugin) and the favourite flag.
 type stashMark struct {
-	rating100 int64
-	hasRating bool
-	favorite  bool
+	rating100     int64
+	hasRating     bool
+	favorite      bool
 	curatorRating int64 // a rating Curator wrote that Stash still holds (0: none)
 }
 

@@ -410,6 +410,21 @@ cards, showing who it would ask about, with a **Start** button:
   **Another round**. Every answer counts like any other.
 - **New faces**: a run of placements for performers you haven't answered about
   yet, most scenes in your library first.
+- **Fill the ladder**: ranks your whole library, not only the performers that shape
+  your picks. Everyone within **Who** with enough scenes (1, 3, 5 or 10+) comes up
+  in turn: the least answered first, then the ones you haven't seen in a while.
+  Two styles: **Pairs** (the default) puts two who still need answers against
+  each other, near each other on your ladder (newcomers start where Curator's
+  learned taste puts them), and about one pick in five matches one against
+  someone 10 to 40 places above or below; every pick counts for both, so it
+  covers the library in about half the picks. **Climb each** gives one performer
+  at a time a Climb run against their neighbours, 25 at a time, and the end card
+  offers **Keep filling**. The setup shows how much of the library is ranked (say
+  312 of 1,136), counting someone as ranked after 1, 3 or 5 matchups, and the
+  chip shows the share while you play. **Min. scenes** leaves out performers with
+  fewer scenes in your library. With **Sync ladder to Stash ratings** on, the whole ranking
+  goes to Stash. Studio matchups have it too, using the studio page's minimum
+  number of scenes.
 - **Climb** suggests who to send up the ladder (favourites or high ratings low on
   your ladder, new faces, then the least answered) and has a search box for anyone
   in your library.
