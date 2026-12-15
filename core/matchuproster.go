@@ -20,7 +20,8 @@ type matchupRosterEntry struct {
 	answers   int64
 	lastMs    int64
 	favorite  bool
-	value     float64 // learned liking (performers), for an estimated ladder spot
+	value     float64 // learned liking (performers)
+	place     int     // estimated ladder place, 0 = top (-1: unknown)
 	rating    int64
 	hasRating bool
 }
@@ -87,9 +88,33 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 		}
 		mark := marks[id]
 		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], lastMs: last[id],
-			favorite: mark.favorite, value: values[id], rating: mark.rating100, hasRating: mark.hasRating})
+			favorite: mark.favorite, value: values[id], place: -1, rating: mark.rating100, hasRating: mark.hasRating})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Everyone's place on the ladder as the server would put them now: the
+	// ladder with the whole roster added (learned value, moved to agree with
+	// your answers). The page's own ladder holds only answered performers,
+	// so this is how a newcomer's card can say where they really stand.
+	ids := make([]string, len(out))
+	for i, e := range out {
+		ids[i] = e.id
+	}
+	ladder, err := currentMatchupLadder(db, ids)
+	if err != nil {
+		return nil, err
+	}
+	place := map[string]int{}
+	for i, rung := range ladder.arr {
+		place[rung.get("performer_id").asString()] = i
+	}
+	for i := range out {
+		if at, ok := place[out[i].id]; ok {
+			out[i].place = at
+		}
+	}
+	return out, nil
 }
 
 func studioRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
@@ -118,7 +143,7 @@ func studioRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 			continue
 		}
 		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], lastMs: last[id],
-			favorite: favorite != 0, rating: rating.Int64, hasRating: rating.Valid})
+			favorite: favorite != 0, place: -1, rating: rating.Int64, hasRating: rating.Valid})
 	}
 	return out, rows.Err()
 }
@@ -179,6 +204,9 @@ func opGetMatchupRoster(pluginDir string, payload jVal) (jVal, error) {
 					jvKey("favorite", jvBool(e.favorite)),
 					jvKey("value", jvFloat(e.value)),
 				)
+				if e.place >= 0 {
+					item.set("place", jvInt(int64(e.place)))
+				}
 				if e.hasRating {
 					item.set("rating100", jvInt(e.rating))
 				}

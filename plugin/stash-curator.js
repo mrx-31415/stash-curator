@@ -3436,17 +3436,31 @@
     return Math.max(0, Math.min(g.reach, Math.floor((rows / 2 - 1) / 2)));
   }
 
+  // Where a newcomer (not on the answered ladder) goes in `rungs`, best
+  // first. With `places` (the server's estimate for everyone, from
+  // get_matchup_roster): above the first rung the server puts below them.
+  // Without: below every rung with a value as high. (Not above the first
+  // lower value: answers move rungs, so values aren't in ladder order.)
+  function newcomerIndex(rungs, id, value, places = null) {
+    const place = places?.get(String(id));
+    if (place != null) {
+      const at = rungs.findIndex((rung) => { const other = places.get(String(rung.performer_id ?? rung.id)); return other != null && other > place; });
+      return at < 0 ? rungs.length : at;
+    }
+    let above = 0;
+    for (const rung of rungs) if ((Number(rung.value) || 0) >= value) above += 1;
+    return above;
+  }
   // The server ladder holds answered performers; a pair's newcomers are
-  // slotted in by their current value so they lift out of a rung too.
-  function ladderWithPair(ladder, pair) {
+  // slotted in where they stand so they lift out of a rung too.
+  function ladderWithPair(ladder, pair, places = null) {
     if (!pair) return ladder;
     const out = ladder.slice();
     for (const side of [pair.left, pair.right]) {
       if (out.some((rung) => rung.performer_id === side.performer_id)) continue;
       const value = Number(side.value) || 0;
-      const at = out.findIndex((rung) => rung.value < value);
-      const rung = { performer_id: side.performer_id, name: side.name, value, answers: Number(side.answers) || 0 };
-      if (at < 0) out.push(rung); else out.splice(at, 0, rung);
+      const at = newcomerIndex(out, side.performer_id, value, places);
+      out.splice(at, 0, { performer_id: side.performer_id, name: side.name, value, answers: Number(side.answers) || 0 });
     }
     return out;
   }
@@ -3918,25 +3932,30 @@
   // place, the rest go in by what Curator has learned (then most scenes).
   function estimatedOrder(ladder, entries) {
     const ids = new Set(entries.map((entry) => entry.id));
+    const places = rosterPlaces(entries);
     const out = ladder.filter((rung) => ids.has(rung.performer_id)).map((rung) => ({ id: rung.performer_id, value: Number(rung.value) || 0 }));
     const placed = new Set(out.map((rung) => rung.id));
     const rest = entries.filter((entry) => !placed.has(entry.id))
-      .sort((a, b) => ((Number(b.value) || 0) - (Number(a.value) || 0)) || ((Number(b.library_scenes) || 0) - (Number(a.library_scenes) || 0)));
+      .sort((a, b) => ((a.place ?? Infinity) - (b.place ?? Infinity)) || ((Number(b.value) || 0) - (Number(a.value) || 0)) || ((Number(b.library_scenes) || 0) - (Number(a.library_scenes) || 0)));
     for (const entry of rest) {
       const value = Number(entry.value) || 0;
-      const at = out.findIndex((rung) => rung.value < value);
-      const rung = { id: entry.id, value };
-      if (at < 0) out.push(rung); else out.splice(at, 0, rung);
+      out.splice(newcomerIndex(out, entry.id, value, places.size ? places : null), 0, { id: entry.id, value });
     }
     return out.map((rung) => rung.id);
+  }
+  // The server's estimated place for each roster entry that has one.
+  function rosterPlaces(entries) {
+    const places = new Map();
+    for (const entry of entries || []) if (entry.place != null) places.set(String(entry.id), Number(entry.place));
+    return places;
   }
   // The next pair to ask in Pairs: one of the least answered, against
   // unsettled neighbours on `order` (fewer than `target` answers first),
   // or now and then someone 10 to 40 places away. New pairs before
   // rematches; never one in `queued`.
-  function fillPairPlan(entries, order, target, met, queued, random = Math.random) {
+  function fillPairPlan(entries, order, target, met, queued, random = Math.random, firstId = null) {
     const queue = rankQueue(entries, new Set(), 3);
-    const first = queue[Math.floor(random() * queue.length)];
+    const first = (firstId && entries.find((entry) => entry.id === firstId)) || queue[Math.floor(random() * queue.length)];
     if (!first) return null;
     const answers = new Map(entries.map((entry) => [entry.id, Number(entry.answers) || 0]));
     const at = order.indexOf(first.id);
@@ -4146,7 +4165,18 @@
     );
   }
 
-  function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore }) {
+  // Fill the ladder: how close a performer is to ranked, one pip per
+  // matchup; the pip an answer fills pops, and the last one says so.
+  function RankPips({ have, need }) {
+    const before = React.useRef(have);
+    const fresh = have > before.current ? have : 0;
+    React.useEffect(() => { before.current = have; }, [have]);
+    const done = have >= need;
+    return React.createElement("span", { className: `curator-rank-pips${done ? " is-done" : ""}${done && fresh ? " is-just-done" : ""}`, title: done ? `Ranked: ${have} matchups` : `${have} of ${need} matchups to be ranked` },
+      Array.from({ length: need }, (_, i) => React.createElement("i", { key: i, className: `${i < have ? "is-on" : ""}${fresh && i === Math.min(have, need) - 1 ? " is-fresh" : ""}` })),
+      React.createElement("small", null, done ? (fresh && have === need ? "Ranked!" : "ranked") : `${have}/${need}`));
+  }
+  function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore, pips = null }) {
     const kind = React.useContext(MatchupKindContext);
     const examples = side.examples || [];
     return React.createElement(
@@ -4194,7 +4224,8 @@
           kind.portrait(side.performer_id) && React.createElement("img", { className: `curator-matchup-pick-face${showPortrait ? "" : " is-away"}`, src: kind.portrait(side.performer_id), alt: "", loading: "lazy", draggable: false }),
           React.createElement("span", { className: "curator-matchup-pick-text" },
             React.createElement("span", null, side.name),
-            rankText && React.createElement("small", { className: `curator-matchup-pick-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText)),
+            rankText && React.createElement("small", { className: `curator-matchup-pick-rank${rankTone ? ` is-${rankTone}` : ""}` }, rankText),
+            pips && React.createElement(RankPips, pips)),
           React.createElement("kbd", { className: "curator-matchup-key" }, keyHint))
       )
     );
@@ -4671,6 +4702,41 @@
     );
   }
 
+  // How much of the library is ranked, as one bar: Fill the ladder's setup
+  // and, while it runs, the progress header.
+  function RankMeter({ progress, target, noun, big = false }) {
+    const share = progress && progress.total ? progress.ranked / progress.total : 0;
+    // Tenths of a percent, so each newly ranked performer shows.
+    const tenths = Math.floor(share * 1000);
+    const shown = useCountUp(progress ? tenths : null);
+    const left = progress ? progress.total - progress.ranked : 0;
+    // Someone just got ranked: sparks fly off the bar's tip and it glows.
+    const [burst, setBurst] = React.useState(null);
+    const before = React.useRef(progress?.ranked ?? null);
+    React.useEffect(() => {
+      const now = progress?.ranked ?? null;
+      const was = before.current;
+      before.current = now;
+      if (now == null || was == null || now <= was || matchupReducedMotion()) return undefined;
+      setBurst({ id: Date.now(), gained: now - was });
+      const timer = setTimeout(() => setBurst(null), 1400);
+      return () => clearTimeout(timer);
+    }, [progress?.ranked]);
+    const width = `${Math.round(share * 1000) / 10}%`;
+    return React.createElement("div", { className: `curator-rank-progress${big ? " is-big" : ""}${burst ? " is-gaining" : ""}` },
+      React.createElement("div", { className: "curator-rank-head" },
+        React.createElement("span", null, "Your ladder is "),
+        React.createElement("strong", { key: burst ? `p${burst.id}` : "p", className: burst ? "is-bumped" : "" }, progress ? `${((shown ?? tenths) / 10).toFixed(1)}%` : "…"),
+        React.createElement("span", null, " ranked"),
+        burst && React.createElement("span", { key: `g${burst.id}`, className: "curator-rank-gain", "aria-hidden": "true" }, `+${burst.gained}`)),
+      React.createElement("div", { className: "curator-rank-meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": progress?.total || 0, "aria-valuenow": progress?.ranked || 0, "aria-label": "Your ladder ranked" },
+        React.createElement("span", { className: "curator-rank-fill", style: { width } }),
+        burst && React.createElement("span", { key: `s${burst.id}`, className: "curator-rank-sparks", style: { left: width }, "aria-hidden": "true" },
+          Array.from({ length: 12 }, (_, i) => React.createElement("i", { key: i, style: { "--a": `${i * 30 + 10}deg`, "--d": `${18 + (i % 3) * 10}px` } })))),
+      React.createElement("small", null, progress
+        ? `${progress.ranked.toLocaleString()} of ${progress.total.toLocaleString()} ${noun} have ${target === 1 ? "a matchup" : `${target}+ matchups`}${left > 0 ? ` · ${left.toLocaleString()} to go` : " · all ranked!"}`
+        : "Counting your library…"));
+  }
   function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced, modes, library = null }) {
     const kind = React.useContext(MatchupKindContext);
     const nodes = React.useRef({});
@@ -4678,7 +4744,7 @@
     const [hovered, setHovered] = React.useState(null);
     // Fill the ladder under way: the head counts the whole library instead.
     const libraryPercent = library && library.total ? Math.floor((100 * library.ranked) / library.total) : null;
-    const shown = useCountUp(libraryPercent ?? percent);
+    const shown = useCountUp(percent);
     const milestone = MATCHUP_STREAK_MILESTONES.includes(streak);
     const decided = Number(confidence?.decided) || 0;
     const agreement = decided >= MATCHUP_CONFIDENCE_MIN ? Math.round((100 * (Number(confidence.predicted) || 0)) / decided) : null;
@@ -4695,12 +4761,10 @@
         agreement != null ? `Curator predicts ${agreement}% of your picks from your viewing and your other answers.` : "",
       ].filter(Boolean).join(" ") },
       React.createElement("div", { className: "curator-matchup-progress-head" },
-        React.createElement("span", null, libraryPercent != null ? "Ladder" : "Ranking"),
-        React.createElement("strong", null, `${shown}%`),
-        React.createElement("span", null, libraryPercent != null ? "filled" : "done"),
-        React.createElement("small", null, libraryPercent != null
-          ? `· ${library.ranked.toLocaleString()} of ${library.total.toLocaleString()} ${kind.plural} in your library`
-          : `· your top ${targets.length} ${kind.plural}`),
+        libraryPercent == null && React.createElement("span", null, "Ranking"),
+        libraryPercent == null && React.createElement("strong", null, `${shown}%`),
+        libraryPercent == null && React.createElement("span", null, "done"),
+        libraryPercent == null && React.createElement("small", null, `· your top ${targets.length} ${kind.plural}`),
         React.createElement("span", { className: "curator-matchup-spacer" }),
         modes || null,
         React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
@@ -4710,7 +4774,8 @@
           }, milestone ? `${streak} in a row!` : `×${streak} streak`),
           streak === 0 && ended > 1 && React.createElement("span", { key: `e${ended}`, className: "curator-matchup-streak is-ended" }, `Streak ended at ${ended}`),
           milestone && React.createElement(MatchupConfetti, { key: `c${streak}`, burst: streak }))),
-      React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Ranking ${percent}% done` },
+      libraryPercent != null && React.createElement(RankMeter, { progress: library, target: library.target, noun: kind.plural, big: true }),
+      libraryPercent == null && React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Ranking ${percent}% done` },
         targets.map((target) => {
           const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
           const level = settled ? 1 : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS);
@@ -4736,7 +4801,7 @@
           target: hovered.target, left: hovered.left, top: hovered.top,
           answers: answers[hovered.target.performer_id] || 0, rank: rank[hovered.target.performer_id],
         })),
-      React.createElement("p", { className: "curator-matchup-legend" },
+      libraryPercent == null && React.createElement("p", { className: "curator-matchup-legend" },
         `Each box is one of your top ${targets.length} ${kind.plural}. `,
         React.createElement("span", { className: "curator-matchup-swatch is-settled", "aria-hidden": "true" }), " settled by viewing ",
         React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), ` fills a fifth per answer `,
@@ -5908,6 +5973,10 @@
     const fillRef = React.useRef(false);
     const [pairing, setPairing] = React.useState(false);
     const fillDead = React.useRef(new Set());
+    // Chosen in Up next: the first Pairs pair is theirs. Pairs stays with one
+    // performer (fillFocus) until they are ranked, then moves on.
+    const fillFirst = React.useRef(null);
+    const fillFocus = React.useRef(null);
     const rosterPool = roster && poolExtra !== "loading" ? roster.filter((entry) => rosterInPool(entry, pool.base, poolExtra)) : null;
     const rankNow = rosterPool ? rankProgress(rosterPool, rankSetup.target) : null;
     const poolRef = React.useRef(null);
@@ -6054,7 +6123,8 @@
     // In a run the climber stays put between pairs; only the opponent comes
     // and goes.
     const steadyId = run && run.type !== "bracket" && pair?.placement && pairIds.includes(run.id) ? run.id : null;
-    const shownLadder = React.useMemo(() => ladderWithPair(ladder, pair), [ladder, pair]);
+    const rosterPlaceMap = React.useMemo(() => (roster ? rosterPlaces(roster) : null), [roster]);
+    const shownLadder = React.useMemo(() => ladderWithPair(ladder, pair, rosterPlaceMap), [ladder, pair, rosterPlaceMap]);
 
     function chooseClipSize(value) {
       setClipSize(value);
@@ -6156,11 +6226,13 @@
         let added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
         if (fillNow) {
           const queued = new Set(kept.map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
+          const upcoming = kept.slice(indexRef.current + 1);
           for (let n = 0; n < 2; n += 1) {
-            const step = await fillPairRef.current(queued);
+            const step = await fillPairRef.current(queued, upcoming);
             if (!step) break;
             queued.add(crownPairKey(step.left.performer_id, step.right.performer_id));
             added.push(step);
+            upcoming.push(step);
           }
         }
         // A quick round never runs dry: past Curator's own pairs it asks
@@ -6649,7 +6721,7 @@
     }
     // One Pairs pair; tries a few performers when one has no scenes to
     // judge from against their neighbours (they sit out the visit).
-    async function fillPair(queued) {
+    async function fillPair(queued, upcoming = []) {
       const list = rosterRef.current;
       if (!list) return null;
       if (!answerItemsRef.current) await loadCrownMet();
@@ -6657,8 +6729,20 @@
       const entries = () => list.filter((entry) => rosterInPool(entry, poolStateRef.current.base, poolExtraRef.current) && !fillDead.current.has(entry.id));
       const order = estimatedOrder(ladderRef.current, entries());
       for (let tries = 0; tries < 6; tries += 1) {
-        const plan = fillPairPlan(entries(), order, rankRef.current.target, met, queued);
+        let firstId = fillFirst.current;
+        fillFirst.current = null;
+        if (firstId) fillFocus.current = firstId;
+        const focus = fillFocus.current;
+        if (!firstId && focus) {
+          const entry = list.find((item) => item.id === focus);
+          // Pairs already queued count toward them too.
+          const pending = upcoming.filter((item) => [item.left.performer_id, item.right.performer_id].map(String).includes(focus)).length;
+          if (entry && !fillDead.current.has(focus) && (Number(entry.answers) || 0) + pending < rankRef.current.target) firstId = focus;
+          else fillFocus.current = null;
+        }
+        const plan = fillPairPlan(entries(), order, rankRef.current.target, met, queued, Math.random, firstId);
         if (!plan) return null;
+        if (!fillFocus.current) fillFocus.current = plan.id;
         if (plan.opponents.length) {
           try {
             const result = await kind.place(plan.id, plan.opponents, Math.floor(Math.random() * 3));
@@ -6666,12 +6750,15 @@
           } catch (_) { /* try someone else */ }
         }
         fillDead.current.add(plan.id);
+        if (fillFocus.current === plan.id) fillFocus.current = null;
       }
       return null;
     }
     const fillPairRef = React.useRef(fillPair);
     fillPairRef.current = fillPair;
-    async function startFilling() {
+    async function startFilling(firstId = null) {
+      fillFirst.current = firstId;
+      fillFocus.current = null;
       await settled();
       setSetup(null);
       setCelebration(null);
@@ -7115,7 +7202,7 @@
         { mode: "bracket", label: "🏆 Tournament", title: `8, 16 or 32 ${N.many} knock each other out, neighbours on your ladder first, until one is left.` },
         { mode: "quick", label: "⚡ Quick round", title: "60 seconds of quick picks. Answer fast and decisively to build a combo; every answer counts like any other." },
         { mode: "faces", label: "✨ New faces", title: `A few picks each to place ${N.many} you haven't answered about yet.`, count: faces.length, hidden: !faces.length },
-        { mode: "rank", label: "🧩 Fill the ladder", title: `Get every ${N.one} in your library onto your ladder, not only the ones that shape your picks: the least answered first, a few picks each against neighbours on your ladder.`, count: rankNow && rankNow.total ? `${Math.round((100 * rankNow.ranked) / rankNow.total)}%` : null, hidden: !kind.roster },
+        { mode: "rank", label: "🧩 Fill the ladder", title: `Get every ${N.one} in your library onto your ladder, not only the ones that shape your picks: the least answered first, a few picks each against neighbours on your ladder.`, count: rankNow && rankNow.total ? `${Math.floor((100 * rankNow.ranked) / rankNow.total)}%` : null, hidden: !kind.roster },
         { mode: "stash", label: "★ Check against Stash", title: `${N.Many} far from their Stash rating or favourite on your ladder: a few picks each to find where they belong.`, count: disagreements.length, hidden: !disagreements.length },
       ];
     const modeChip = ({ mode, label, title, count = null }, index) => React.createElement("button", {
@@ -7284,12 +7371,7 @@
             ? `Pairs: each pick puts two who still need answers against each other, near each other on your ladder, and now and then one against someone well above or below.`
             : `Climb each: one at a time, a few picks against neighbours on your ladder (jumping up or down while they keep winning or losing) find their place.`}`,
           React.createElement(React.Fragment, null,
-            React.createElement("div", { className: "curator-rank-progress" },
-              React.createElement("div", { className: "curator-rank-meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": rankNow?.total || 0, "aria-valuenow": rankNow?.ranked || 0, "aria-label": "Ranked" },
-                React.createElement("span", { style: { width: `${Math.round(share * 1000) / 10}%` } })),
-              React.createElement("span", null, rankNow
-                ? `${rankNow.ranked.toLocaleString()} of ${rankNow.total.toLocaleString()} ranked (${Math.round(share * 100)}%) · ${rankSetup.target === 1 ? "1 matchup" : `${rankSetup.target} matchups`} each`
-                : "Counting your library…")),
+            React.createElement(RankMeter, { progress: rankNow, target: rankSetup.target, noun: N.many }),
             kind.place && chips("Style", RANK_STYLES, "style", (value) => (value === "pairs" ? "👥 Pairs" : "🧗 Climb each")),
             chips("Ranked after", RANK_TARGETS, "target", (value) => (value === 1 ? "1 matchup" : `${value} matchups`)),
             !kind.minScenes && chips("Min. scenes", RANK_MIN_SCENES, "minScenes", (value) => `${value}+`),
@@ -7297,7 +7379,7 @@
             upNext.length > 0 && React.createElement("div", { className: "curator-setup-grid" },
               upNext.map((entry) => performerButton({ performer_id: entry.id, name: entry.name },
                 `${(Number(entry.answers) || 0) === 1 ? "1 answer" : `${Number(entry.answers) || 0} answers`} · ${Number(entry.library_scenes) || 0} scenes`,
-                () => startPlacement({ id: entry.id, name: entry.name })))),
+                () => (rankSetup.style === "pairs" && kind.place ? startFilling(entry.id) : startPlacement({ id: entry.id, name: entry.name }))))),
             rankNow && !upNext.length && React.createElement("p", { className: "curator-mode-setup-lead" }, `Nobody left for ${poolText.toLowerCase()} this visit.`)),
           upNext.length > 0 && React.createElement(Button, { size: "sm", variant: "primary", onClick: startRanking }, "Start filling"));
       }
@@ -7347,6 +7429,12 @@
       }
       return null;
     }
+    // While filling, each card shows its performer's matchups toward ranked.
+    const rankPipsFor = (id) => {
+      if (activeMode !== "rank" || setup || !roster) return null;
+      const entry = roster.find((item) => item.id === String(id));
+      return entry ? { have: Number(entry.answers) || 0, need: rankSetup.target } : null;
+    };
     const rankLabel = (side) => {
       const id = pair[side].performer_id;
       const now = shownLadder.findIndex((rung) => rung.performer_id === id);
@@ -7365,7 +7453,7 @@
       targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
         done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
         ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced, modes: modeBar,
-        library: activeMode === "rank" && !setup ? rankNow : null,
+        library: activeMode === "rank" && !setup && rankNow ? { ...rankNow, target: rankSetup.target } : null,
       })),
       !targets && modeBar && React.createElement("div", { className: "curator-matchup-status is-modes-only" }, modeBar),
       React.createElement(
@@ -7469,6 +7557,7 @@
                   disabled: busy,
                   onPick: () => pick(side),
                   onIgnore: kind === MATCHUP_KINDS.tags ? () => ignoreTag(side) : null,
+                  pips: rankPipsFor(pair[side].performer_id),
                 });
                 return i === 0 ? [node, React.createElement("span", {
                   key: "vs", className: `curator-matchup-vs${pair.bridge ? " is-bridge" : ""}`,
