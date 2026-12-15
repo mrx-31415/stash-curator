@@ -8135,6 +8135,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 @keyframes curator-tonight-in {
   from { opacity: 0; transform: translateX(-6%) scale(0.98); }
 }
+/* A button inside .curator-page: beat its "button { color: inherit }". */
+.curator-tonight .curator-tonight-ribbon { color: #101216; }
 .curator-tonight-ribbon { background: #f5f8fa; border: 0; border-radius: 999px; color: #101216; font-size: 0.7rem; font-weight: 800; left: 0.6rem; letter-spacing: 0.06em; padding: 0.2rem 0.6rem; position: absolute; text-transform: uppercase; top: 0.6rem; z-index: 2; }
 .curator-tonight-ribbon.has-reason { cursor: help; }
 .curator-tonight-ribbon.has-reason::after { content: " ?"; opacity: 0.5; }
