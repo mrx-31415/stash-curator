@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.69.2](https://github.com/mrx-31415/stash-curator/compare/v0.69.1...v0.69.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* keep the hook writer's prompt cache from growing during a run ([#559](https://github.com/mrx-31415/stash-curator/issues/559)) ([3192104](https://github.com/mrx-31415/stash-curator/commit/3192104b7fc28b7de6fb1ffbebdd67d3f3f2039c))
+* stop the hook writer's model server when its job is cancelled ([#557](https://github.com/mrx-31415/stash-curator/issues/557)) ([c2dbb2c](https://github.com/mrx-31415/stash-curator/commit/c2dbb2ce85981c743ad14a06bd789b763be250bb))
+
 ## [0.69.1](https://github.com/mrx-31415/stash-curator/compare/v0.69.0...v0.69.1) (2026-12-15)
 
 
