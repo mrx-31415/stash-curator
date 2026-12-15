@@ -144,6 +144,20 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near), { id: "n2", opponents: ["n1", "n3", "c", "a"] });
   // A pair met before goes behind new ones; a queued pair is left out.
   same(fillPairPlan(entries, order, 3, new Set([crownPairKey("n2", "n1")]), new Set([crownPairKey("n2", "c")]), near).opponents, ["n3", "a", "n1"]);
+  // Answers lift a low-value rung high (z, value 0.01, is #2). A newcomer
+  // worth 0.2 goes in as far down as three rungs worth more (a, b, c), not
+  // above the first lower one (z): that was the "#2 on your ladder, then
+  // much lower" card.
+  const { ladderWithPair } = context;
+  const lifted = [{ performer_id: "a", value: 0.5 }, { performer_id: "z", value: 0.01 }, { performer_id: "b", value: 0.4 }, { performer_id: "c", value: 0.3 }, { performer_id: "d", value: 0.1 }];
+  const newcomer = { performer_id: "n", name: "N", value: 0.2 };
+  same(ladderWithPair(lifted, { left: newcomer, right: { performer_id: "a" } }).map((rung) => rung.performer_id), ["a", "z", "b", "n", "c", "d"]);
+  // With the server's places it goes where the server puts it (below c).
+  const places = new Map([["a", 0], ["z", 1], ["b", 2], ["c", 3], ["n", 4], ["d", 5]]);
+  same(ladderWithPair(lifted, { left: newcomer, right: { performer_id: "a" } }, places).map((rung) => rung.performer_id), ["a", "z", "b", "c", "n", "d"]);
+  same(estimatedOrder(lifted, [...lifted.map((rung) => ({ id: rung.performer_id, place: places.get(rung.performer_id) })), { id: "n", place: 4, value: 0.2 }]), ["a", "z", "b", "c", "n", "d"]);
+  // Chosen in Up next: they go first even with more answers than others.
+  same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, "c").id, "c");
   same(rosterAfterAnswer(entries, ["n1", "a"], 5).filter((e) => e.last_answered_ms === 5).map((e) => [e.id, e.answers]), [["a", 7], ["n1", 1]]);
 }
 
