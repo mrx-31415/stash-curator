@@ -37,6 +37,11 @@ const (
 	sceneHookWriter = "llama-3.2-3b-q4km/v4"
 	// sceneHookLanePositions: scenes this far down any lane get a hook.
 	sceneHookLanePositions = 40
+	// sceneHookAhead: past the furthest card seen in a lane, hooks are
+	// written this many positions further, so the next screen has them.
+	sceneHookAhead = 20
+	// sceneHookHorizonMax caps how deep a lane's horizon goes.
+	sceneHookHorizonMax = 400
 	// sceneHookMinDetails: a shorter description has no premise to hook.
 	sceneHookMinDetails = 60
 	// sceneHookTries: tries per scene until one passes the checks.
@@ -172,11 +177,13 @@ func sceneHookTodo(db dbx) ([]sceneHookSource, error) {
 	}
 	rows, err := db.Query(`
 SELECT s.scene_id, coalesce(s.title, ''), coalesce(s.details, ''), coalesce(h.details_hash, ''), coalesce(h.hook, '')
-FROM (SELECT scene_id, min(position) AS best FROM model_lane_order
-      WHERE model_id = ? AND position < ? GROUP BY scene_id) o
+FROM (SELECT scene_id, min(position) AS best FROM model_lane_order o
+      WHERE model_id = ? AND position < max(?, coalesce((SELECT h.position + ? FROM scene_hook_horizon h
+        WHERE h.model_id = o.model_id AND h.lane = o.lane), 0))
+      GROUP BY scene_id) o
 JOIN source_scene s ON s.scene_id = o.scene_id
 LEFT JOIN scene_hook h ON h.scene_id = o.scene_id
-ORDER BY o.best, s.scene_id`, modelID, sceneHookLanePositions)
+ORDER BY o.best, s.scene_id`, modelID, sceneHookLanePositions, sceneHookAhead)
 	if err != nil {
 		return nil, err
 	}
@@ -232,12 +239,22 @@ func ensureSceneHooks(pluginDir string, payload, settings jVal, db dbx) {
 	if err != nil || !enabled || llamaPlatformKey() == "" {
 		return
 	}
-	if recent, err := scanExists(db, `SELECT 1 FROM curator_job WHERE job_type=? AND (state IN ('queued','running') OR started_at_ms>?)`,
-		sceneHooksTask, nowMs()-30*60_000); err != nil || recent {
+	// One job at a time; after a failed run, wait half an hour before trying
+	// again; after a finished one, a few minutes (scrolling on may have moved
+	// the horizon, and a rebuilt model brings new picks).
+	if recent, err := scanExists(db, `SELECT 1 FROM curator_job WHERE job_type=? AND (state IN ('queued','running')
+OR (state='failed' AND started_at_ms>?) OR started_at_ms>?)`,
+		sceneHooksTask, nowMs()-30*60_000, nowMs()-3*60_000); err != nil || recent {
 		return
 	}
-	if todo, err := sceneHookTodo(db); err != nil || len(todo) == 0 {
+	hooks, err := sceneHookTodo(db)
+	if err != nil {
 		return
+	}
+	if len(hooks) == 0 {
+		if takes, err := sceneTakeTodo(db); err != nil || len(takes) == 0 {
+			return
+		}
 	}
 	// A copy of payload whose args say automatic (jVal objects share slices).
 	args := jvObj()
@@ -272,7 +289,11 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if err != nil {
 		return jvNull(), err
 	}
-	if len(todo) == 0 {
+	takeTodo, err := sceneTakeTodo(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	if len(todo) == 0 && len(takeTodo) == 0 {
 		return jvObj(jvKey("written", jvInt(0))), nil
 	}
 	// Scenes with too short a description get an empty hook without the model.
@@ -288,7 +309,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if err := storeSceneHooks(db, empty, make([]string, len(empty))); err != nil {
 		return jvNull(), err
 	}
-	if len(write) == 0 {
+	if len(write) == 0 && len(takeTodo) == 0 {
 		return jvObj(jvKey("written", jvInt(0)), jvKey("no_premise", jvInt(int64(len(empty))))), nil
 	}
 	base, headers := stashConnection(payload)
@@ -317,7 +338,12 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	}
 	_ = mlNote(store, "stash-curator", server, sceneHookModel)
 	progressLog(0.32)
-	infoLog(fmt.Sprintf("Writing hooks for %d scenes", len(write)))
+	infoLog(fmt.Sprintf("Writing hooks for %d scenes and takes for %d top picks", len(write), len(takeTodo)))
+	// Hooks and takes share the rest of the bar by how many there are.
+	hookShare := 0.67
+	if len(write)+len(takeTodo) > 0 {
+		hookShare = 0.67 * float64(len(write)) / float64(len(write)+len(takeTodo))
+	}
 	writer, err := startLlamaServer(serverPath, modelPath, threads)
 	if err != nil {
 		return jvNull(), err
@@ -348,13 +374,27 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 			}
 			batch, hooks = batch[:0], hooks[:0]
 		}
-		progressLog(0.32 + 0.67*float64(k+1)/float64(len(write)))
+		progressLog(0.32 + hookShare*float64(k+1)/float64(len(write)))
 	}
-	infoLog(fmt.Sprintf("Wrote %d hooks (%d scenes had no clean one) in %.0f s", written, none, time.Since(started).Seconds()))
+	if len(write) > 0 {
+		infoLog(fmt.Sprintf("Wrote %d hooks (%d scenes had no clean one) in %.0f s", written, none, time.Since(started).Seconds()))
+	}
+	started = time.Now()
+	takes, noTake, err := writeSceneTakes(db, writer, takeTodo, func(k, n int) {
+		progressLog(0.32 + hookShare + (0.67-hookShare)*float64(k)/float64(n))
+	})
+	if err != nil {
+		return jvNull(), err
+	}
+	if len(takeTodo) > 0 {
+		infoLog(fmt.Sprintf("Wrote %d takes (%d picks had no clean one) in %.0f s", takes, noTake, time.Since(started).Seconds()))
+	}
 	return jvObj(
 		jvKey("written", jvInt(int64(written))),
 		jvKey("no_hook", jvInt(int64(none))),
 		jvKey("no_premise", jvInt(int64(len(empty)))),
+		jvKey("takes", jvInt(int64(takes))),
+		jvKey("no_take", jvInt(int64(noTake))),
 	), nil
 }
 
@@ -560,8 +600,12 @@ func (s *llamaServer) hook(src sceneHookSource, used *sceneHookPhraseCounts) (st
 }
 
 func (s *llamaServer) chat(messages []map[string]string, seed int64) (string, error) {
+	return s.chatWith(messages, seed, 40)
+}
+
+func (s *llamaServer) chatWith(messages []map[string]string, seed int64, maxTokens int) (string, error) {
 	body, _ := json.Marshal(map[string]any{
-		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": 40, "seed": seed,
+		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": maxTokens, "seed": seed,
 	})
 	client := &http.Client{Timeout: 3 * time.Minute}
 	resp, err := client.Post(s.base+"/v1/chat/completions", "application/json", bytes.NewReader(body))
@@ -683,7 +727,7 @@ func opGetSceneHooks(pluginDir string, payload jVal) (jVal, error) {
 		if err != nil {
 			return jvNull(), err
 		}
-		hooks := jvObj()
+		hooks, takes := jvObj(), jvObj()
 		if enabled {
 			ids2 := make([]string, len(ids.arr))
 			for k, item := range ids.arr {
@@ -692,6 +736,18 @@ func opGetSceneHooks(pluginDir string, payload jVal) (jVal, error) {
 			current, err := currentSceneHooks(db, ids2)
 			if err != nil {
 				return jvNull(), err
+			}
+			if err := noteSceneHookHorizon(db, ids2); err != nil {
+				warnLog(fmt.Sprintf("Could not note how far the lanes were scrolled: %v", err))
+			}
+			currentTakes, err := currentSceneTakes(db, ids2)
+			if err != nil {
+				return jvNull(), err
+			}
+			for _, id := range ids2 {
+				if take, ok := currentTakes[id]; ok {
+					takes.set(id, jvStr(take))
+				}
 			}
 			for _, id := range ids2 {
 				if hook, ok := current[id]; ok {
@@ -704,7 +760,53 @@ func opGetSceneHooks(pluginDir string, payload jVal) (jVal, error) {
 			jvKey("enabled", jvBool(enabled)),
 			jvKey("supported", jvBool(llamaPlatformKey() != "")),
 			jvKey("hooks", hooks),
+			jvKey("takes", takes),
 		), nil
+	})
+}
+
+// noteSceneHookHorizon records, per lane, the furthest position among the
+// scenes a page asked hooks for, so the writer can stay ahead of scrolling.
+func noteSceneHookHorizon(db dbx, ids []string) error {
+	modelID, err := currentModelID(db)
+	if err != nil || modelID == "" || len(ids) == 0 {
+		return err
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{modelID}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := db.Query(`SELECT lane, max(position) FROM model_lane_order
+WHERE model_id = ? AND scene_id IN (`+marks+`) GROUP BY lane`, args...)
+	if err != nil {
+		return err
+	}
+	deepest := map[string]int64{}
+	for rows.Next() {
+		var lane string
+		var position int64
+		if err := rows.Scan(&lane, &position); err != nil {
+			rows.Close()
+			return err
+		}
+		if position+sceneHookAhead > sceneHookLanePositions {
+			deepest[lane] = min(position, sceneHookHorizonMax)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(deepest) == 0 {
+		return err
+	}
+	return withTxn(db, func(conn *sql.Conn) error {
+		for lane, position := range deepest {
+			if _, err := conn.ExecContext(context.Background(), `INSERT INTO scene_hook_horizon(model_id, lane, position, seen_at_ms)
+VALUES (?, ?, ?, ?) ON CONFLICT(model_id, lane) DO UPDATE SET position=excluded.position, seen_at_ms=excluded.seen_at_ms
+WHERE excluded.position > scene_hook_horizon.position`, modelID, lane, position, nowMs()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
