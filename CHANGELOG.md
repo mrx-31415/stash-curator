@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.69.0](https://github.com/mrx-31415/stash-curator/compare/v0.68.0...v0.69.0) (2026-12-15)
+
+
+### Features
+
+* add Fill the ladder to rank the whole library in matchups ([#552](https://github.com/mrx-31415/stash-curator/issues/552)) ([77763b8](https://github.com/mrx-31415/stash-curator/commit/77763b899d712d0d531ceb4c2a1328b701c7805e))
+* run scene hooks on Linux arm64 ([#550](https://github.com/mrx-31415/stash-curator/issues/550)) ([fdf3e68](https://github.com/mrx-31415/stash-curator/commit/fdf3e689efa4e8b35af98c362f2b69c5429db7ed))
+* run scene hooks on Windows and macOS ([#551](https://github.com/mrx-31415/stash-curator/issues/551)) ([09ad90b](https://github.com/mrx-31415/stash-curator/commit/09ad90b319772b62c9c7d7cd8276f6804400c76d))
+* write one-line scene hooks with a local model ([#548](https://github.com/mrx-31415/stash-curator/issues/548)) ([714bee9](https://github.com/mrx-31415/stash-curator/commit/714bee979af3fe7841025dd55a65dbbf0031af72))
+
+
+### Bug Fixes
+
+* keep the top pick label readable ([#554](https://github.com/mrx-31415/stash-curator/issues/554)) ([77085a3](https://github.com/mrx-31415/stash-curator/commit/77085a38de2e4808acc1ef61bb4cef218f0ed319))
+* place newcomers truthfully and fill one performer at a time ([#553](https://github.com/mrx-31415/stash-curator/issues/553)) ([a307066](https://github.com/mrx-31415/stash-curator/commit/a307066bc3b4f5a0d48bbe186838f7c994346371))
+
 ## [0.68.0](https://github.com/mrx-31415/stash-curator/compare/v0.67.0...v0.68.0) (2026-12-14)
 
 
