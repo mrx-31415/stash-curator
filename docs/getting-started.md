@@ -126,9 +126,12 @@ Curator's **Manage → Settings**. Useful early choices are:
   from the title and description by a small language model that runs on your
   machine (Llama 3.2 3B; [built with Llama]({{ '/llama-notice/' | relative_url }})).
   The first run downloads about 2 GB.
-  Hooks are written in the background, a few seconds each, for scenes in your lanes
-  and kept until a description changes; scenes without much of a description get
-  none. **Scene hook threads** (default 2) sets how much CPU the writer may use.
+  Hooks are written in the background, a few seconds each, for scenes in your lanes,
+  staying a screen ahead as you scroll, and kept until a description changes;
+  scenes without much of a description get none. Each lane's top picks also get
+  **Curator's take**: a sentence or two on why the scene is good, shown when you
+  hover or tap the corner chip. Your taste picks what the take is about, but the
+  take itself never mentions it. **Scene hook threads** (default 2) sets how much CPU the writer may use.
   Works on Linux, Windows and macOS; slow on a Raspberry Pi.
 - **Disable recommendation variety:** leave unchecked to avoid repeating performers,
   studios, and similar content; check it for score-first ordering.

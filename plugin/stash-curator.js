@@ -11966,7 +11966,10 @@
       return () => observer.disconnect();
     }, []);
     const scene = scenes.get(String(item.scene_id));
-    const reason = cardReason(item, scene)?.teaser || "";
+    // Curator's take (why the scene is good) when one is written; else the
+    // reason line. The Why panel keeps the evidence either way.
+    const take = useSceneTake(item.scene_id);
+    const reason = take || cardReason(item, scene)?.teaser || "";
     const hook = useSceneHook(item.scene_id);
     const label = tonightLabel();
     const span = Math.min(2, columns);
@@ -12007,6 +12010,8 @@
   // a local model (Settings → Scene hooks). Cards ask for theirs; requests
   // made in the same moment go out as one get_scene_hooks call.
   const sceneHookCache = new Map();
+  // Curator's takes on top picks (why the scene is good) come with the hooks.
+  const sceneTakeCache = new Map();
   const sceneHookWaiting = new Set();
   const sceneHookListeners = new Set();
   let sceneHookTimer = 0;
@@ -12020,7 +12025,10 @@
       try {
         const result = await operation({ operation: "get_scene_hooks", scene_ids: ids });
         if (result?.enabled === false) sceneHooksOff = true;
-        ids.forEach((id) => sceneHookCache.set(id, result?.hooks?.[id] || ""));
+        ids.forEach((id) => {
+          sceneHookCache.set(id, result?.hooks?.[id] || "");
+          sceneTakeCache.set(id, result?.takes?.[id] || "");
+        });
       } catch {
         ids.forEach((id) => sceneHookCache.set(id, ""));
       }
@@ -12029,6 +12037,12 @@
     }, 30);
   }
   function useSceneHook(sceneId) {
+    return useSceneWriting(sceneId).hook;
+  }
+  function useSceneTake(sceneId) {
+    return useSceneWriting(sceneId).take;
+  }
+  function useSceneWriting(sceneId) {
     const id = sceneId == null ? "" : String(sceneId);
     const [, setTick] = React.useState(0);
     React.useEffect(() => {
@@ -12041,7 +12055,7 @@
       }
       return () => sceneHookListeners.delete(bump);
     }, [id]);
-    return sceneHookCache.get(id) || "";
+    return { hook: sceneHookCache.get(id) || "", take: sceneTakeCache.get(id) || "" };
   }
 
   // Sleek view: the image fills the card and the text sits on it. Hover or
@@ -12615,7 +12629,10 @@
     useQualifiedImpression(card, trackImpression ? item : null);
     const laneLabel = laneName || (item.source_lane === "score_review" ? "Sentiment review" : (laneByValue.get(item.source_lane)?.label || item.source_lane));
     const title = scene?.title || `Scene ${item.scene_id}`;
-    const reason = cardReason(item, scene)?.teaser || "";
+    // Curator's take (why the scene is good) when one is written; else the
+    // reason line. The Why panel keeps the evidence either way.
+    const take = useSceneTake(item.scene_id);
+    const reason = take || cardReason(item, scene)?.teaser || "";
     const hook = useSceneHook(item.scene_id);
     const meta = sleekMeta(scene);
     const people = sleekPeople(scene);
@@ -16316,7 +16333,7 @@
         { key: "hideRankingComments", type: "BOOLEAN", label: "Hide comments in ranking plugins", description: "Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default." },
         { key: "pageSize", configKey: "page_size", type: "NUMBER", label: "Results per page", description: "Results per page, or per fetch when endless scrolling is enabled. Applies to recommendations, Similar, and Expand. Default 20." },
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
-        { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes. Nothing is sent anywhere. Slow on a Raspberry Pi. Off by default." },
+        { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes, and each lane's top picks get Curator's take on why the scene is good (hover the corner chip). Nothing is sent anywhere. Slow on a Raspberry Pi. Off by default." },
         { key: "sceneHookThreads", configKey: "scene_hook_threads", type: "NUMBER", label: "Scene hook threads", description: "CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],

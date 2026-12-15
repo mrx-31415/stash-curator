@@ -17,7 +17,7 @@ const context = {
   laneByValue: new Map([["best_bets", { label: "Best Bets" }]]), formatAppealValue: (value) => Number(value).toFixed(2), clamp01: (value) => Math.max(0, Math.min(1, Number(value) || 0)),
   useQualifiedImpression: () => {}, rememberRecommendationOrigin: () => {}, announcePageChatHover: () => {}, keepPreviewMuted: () => {},
   CARD_LEAVE_MS: 340, CARD_ENTER_STAGGER_MAX: 11, MovementBadge: "MovementBadge",
-  formatTimeAgo: () => "3 days ago", cardReason: () => ({ teaser: "Matches your preference for Outdoor." }), useSceneHook: () => "",
+  formatTimeAgo: () => "3 days ago", cardReason: () => ({ teaser: "Matches your preference for Outdoor." }), useSceneHook: () => "", useSceneTake: () => "",
   operation: async () => ({}),
 };
 vm.runInNewContext(source.slice(source.indexOf("  // Welcome back: what is new since the last visit"), source.indexOf("  // Placeholder cards that shimmer while a lane loads")), context);
@@ -101,6 +101,12 @@ const whyChip = all(sleekCard).find((node) => node.props?.className === "curator
 assert.match(whyChip.props["aria-label"], /Why this\? Matches your preference for Outdoor\./);
 assert.match(text(whyChip), /Best Bets/);
 assert.equal(all(sleekSection).find((node) => node.props?.className === "curator-sleek-names").children.join(""), "Performer A, Performer B");
+// A written take (why the scene is good) takes the reason's place in the chip.
+context.useSceneTake = () => "Performer A plays the host with real warmth.";
+const takenCard = expand(context.SleekCard({ item: { scene_id: "7", source_lane: "best_bets", appeal: 0.87, impression_id: "i" }, scene: sleekScene, slate: {} }));
+const takenChip = all(takenCard).find((node) => node.props?.className === "curator-sleek-badge-why");
+assert.match(takenChip.props["aria-label"], /Why this\? Performer A plays the host with real warmth\./);
+context.useSceneTake = () => "";
 assert.equal(all(sleekCard).find((node) => node.props?.className === "curator-sleek-progress").props.style.width, "25%");
 // Find's frame keeps the meta line and gives the performers their own line.
 const kept = expand(context.SleekFrame({ title: "T", meta: "Studio X · Oct 3, 2026", people: "Performer A", keepMeta: true }));

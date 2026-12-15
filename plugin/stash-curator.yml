@@ -185,7 +185,7 @@ settings:
     type: NUMBER
   sceneHooks:
     displayName: Scene hooks
-    description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB. Hooks are written in the background for scenes in your lanes and kept until a description changes. Nothing is sent anywhere. Off by default; slow on a Raspberry Pi."
+    description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB. Hooks are written in the background for scenes in your lanes, and each lane's top picks also get Curator's take on why the scene is good (in the corner chip). Both are kept until a description changes. Nothing is sent anywhere. Off by default; slow on a Raspberry Pi."
     type: BOOLEAN
   sceneHookThreads:
     displayName: Scene hook threads

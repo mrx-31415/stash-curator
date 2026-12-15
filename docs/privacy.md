@@ -62,7 +62,8 @@ choose them, and a removal never deletes files.
 own release archive) and the Llama 3.2 3B model (about 2 GB, from
 Hugging Face) once, both checked against pinned checksums, into a shared folder beside Stash's plugins. It runs them on this
 machine, on localhost only, to write a one-line hook from a scene's title and
-description. Nothing about your library, viewing or taste is sent anywhere; the
+description, and Curator's take on the top picks (from the description, the women in
+the scene, and the performer or theme your profile ranks highest for it). Nothing about your library, viewing or taste is sent anywhere; the
 download requests name only the files. Hooks are stored in Curator's database and
 removed with it.
 
