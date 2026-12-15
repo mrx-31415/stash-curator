@@ -4588,7 +4588,8 @@
   // (each held out in turn), and how many orderings your answers settle.
   // The number counts up and a delta floats away when an answer moves it.
   const MATCHUP_CONFIDENCE_MIN = 5;
-  function useCountUp(target) {
+  // Counts from the value shown last, not from 0 like useCountUp below.
+  function useCountFromLast(target) {
     const [shown, setShown] = React.useState(target);
     const from = React.useRef(target);
     React.useEffect(() => {
@@ -4708,7 +4709,7 @@
     const share = progress && progress.total ? progress.ranked / progress.total : 0;
     // Tenths of a percent, so each newly ranked performer shows.
     const tenths = Math.floor(share * 1000);
-    const shown = useCountUp(progress ? tenths : null);
+    const shown = useCountFromLast(progress ? tenths : null);
     const left = progress ? progress.total - progress.ranked : 0;
     // Someone just got ranked: sparks fly off the bar's tip and it glows.
     const [burst, setBurst] = React.useState(null);
@@ -4744,7 +4745,7 @@
     const [hovered, setHovered] = React.useState(null);
     // Fill the ladder under way: the head counts the whole library instead.
     const libraryPercent = library && library.total ? Math.floor((100 * library.ranked) / library.total) : null;
-    const shown = useCountUp(percent);
+    const shown = useCountFromLast(percent);
     const milestone = MATCHUP_STREAK_MILESTONES.includes(streak);
     const decided = Number(confidence?.decided) || 0;
     const agreement = decided >= MATCHUP_CONFIDENCE_MIN ? Math.round((100 * (Number(confidence.predicted) || 0)) / decided) : null;
