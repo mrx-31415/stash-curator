@@ -340,9 +340,15 @@ func TestPerformerTakeChipsAndAvailability(t *testing.T) {
 	if _, err := db.Exec(`UPDATE source_scene SET play_count = 2 WHERE scene_id IN ('a', 'b')`); err != nil {
 		t.Fatal(err)
 	}
+	addMatchup(t, db, "mia", "ana", "left", 1)
+	addMatchup(t, db, "ana", "mia", "left", 2)
+	addMatchup(t, db, "zoe", "mia", "right", 3)
 	out := jvObj()
 	if err := performerTakeChips(db, "mia", jvObj(), &out); err != nil {
 		t.Fatal(err)
+	}
+	if pythonInt(out.get("matchups")) != 3 || pythonInt(out.get("matchups_won")) != 2 {
+		t.Errorf("matchups: won %d of %d", pythonInt(out.get("matchups_won")), pythonInt(out.get("matchups")))
 	}
 	if pythonInt(out.get("scenes")) != 6 || pythonInt(out.get("plays")) != 4 {
 		t.Errorf("chips: %d scenes, %d plays", pythonInt(out.get("scenes")), pythonInt(out.get("plays")))

@@ -19908,6 +19908,21 @@
     if (Number.isFinite(data.scenes)) chips.push(`${data.scenes} scene${data.scenes === 1 ? "" : "s"} · ${data.plays || 0} play${data.plays === 1 ? "" : "s"}`);
     return chips;
   }
+  // Her share of the user's matchups, once there are enough to mean anything.
+  function performerTakeRecord(data) {
+    if (!(data.matchups >= 3)) return null;
+    return { text: `Won ${data.matchups_won} of ${data.matchups} matchups`, share: data.matchups_won / data.matchups };
+  }
+  function performerTakeSceneFacts(scene) {
+    const facts = [scene.plays ? `Played ${scene.plays === 1 ? "once" : `${scene.plays} times`}` : "Not played yet"];
+    if (scene.seconds >= 60) facts.push(`${Math.round(scene.seconds / 60)} min`);
+    return facts.join(" · ");
+  }
+  // Her scenes with one tag, in Stash's own filter notation.
+  function performerTakeThemeHref(performerId, theme) {
+    const criterion = `("type":"tags","value":("items":[("id":${JSON.stringify(String(theme.tag_id))},"label":${JSON.stringify(theme.name)})],"excluded":[],"depth":0),"modifier":"INCLUDES_ALL")`;
+    return `/performers/${performerId}/scenes?c=${encodeURIComponent(criterion)}`;
+  }
   function performerTakeMinutes(seconds) {
     const minutes = Math.round(seconds / 60);
     return minutes <= 1 ? "about a minute" : `about ${minutes} minutes`;
@@ -19980,6 +19995,53 @@
       React.createElement("strong", null, text.counts),
       React.createElement("small", { className: data.batch ? "is-live" : "" }, text.status));
   }
+  // A run of the take: her name in bold, scene titles and co-stars as links.
+  function performerTakeParts(parts) {
+    return parts.map((part, index) => {
+      if (part.kind === "scene") return React.createElement(NavLink, { key: index, className: "curator-performer-take-title", to: `/scenes/${part.id}` }, part.text);
+      if (part.kind === "performer") return React.createElement(NavLink, { key: index, to: `/performers/${part.id}` }, part.text);
+      if (part.kind === "self") return React.createElement("strong", { key: index }, part.text);
+      if (part.kind === "em") return React.createElement("em", { key: index }, part.text);
+      return part.text;
+    });
+  }
+  // A scene's still; with a mouse over it, its preview clip.
+  function PerformerTakeStill({ scene }) {
+    const [over, setOver] = React.useState(false);
+    const [playing, setPlaying] = React.useState(false);
+    const leave = () => { setOver(false); setPlaying(false); };
+    return React.createElement(NavLink, {
+      className: "curator-performer-take-still", to: `/scenes/${scene.scene_id}`, tabIndex: -1, "aria-hidden": true,
+      onPointerEnter: (event) => { if (event.pointerType === "mouse") setOver(true); }, onPointerLeave: leave,
+    },
+    React.createElement("img", { src: `/scene/${scene.scene_id}/screenshot`, alt: "", loading: "lazy", onError: (event) => { event.currentTarget.style.visibility = "hidden"; } }),
+    over && React.createElement("video", {
+      ref: keepPreviewMuted, className: playing ? "is-playing" : "", src: `/scene/${scene.scene_id}/preview`,
+      muted: true, loop: true, playsInline: true, autoPlay: true, onPlaying: () => setPlaying(true), onError: leave,
+    }));
+  }
+  function PerformerTakeBody({ performerId, layout }) {
+    const { lead, paragraphs, scenes, suggestion, themes } = layout;
+    return React.createElement(React.Fragment, null,
+      React.createElement("div", { className: "curator-performer-take-text" },
+        lead && React.createElement("p", { className: "curator-performer-take-lead" }, performerTakeParts(lead)),
+        paragraphs.map((parts, index) => React.createElement("p", { key: index }, performerTakeParts(parts)))),
+      scenes.length > 0 && React.createElement("ul", { className: "curator-performer-take-scenes", "aria-label": "Scenes in this take" },
+        scenes.map((scene) => React.createElement("li", { key: scene.scene_id },
+          React.createElement(PerformerTakeStill, { scene }),
+          React.createElement("div", null,
+            React.createElement(NavLink, { to: `/scenes/${scene.scene_id}`, title: scene.title }, scene.title),
+            React.createElement("small", null, performerTakeSceneFacts(scene)))))),
+      suggestion && React.createElement("div", { className: "curator-performer-take-suggestion" },
+        React.createElement(PerformerTakeStill, { scene: suggestion }),
+        React.createElement("div", null,
+          React.createElement("small", null, `Try next · ${performerTakeSceneFacts(suggestion)}`),
+          React.createElement("p", null, suggestion.parts ? performerTakeParts(suggestion.parts)
+            : React.createElement(NavLink, { className: "curator-performer-take-title", to: `/scenes/${suggestion.scene_id}` }, suggestion.title)))),
+      themes.length > 0 && React.createElement("nav", { className: "curator-performer-take-themes", "aria-label": "What her scenes lean on" },
+        React.createElement("small", null, "More of her in"),
+        themes.map((theme) => React.createElement(NavLink, { key: theme.tag_id, className: "curator-performer-take-chip", to: performerTakeThemeHref(performerId, theme) }, theme.name))));
+  }
   function PerformerTake({ performerId, page = false }) {
     const [data, setData] = React.useState(null);
     const [busy, setBusy] = React.useState(false);
@@ -20014,13 +20076,15 @@
         .finally(() => setBusy(false));
     };
     const chips = performerTakeChipList(data);
+    const record = performerTakeRecord(data);
     const canRewrite = (data.state === "written" || data.state === "empty") && !data.requested && !inBatch;
     return React.createElement("section", { className: `curator-performer-take${page ? " is-page" : ""}`, "aria-label": "Curator's take" },
       React.createElement("header", null,
         React.createElement("h4", null, "Curator's take"),
-        chips.map((chip) => React.createElement("span", { key: chip, className: "curator-performer-take-chip" }, chip))),
-      data.take && React.createElement("p", { className: "curator-performer-take-text" }, data.take),
-      data.take && data.suggest_scene_id && React.createElement(NavLink, { className: "curator-performer-take-play", to: `/scenes/${data.suggest_scene_id}` }, "Open the scene it suggests ›"),
+        chips.map((chip) => React.createElement("span", { key: chip, className: "curator-performer-take-chip" }, chip)),
+        record && React.createElement("span", { className: "curator-performer-take-chip is-record" }, record.text,
+          React.createElement("span", { "aria-hidden": true }, React.createElement("span", { style: { width: `${(record.share * 100).toFixed(0)}%` } })))),
+      data.layout && React.createElement(PerformerTakeBody, { performerId, layout: data.layout }),
       React.createElement("footer", null,
         React.createElement("small", { className: inBatch ? "is-live" : "" }, performerTakeStatus(data)),
         canRewrite && React.createElement("button", {

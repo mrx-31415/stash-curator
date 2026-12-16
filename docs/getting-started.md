@@ -146,6 +146,8 @@ Curator's **Manage → Settings**. Useful early choices are:
   them (Qwen3 4B, Apache 2.0; about 2.5 GB to download and about 3 GB of memory
   while writing, so a run waits while less than 3.5 GB is free). A plain bio comes
   with each take, under **Plain bio**.
+  Scene titles and co-stars in a take are links, the scenes it names are shown
+  below it, and the unplayed scene it suggests has a card of its own.
 - **Disable recommendation variety:** leave unchecked to avoid repeating performers,
   studios, and similar content; check it for score-first ordering.
 - **Prune tag:** defaults to `[Prune]`.

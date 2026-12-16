@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.js"), "utf8");
 
-const context = { Number, Date, Math };
+const context = { Number, Date, Math, JSON, String, encodeURIComponent };
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf("  function rankingAgo("), source.indexOf("  function rankingWhen(")), context);
 vm.runInContext(source.slice(source.indexOf("  function performerTakeChipList("), source.indexOf("  function PerformerTake(")), context);
@@ -13,6 +13,20 @@ const { performerTakeChipList, performerTakeStatus, performerTakeProgressText } 
 // Live chips: ladder place only once she's on it; scenes and plays always.
 assert.deepEqual([...performerTakeChipList({ ladder_rank: 3, ladder_size: 40, scenes: 12, plays: 1 })], ["#3 of 40 on your ladder", "12 scenes · 1 play"]);
 assert.deepEqual([...performerTakeChipList({ scenes: 1, plays: 0 })], ["1 scene · 0 plays"]);
+
+assert.equal(context.performerTakeRecord({ matchups: 2, matchups_won: 2 }), null);
+assert.deepEqual({ ...context.performerTakeRecord({ matchups: 8, matchups_won: 6 }) }, { text: "Won 6 of 8 matchups", share: 0.75 });
+assert.equal(context.performerTakeSceneFacts({ plays: 0, seconds: 1830 }), "Not played yet · 31 min");
+assert.equal(context.performerTakeSceneFacts({ plays: 1 }), "Played once");
+assert.equal(decodeURIComponent(context.performerTakeThemeHref("7", { tag_id: "5", name: 'A & "B"' })),
+  '/performers/7/scenes?c=("type":"tags","value":("items":[("id":"5","label":"A & \\"B\\"")],"excluded":[],"depth":0),"modifier":"INCLUDES_ALL")');
+
+// Names and titles become links; plain runs stay text.
+const element = (type, props, ...children) => ({ type, props, children });
+context.React = { createElement: element };
+context.NavLink = "NavLink";
+const runs = context.performerTakeParts([{ text: "Mia", kind: "self" }, { text: " in " }, { text: "Room Nine", kind: "scene", id: "4" }, { text: "Ana", kind: "performer", id: "9" }]);
+assert.deepEqual([...runs].map((run) => (typeof run === "string" ? run : `${run.type}:${run.props.to || ""}`)), ["strong:", " in ", "NavLink:/scenes/4", "NavLink:/performers/9"]);
 
 // Status: what the user can expect next, for each state.
 const day = 86400000;

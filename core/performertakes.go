@@ -854,16 +854,21 @@ func performerTakeMentions(sentence, title string) bool {
 
 // wordContains: text contains phrase as whole words.
 func wordContains(text, phrase string) bool {
+	return wordIndex(text, phrase) >= 0
+}
+
+// wordIndex is where text has phrase as whole words, or -1.
+func wordIndex(text, phrase string) int {
 	for start := 0; ; {
 		k := strings.Index(text[start:], phrase)
 		if k < 0 {
-			return false
+			return -1
 		}
 		k += start
 		before := k == 0 || !isWordByte(text[k-1])
 		after := k+len(phrase) == len(text) || !isWordByte(text[k+len(phrase)])
 		if before && after {
-			return true
+			return k
 		}
 		start = k + 1
 	}
@@ -1214,11 +1219,11 @@ func opGetPerformerTake(pluginDir string, payload jVal) (jVal, error) {
 			}
 		}
 		var take, bio, suggestID, suggestSentence sql.NullString
-		var writer string
+		var writer, facts string
 		var writtenAt int64
 		var requestedAt sql.NullInt64
-		err = db.QueryRow(`SELECT take, bio, suggest_scene_id, suggest_sentence, writer, written_at_ms, requested_at_ms
-FROM performer_take WHERE performer_id = ?`, id).Scan(&take, &bio, &suggestID, &suggestSentence, &writer, &writtenAt, &requestedAt)
+		err = db.QueryRow(`SELECT take, bio, suggest_scene_id, suggest_sentence, facts, writer, written_at_ms, requested_at_ms
+FROM performer_take WHERE performer_id = ?`, id).Scan(&take, &bio, &suggestID, &suggestSentence, &facts, &writer, &writtenAt, &requestedAt)
 		switch {
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return jvNull(), err
@@ -1245,19 +1250,23 @@ FROM performer_take WHERE performer_id = ?`, id).Scan(&take, &bio, &suggestID, &
 		if requestedAt.Valid {
 			out.set("requested", jvBool(true))
 		}
-		text := take.String
+		text, unplayed := take.String, ""
 		if take.Valid && suggestID.Valid && suggestSentence.Valid {
 			var plays int64
 			_ = db.QueryRow(`SELECT coalesce(play_count, 0) FROM counted_scene_play WHERE scene_id = ?`, suggestID.String).Scan(&plays)
 			if plays > 0 {
 				text = performerTakeWithout(text, suggestSentence.String)
 			} else {
-				out.set("suggest_scene_id", jvStr(suggestID.String))
+				unplayed = suggestID.String
+				out.set("suggest_scene_id", jvStr(unplayed))
 			}
 		}
 		out.set("state", jvStr(state))
 		if take.Valid {
 			out.set("take", jvStr(text))
+			if err := performerTakeLayout(db, id, text, unplayed, suggestSentence.String, facts, &out); err != nil {
+				return jvNull(), err
+			}
 		}
 		if bio.Valid {
 			out.set("bio", jvStr(bio.String))
@@ -1357,5 +1366,12 @@ JOIN counted_scene_play c ON c.scene_id = sp.scene_id WHERE sp.performer_id = ?`
 	}
 	out.set("scenes", jvInt(scenes))
 	out.set("plays", jvInt(plays))
+	var won, matchups int64
+	if err := db.QueryRow(`SELECT coalesce(sum((outcome = 'left') = (left_performer_id = ?)), 0), count(*) FROM performer_matchup
+WHERE (left_performer_id = ? OR right_performer_id = ?) AND outcome IN ('left', 'right')`, id, id, id).Scan(&won, &matchups); err != nil {
+		return err
+	}
+	out.set("matchups", jvInt(matchups))
+	out.set("matchups_won", jvInt(won))
 	return nil
 }
