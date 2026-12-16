@@ -16083,7 +16083,16 @@
     vacuum: "Vacuum compacted Curator data",
     "expand-refresh": "Refresh Expand cache",
     "whisparr-search": "Search Whisparr for missing scenes",
+    "scene-hooks": "Write scene hooks and takes",
   };
+  // What a finished writing job wrote.
+  function writingSummary(summary) {
+    const parts = [[summary.written, "scene hook"], [summary.takes, "scene take"], [summary.performer_takes, "performer take"]]
+      .filter(([count]) => count > 0)
+      .map(([count, noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`);
+    if (summary.performer_takes_skipped === "low_memory") parts.push("performer takes wait for free memory");
+    return parts.length ? parts.join(" · ") : "Nothing new to write";
+  }
 
   function taskModeLabel(job) {
     return TASK_MODE_LABELS[job?.job_type] || "Curator task";
@@ -16195,6 +16204,7 @@
       if (job.job_type === "local-matches") return "Library check finished";
       if (job.job_type === "file-quality") return "Video resolutions read";
       if (job.job_type === "sync-plays") return "Play history synced";
+      if (job.job_type === "scene-hooks" && job.state === "complete") return writingSummary(summary);
       return scenes || "Done";
     }
     function taskRow(job) {
@@ -16300,6 +16310,7 @@
             : "No tasks yet"
       ),
       React.createElement(Button, { size: "sm", variant: "outline-secondary", disabled: Boolean(starting), onClick: restartWorker }, starting === "Restart worker" ? "Restarting…" : "Restart worker"),
+      React.createElement(PerformerTakeProgress),
       jobs.length === 0 && !error && React.createElement("p", { role: "status" }, "No tasks yet."),
       active.length > 0 && React.createElement(
         "section",
@@ -16757,7 +16768,7 @@
         { className: "curator-record-main" },
         React.createElement("label", { className: "curator-record-title", htmlFor: inputId }, field.label),
         React.createElement("p", { className: "curator-record-meta" }, field.description),
-        field.key === "performerTakes" && value && React.createElement(PerformerTakeProgress),
+        field.key === "performerTakes" && value && React.createElement(NavLink, { className: "curator-settings-field-link", to: "/plugins/stash-curator?view=manage&section=tasks" }, "See progress in Tasks ›"),
         error && React.createElement("p", { className: "curator-record-meta curator-settings-field-error" }, error)
       ),
       control,
@@ -19920,7 +19931,7 @@
     if (data.state === "requested" || data.requested) return "Asked for: Curator writes her take in its next batch.";
     return "No take yet: written for your ladder's top 50 and your favourites, or when you open her page.";
   }
-  // The same for all of them, under the setting (get_performer_take_progress).
+  // The same for all of them, on the Tasks page (get_performer_take_progress).
   function performerTakeProgressText(data, now = Date.now()) {
     const ready = data.written + data.empty;
     const counts = [`${ready} of ${data.total} up to date`];
@@ -19960,10 +19971,10 @@
       }, () => again(60000));
       return () => { active = false; clearTimeout(timer); };
     }, [tick]);
-    if (!data) return null;
-    if (!data.enabled) return React.createElement("p", { className: "curator-record-meta" }, "Turn on Scene hooks as well: takes are written by the same background job.");
+    if (!data?.enabled) return null;
     const text = performerTakeProgressText(data);
-    return React.createElement("div", { className: "curator-performer-take-progress" },
+    return React.createElement("section", { className: "curator-tasks-section curator-performer-take-progress" },
+      React.createElement("h4", { className: "curator-tasks-section-title" }, "Performer takes"),
       React.createElement("div", { className: "curator-performer-take-progress-bar", role: "progressbar", "aria-label": "Performer takes up to date", "aria-valuemin": 0, "aria-valuemax": data.total, "aria-valuenow": text.ready },
         React.createElement("span", { style: { width: `${(text.share * 100).toFixed(1)}%` } })),
       React.createElement("strong", null, text.counts),

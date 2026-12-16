@@ -139,7 +139,8 @@ Curator's **Manage → Settings**. Useful early choices are:
   played. It shows on her Stash page, as **Take** on the ladder, and in the
   performer map's panel, with her ladder place and plays as live chips beside it.
   Takes are written for your ladder's top 50 and your favourites, and for anyone
-  else when you open her page; **Rewrite** asks for a fresh one. A take is
+  else when you open her page; **Rewrite** asks for a fresh one.
+  **Manage → Tasks** shows how many are written and what comes next. A take is
   rewritten by itself only after a real change (another scene, a new co-star, her
   matchup record moving a step), at most every two weeks. A second model writes
   them (Qwen3 4B, Apache 2.0; about 2.5 GB to download and about 3 GB of memory

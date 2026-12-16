@@ -27,7 +27,14 @@ assert.equal(performerTakeStatus({ state: "written", written_at_ms: Date.now() -
 assert.match(performerTakeStatus({ state: "requested", queue: { state: "waiting", low_memory: true } }), /free memory/);
 assert.match(performerTakeStatus({ state: "requested", queue: { state: "waiting", batch_running: true } }), /once the current one is done/);
 
-// The overview under the setting.
+// The overview lives on the Tasks page; the setting links to it.
+const tasksPanel = source.slice(source.indexOf("  function TasksPanel("), source.indexOf("  function CuratorControls("));
+assert.match(tasksPanel, /React\.createElement\(PerformerTakeProgress\)/);
+vm.runInContext(source.slice(source.indexOf("  function writingSummary("), source.indexOf("  function taskModeLabel(")), context);
+assert.equal(context.writingSummary({ written: 1, takes: 0, performer_takes: 10 }), "1 scene hook · 10 performer takes");
+assert.equal(context.writingSummary({ written: 0, performer_takes_skipped: "low_memory" }), "performer takes wait for free memory");
+assert.equal(context.writingSummary({ written: 0 }), "Nothing new to write");
+
 const overview = (data) => ({ ...performerTakeProgressText({ total: 63, written: 30, older: 0, empty: 0, requested: 0, ...data }) });
 assert.equal(overview({ older: 20, empty: 2 }).counts, "32 of 63 up to date · 20 older ones to rewrite · 2 without a usable take");
 assert.equal(overview({ batch: { stage: "takes", name: "Mia Rae", done: 3, total: 10, seconds: 720 } }).status, "Writing Mia Rae's take: 4 of 10 in this batch · about 12 minutes left");

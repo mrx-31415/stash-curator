@@ -10808,7 +10808,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-performer-take > footer .btn-link { padding: 0; }
 .curator-performer-take-bio summary { cursor: pointer; font-size: 0.85rem; opacity: 0.8; }
 .curator-performer-take-bio p { font-size: 0.9rem; margin: 0.35rem 0 0; opacity: 0.85; }
-.curator-performer-take-progress { display: grid; gap: 0.2rem; margin-top: 0.5rem; max-width: 32rem; }
+.curator-performer-take-progress { display: grid; gap: 0.25rem; max-width: 32rem; }
+.curator-settings-field-link { font-size: 0.85rem; }
 .curator-performer-take-progress-bar { background: var(--curator-border); border-radius: 999px; height: 0.4rem; overflow: hidden; }
 .curator-performer-take-progress-bar > span { background: var(--curator-accent-secondary); display: block; height: 100%; transition: width 0.4s ease; }
 .curator-performer-take-progress strong { font-size: 0.85rem; font-weight: 600; }
