@@ -29,6 +29,7 @@ var defaultPluginConfig = jvObj(
 	jvKey("min_video_height", jvInt(0)),
 	jvKey("scene_hooks", jvBool(false)),
 	jvKey("scene_hook_threads", jvInt(2)),
+	jvKey("performer_takes", jvBool(false)),
 	jvKey("together_excluded_tags", jvArr()),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
 	jvKey("expand_horizon_days", jvInt(90)),
@@ -82,6 +83,7 @@ var settingMapping = []struct {
 	{"minVideoHeight", "min_video_height", convInt},
 	{"sceneHooks", "scene_hooks", convBool},
 	{"sceneHookThreads", "scene_hook_threads", convInt},
+	{"performerTakes", "performer_takes", convBool},
 	{"expandHorizonDays", "expand_horizon_days", convInt},
 	{"expandGender", "expand_gender", convStr},
 	{"expandWildcard", "expand_wildcard", convBool},
@@ -316,6 +318,9 @@ func validateConfig(values jVal) error {
 	}
 	if v := values.get("scene_hook_threads"); v.kind != jNull && (!isJSONInt(v) || pythonInt(v) < 1 || pythonInt(v) > 8) {
 		return fmt.Errorf("scene_hook_threads must be a whole number from 1 to 8")
+	}
+	if v := values.get("performer_takes"); v.kind != jNull && v.kind != jBool {
+		return fmt.Errorf("performer_takes must be true or false")
 	}
 	if v := values.get("min_video_height"); v.kind != jNull {
 		valid := false

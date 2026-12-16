@@ -184,6 +184,10 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetTasteMap(pluginDir, payload)
 	case "get_scene_hooks":
 		return opGetSceneHooks(pluginDir, payload)
+	case "get_performer_take":
+		return opGetPerformerTake(pluginDir, payload)
+	case "rewrite_performer_take":
+		return opRewritePerformerTake(pluginDir, payload)
 	case "get_performer_map":
 		return opGetPerformerMap(pluginDir, payload)
 	case "get_connection_check":

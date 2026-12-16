@@ -1257,6 +1257,7 @@ var allowedConfigKeys = map[string]bool{
 	"min_video_height":                       true,
 	"scene_hooks":                            true,
 	"scene_hook_threads":                     true,
+	"performer_takes":                        true,
 	"rotation_cooldown_days":                 true,
 	"sync_page_size":                         true,
 	"debounce_ms":                            true,
