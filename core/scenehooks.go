@@ -46,6 +46,8 @@ const (
 	sceneHookMinDetails = 60
 	// sceneHookTries: tries per scene until one passes the checks.
 	sceneHookTries = 4
+	// sceneHookContext: tokens of context for hooks and scene takes.
+	sceneHookContext = 1024
 	// sceneHookMaxWords keeps a hook to one line on a card.
 	sceneHookMaxWords = 16
 )
@@ -253,7 +255,20 @@ OR (state='failed' AND started_at_ms>?) OR started_at_ms>?)`,
 	}
 	if len(hooks) == 0 {
 		if takes, err := sceneTakeTodo(db); err != nil || len(takes) == 0 {
-			return
+			// Only performer takes are left: worth a job when they fit in memory.
+			if due, err := performerTakeCheckDue(db); err != nil || !due {
+				return
+			}
+			performers, _, err := performerTakeTodo(db)
+			markPerformerTakeChecked(db)
+			if err != nil || len(performers) == 0 {
+				return
+			}
+			if ok, free := performerTakeMemoryOK(); !ok {
+				notePerformerTakeRun(db, "memory", nil, 0, free, 0)
+				infoLog(fmt.Sprintf("Performer takes wait: %.1f GB free, the model needs %.1f GB (next look in 30 minutes)", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
+				return
+			}
 		}
 	}
 	// A copy of payload whose args say automatic (jVal objects share slices).
@@ -293,7 +308,11 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if err != nil {
 		return jvNull(), err
 	}
-	if len(todo) == 0 && len(takeTodo) == 0 {
+	performerTodo, performerLib, err := performerTakeTodo(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	if len(todo) == 0 && len(takeTodo) == 0 && len(performerTodo) == 0 {
 		return jvObj(jvKey("written", jvInt(0))), nil
 	}
 	// Scenes with too short a description get an empty hook without the model.
@@ -309,7 +328,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if err := storeSceneHooks(db, empty, make([]string, len(empty))); err != nil {
 		return jvNull(), err
 	}
-	if len(write) == 0 && len(takeTodo) == 0 {
+	if len(write) == 0 && len(takeTodo) == 0 && len(performerTodo) == 0 {
 		return jvObj(jvKey("written", jvInt(0)), jvKey("no_premise", jvInt(int64(len(empty))))), nil
 	}
 	base, headers := stashConnection(payload)
@@ -339,14 +358,24 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	_ = mlNote(store, "stash-curator", server, sceneHookModel)
 	progressLog(0.32)
 	infoLog(fmt.Sprintf("Writing hooks for %d scenes and takes for %d top picks", len(write), len(takeTodo)))
-	// Hooks and takes share the rest of the bar by how many there are.
-	hookShare := 0.67
-	if len(write)+len(takeTodo) > 0 {
-		hookShare = 0.67 * float64(len(write)) / float64(len(write)+len(takeTodo))
+	// Hooks and takes share the bar by how many there are; performer takes,
+	// a minute or two each, get the last third when there are any.
+	sceneEnd := 0.99
+	if len(performerTodo) > 0 {
+		sceneEnd = 0.66
 	}
-	writer, err := startLlamaServer(serverPath, modelPath, threads)
-	if err != nil {
-		return jvNull(), err
+	sceneSpan := sceneEnd - 0.32
+	hookShare := sceneSpan
+	if len(write)+len(takeTodo) > 0 {
+		hookShare = sceneSpan * float64(len(write)) / float64(len(write)+len(takeTodo))
+	}
+	// Only performer takes to write: the hook model isn't needed.
+	var writer *llamaServer
+	if len(write)+len(takeTodo) > 0 {
+		writer, err = startLlamaServer(serverPath, modelPath, threads, sceneHookContext)
+		if err != nil {
+			return jvNull(), err
+		}
 	}
 	defer writer.stop()
 	used, err := currentSceneHookPhrases(db)
@@ -381,7 +410,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	}
 	started = time.Now()
 	takes, noTake, err := writeSceneTakes(db, writer, takeTodo, func(k, n int) {
-		progressLog(0.32 + hookShare + (0.67-hookShare)*float64(k)/float64(n))
+		progressLog(0.32 + hookShare + (sceneSpan-hookShare)*float64(k)/float64(n))
 	})
 	if err != nil {
 		return jvNull(), err
@@ -389,13 +418,55 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if len(takeTodo) > 0 {
 		infoLog(fmt.Sprintf("Wrote %d takes (%d picks had no clean one) in %.0f s", takes, noTake, time.Since(started).Seconds()))
 	}
-	return jvObj(
+	result := jvObj(
 		jvKey("written", jvInt(int64(written))),
 		jvKey("no_hook", jvInt(int64(none))),
 		jvKey("no_premise", jvInt(int64(len(empty)))),
 		jvKey("takes", jvInt(int64(takes))),
 		jvKey("no_take", jvInt(int64(noTake))),
-	), nil
+	)
+	if len(performerTodo) == 0 {
+		return result, nil
+	}
+	// Performer takes run on a bigger model: one server at a time.
+	writer.stop()
+	if ok, free := performerTakeMemoryOK(); !ok {
+		infoLog(fmt.Sprintf("Skipped performer takes: %.1f GB free, the model needs %.1f GB", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
+		notePerformerTakeRun(db, "memory", nil, 0, free, 0)
+		result.set("performer_takes_skipped", jvStr("low_memory"))
+		return result, nil
+	}
+	ids := make([]string, len(performerTodo))
+	for k, src := range performerTodo {
+		ids[k] = src.id
+	}
+	notePerformerTakeRun(db, "model", ids, 0, 0, 0)
+	careers := performerCareers(base, headers, ids)
+	for k := range performerTodo {
+		performerTodo[k].career = careers[performerTodo[k].id]
+	}
+	infoLog("Getting the performer take model")
+	performerModel, err := mlEnsure(store, performerTakeModel, nil)
+	if err != nil {
+		return jvNull(), err
+	}
+	_ = mlNote(store, "stash-curator", server, sceneHookModel, performerTakeModel)
+	big, err := startLlamaServer(serverPath, performerModel, threads, performerTakeContext)
+	if err != nil {
+		return jvNull(), err
+	}
+	defer big.stop()
+	started = time.Now()
+	performers, noPerformer, err := writePerformerTakes(db, big, performerTodo, performerLib, func(k, n int) {
+		progressLog(sceneEnd + (0.99-sceneEnd)*float64(k)/float64(n))
+	})
+	if err != nil {
+		return jvNull(), err
+	}
+	infoLog(fmt.Sprintf("Wrote %d performer takes (%d had no clean one) in %.0f s", performers, noPerformer, time.Since(started).Seconds()))
+	result.set("performer_takes", jvInt(int64(performers)))
+	result.set("no_performer_take", jvInt(int64(noPerformer)))
+	return result, nil
 }
 
 // storeSceneHooks saves hooks ("" = none) keyed to the text they came from.
@@ -427,6 +498,7 @@ type llamaServer struct {
 	base    string
 	done    chan struct{} // closed once the process has exited
 	exitErr error         // set before done closes
+	timeout time.Duration // per request; 0 means three minutes
 }
 
 // liveLlamaServers: the servers this process started and has not stopped.
@@ -470,25 +542,26 @@ func stopLlamaServers() {
 	}
 }
 
-// llamaServerArgs: one slot, a small context, no repacked copy of the
-// weights (the model stays a mapped file the system can page out), and no
-// prompt cache. Every hook is a new scene, so cached prompts are never
-// reused; by default they pile up to gigabytes over a long run.
-func llamaServerArgs(modelPath string, port, threads int) []string {
+// llamaServerArgs: one slot, a context of contextSize tokens, batches of
+// 512 (a larger batch mostly buys memory), no repacked copy of the weights
+// (the model stays a mapped file the system can page out), and no prompt
+// cache. Every prompt is new, so cached prompts are never reused; by
+// default they pile up to gigabytes over a long run.
+func llamaServerArgs(modelPath string, port, threads, contextSize int) []string {
 	return []string{"-m", modelPath, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
-		"-t", strconv.Itoa(threads), "-c", "1024", "-np", "1", "--no-repack", "--cache-ram", "0",
-		"--jinja", "--no-webui", "--log-disable"}
+		"-t", strconv.Itoa(threads), "-c", strconv.Itoa(contextSize), "-b", "512", "-ub", "512",
+		"-np", "1", "--no-repack", "--cache-ram", "0", "--jinja", "--no-webui", "--log-disable"}
 }
 
 // startLlamaServer runs the server for one batch at low priority.
-func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, error) {
+func startLlamaServer(serverPath, modelPath string, threads, contextSize int) (*llamaServer, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	cmd := exec.Command(serverPath, llamaServerArgs(modelPath, port, threads)...)
+	cmd := exec.Command(serverPath, llamaServerArgs(modelPath, port, threads, contextSize)...)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	cmd.SysProcAttr = llamaSysProcAttr()
 	// A server left by a process that was killed before it could stop it.
@@ -499,6 +572,11 @@ func startLlamaServer(serverPath, modelPath string, threads int) (*llamaServer, 
 	}
 	lowerPriority(cmd.Process.Pid)
 	server.base = fmt.Sprintf("http://127.0.0.1:%d", port)
+	// A one-line hook takes seconds; a performer take reads ~1,500 tokens and
+	// writes a paragraph, minutes on a two-thread server.
+	if contextSize > sceneHookContext {
+		server.timeout = 15 * time.Minute
+	}
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
 		select {
@@ -604,10 +682,24 @@ func (s *llamaServer) chat(messages []map[string]string, seed int64) (string, er
 }
 
 func (s *llamaServer) chatWith(messages []map[string]string, seed int64, maxTokens int) (string, error) {
-	body, _ := json.Marshal(map[string]any{
+	return s.chatBiased(messages, seed, maxTokens, nil)
+}
+
+// chatBiased is chatWith with words made more or less likely: pairs of text
+// and a weight added to its tokens' scores.
+func (s *llamaServer) chatBiased(messages []map[string]string, seed int64, maxTokens int, bias [][2]any) (string, error) {
+	request := map[string]any{
 		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": maxTokens, "seed": seed,
-	})
-	client := &http.Client{Timeout: 3 * time.Minute}
+	}
+	if len(bias) > 0 {
+		request["logit_bias"] = bias
+	}
+	body, _ := json.Marshal(request)
+	timeout := s.timeout
+	if timeout == 0 {
+		timeout = 3 * time.Minute
+	}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Post(s.base+"/v1/chat/completions", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return "", err

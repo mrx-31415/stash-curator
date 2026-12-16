@@ -105,6 +105,7 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "min_video_height": 0,
     "scene_hooks": False,
     "scene_hook_threads": 2,
+    "performer_takes": False,
     "together_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "expand_horizon_days": 90,
@@ -1838,6 +1839,7 @@ class CuratorAPI:
             "min_video_height",
             "scene_hooks",
             "scene_hook_threads",
+            "performer_takes",
             "rotation_cooldown_days",
             "sync_page_size",
             "debounce_ms",
@@ -1963,6 +1965,9 @@ class CuratorAPI:
             isinstance(threads, bool) or not isinstance(threads, int) or not 1 <= threads <= 8
         ):
             raise ValueError("scene_hook_threads must be a whole number from 1 to 8")
+        performer_takes = values.get("performer_takes")
+        if performer_takes is not None and not isinstance(performer_takes, bool):
+            raise ValueError("performer_takes must be true or false")
         for key in (
             "schedule_expand_refresh_at_hour",
             "schedule_sync_build_at_hour",
