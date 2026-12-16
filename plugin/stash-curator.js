@@ -5785,8 +5785,8 @@
           }, "Climb"),
           takeIds.size > 0 && (takeIds.has(String(rung.performer_id)) ? React.createElement("button", {
             type: "button", className: `btn btn-sm btn-outline-secondary${openTake === rung.performer_id ? " active" : ""}`, "aria-expanded": openTake === rung.performer_id,
-            onClick: () => setOpenTake(openTake === rung.performer_id ? null : rung.performer_id), title: `Curator's take on ${rung.name}`,
-          }, "Take") : React.createElement("span", null)),
+            onClick: () => setOpenTake(openTake === rung.performer_id ? null : rung.performer_id), title: `Curator's notes on ${rung.name}`,
+          }, "Notes") : React.createElement("span", null)),
           openRecord === rung.performer_id && React.createElement(MatchupRecordPanel, { kind: "performer", id: rung.performer_id, href: (id) => `/performers/${id}` }),
           openTake === rung.performer_id && React.createElement("div", { className: "curator-ladder-list-take" },
             React.createElement(PerformerTake, { performerId: rung.performer_id }))))),
@@ -16087,10 +16087,10 @@
   };
   // What a finished writing job wrote.
   function writingSummary(summary) {
-    const parts = [[summary.written, "scene hook"], [summary.takes, "scene take"], [summary.performer_takes, "performer take"]]
+    const parts = [[summary.written, "scene hook"], [summary.takes, "scene take"], [summary.performer_takes, "performer note"]]
       .filter(([count]) => count > 0)
       .map(([count, noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`);
-    if (summary.performer_takes_skipped === "low_memory") parts.push("performer takes wait for free memory");
+    if (summary.performer_takes_skipped === "low_memory") parts.push("performer notes wait for free memory");
     return parts.length ? parts.join(" · ") : "Nothing new to write";
   }
 
@@ -16627,7 +16627,8 @@
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
         { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes, and each lane's top picks get Curator's take on why the scene is good (hover the corner chip). Nothing is sent anywhere. Slow on a Raspberry Pi. Off by default." },
         { key: "sceneHookThreads", configKey: "scene_hook_threads", type: "NUMBER", label: "Scene hook threads", description: "CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written." },
-        { key: "performerTakes", configKey: "performer_takes", type: "BOOLEAN", label: "Performer takes", description: "With scene hooks on: Curator's take on performers, on their Stash page, the ladder and the performer map. A paragraph on where she's at her best, from her scenes in your library and your matchups, ending on one of hers you haven't played. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default." },
+        { key: "performerTakes", configKey: "performer_takes", type: "BOOLEAN", label: "Performer notes", description: "With scene hooks on: Curator's notes on performers, on their Stash page, the ladder and the performer map. A plain bio from your library, the scenes of hers you play most and one to try next. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default." },
+        { key: "performerFacts", configKey: "performer_facts", type: "BOOLEAN", label: "Did you know", description: "With performer notes on: up to three facts about her, such as an earlier job or a story from a shoot, with their source. Curator looks up her biography on ThePornDB, with the connection set up in Stash, and the local model picks from it. This tells ThePornDB which performers Curator writes notes on. Off by default." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],
     },
@@ -19897,10 +19898,10 @@
       type === "performer" && React.createElement(PerformerTakeHost, { performerId: id })
     );
   }
-  // Curator's take on a performer (written by the local model in the
+  // Curator's notes on a performer (written by the local model in the
   // background; see core/performertakes.go), with live numbers as chips.
-  // On her own page a missing take is asked for once; elsewhere it's only
-  // shown. Renders nothing while performer takes are off.
+  // On her own page missing notes are asked for once; elsewhere they're only
+  // shown. Renders nothing while performer notes are off.
   const performerTakeAsked = new Set();
   function performerTakeChipList(data) {
     const chips = [];
@@ -19930,7 +19931,7 @@
   // Where her take stands in the writer's queue (get_performer_take's queue).
   function performerTakeQueueText(queue) {
     const left = queue.seconds ? `, ${performerTakeMinutes(queue.seconds)} left` : "";
-    if (queue.state === "writing") return `Curator is writing her take now${left}.`;
+    if (queue.state === "writing") return `Curator is writing her notes now${left}.`;
     if (queue.state === "batch") {
       return `${queue.ahead ? `In this batch, after ${queue.ahead} other${queue.ahead === 1 ? "" : "s"}` : "First in this batch"}${left}.`;
     }
@@ -19940,18 +19941,18 @@
   }
   function performerTakeStatus(data) {
     const old = data.state === "written" ? `Written ${rankingAgo(data.written_at_ms)}.` : "";
-    if (data.queue) return `${performerTakeQueueText(data.queue)}${old && ` This one: ${old.charAt(0).toLowerCase()}${old.slice(1)}`}`;
+    if (data.queue) return `${performerTakeQueueText(data.queue)}${old && ` These: ${old.charAt(0).toLowerCase()}${old.slice(1)}`}`;
     if (old) return old;
-    if (data.state === "empty" && !data.requested) return "No usable take came out last time.";
-    if (data.state === "requested" || data.requested) return "Asked for: Curator writes her take in its next batch.";
-    return "No take yet: written for your ladder's top 50 and your favourites, or when you open her page.";
+    if (data.state === "empty" && !data.requested) return "Nothing usable came out last time.";
+    if (data.state === "requested" || data.requested) return "Asked for: Curator writes her notes in its next batch.";
+    return "No notes yet: written for your ladder's top 50 and your favourites, or when you open her page.";
   }
   // The same for all of them, on the Tasks page (get_performer_take_progress).
   function performerTakeProgressText(data, now = Date.now()) {
     const ready = data.written + data.empty;
     const counts = [`${ready} of ${data.total} up to date`];
     if (data.older) counts.push(`${data.older} older one${data.older === 1 ? "" : "s"} to rewrite`);
-    if (data.empty) counts.push(`${data.empty} without a usable take`);
+    if (data.empty) counts.push(`${data.empty} with nothing usable`);
     const at = data.next_look_at_ms > now
       ? `at about ${new Date(data.next_look_at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "soon";
     const batch = data.batch;
@@ -19960,8 +19961,8 @@
       const left = batch.seconds ? ` · ${performerTakeMinutes(batch.seconds)} left` : "";
       const place = `${Math.min(batch.done + 1, batch.total)} of ${batch.total} in this batch`;
       status = batch.stage === "model" ? `Getting the writing model ready for ${batch.total} performer${batch.total === 1 ? "" : "s"}…`
-        : batch.stage === "bios" ? `Writing ${batch.name}'s plain bio: ${place}, takes come after${left}`
-        : `Writing ${batch.name}'s take: ${place}${left}`;
+        : batch.stage === "bios" ? `Writing ${batch.name}'s plain bio: ${place}${left}`
+        : `Looking for facts about ${batch.name}: ${place}${left}`;
     } else if (data.low_memory) {
       const gb = (bytes) => (bytes / 1e9).toFixed(1);
       status = `Waiting for memory: ${gb(data.low_memory.free_bytes)} GB free, the model needs ${gb(data.low_memory.needed_bytes)} GB. Looks again ${at}.`;
@@ -19989,21 +19990,11 @@
     if (!data?.enabled) return null;
     const text = performerTakeProgressText(data);
     return React.createElement("section", { className: "curator-tasks-section curator-performer-take-progress" },
-      React.createElement("h4", { className: "curator-tasks-section-title" }, "Performer takes"),
-      React.createElement("div", { className: "curator-performer-take-progress-bar", role: "progressbar", "aria-label": "Performer takes up to date", "aria-valuemin": 0, "aria-valuemax": data.total, "aria-valuenow": text.ready },
+      React.createElement("h4", { className: "curator-tasks-section-title" }, "Performer notes"),
+      React.createElement("div", { className: "curator-performer-take-progress-bar", role: "progressbar", "aria-label": "Performer notes up to date", "aria-valuemin": 0, "aria-valuemax": data.total, "aria-valuenow": text.ready },
         React.createElement("span", { style: { width: `${(text.share * 100).toFixed(1)}%` } })),
       React.createElement("strong", null, text.counts),
       React.createElement("small", { className: data.batch ? "is-live" : "" }, text.status));
-  }
-  // A run of the take: her name in bold, scene titles and co-stars as links.
-  function performerTakeParts(parts) {
-    return parts.map((part, index) => {
-      if (part.kind === "scene") return React.createElement(NavLink, { key: index, className: "curator-performer-take-title", to: `/scenes/${part.id}` }, part.text);
-      if (part.kind === "performer") return React.createElement(NavLink, { key: index, to: `/performers/${part.id}` }, part.text);
-      if (part.kind === "self") return React.createElement("strong", { key: index }, part.text);
-      if (part.kind === "em") return React.createElement("em", { key: index }, part.text);
-      return part.text;
-    });
   }
   // A scene's still; with a mouse over it, its preview clip.
   function PerformerTakeStill({ scene }) {
@@ -20020,24 +20011,51 @@
       muted: true, loop: true, playsInline: true, autoPlay: true, onPlaying: () => setPlaying(true), onError: leave,
     }));
   }
+  // "Did you know" facts. Each opens the sentence it was taken from; the
+  // source is linked below them.
+  function PerformerFacts({ facts }) {
+    const [open, setOpen] = React.useState(null);
+    const [hidden, setHidden] = React.useState({});
+    const hide = (fact, undo) => {
+      setHidden((value) => ({ ...value, [fact.fact_id]: !undo }));
+      operation({ operation: "hide_performer_fact", fact_id: fact.fact_id, undo: !!undo })
+        .catch(() => setHidden((value) => ({ ...value, [fact.fact_id]: !!undo })));
+    };
+    if (!facts?.length) return null;
+    return React.createElement("div", { className: "curator-performer-facts" },
+      React.createElement("h5", null, "Did you know"),
+      React.createElement("ul", null, facts.map((fact) => React.createElement("li", { key: fact.fact_id },
+        hidden[fact.fact_id]
+          ? React.createElement("small", null, "Hidden. ",
+            React.createElement("button", { type: "button", className: "btn btn-link btn-sm", onClick: () => hide(fact, true) }, "Undo"))
+          : React.createElement(React.Fragment, null,
+            React.createElement("p", null, fact.fact),
+            React.createElement("small", null,
+              React.createElement("button", {
+                type: "button", className: "btn btn-link btn-sm", "aria-expanded": open === fact.fact_id,
+                onClick: () => setOpen(open === fact.fact_id ? null : fact.fact_id),
+              }, open === fact.fact_id ? "Hide source text" : "Source text"),
+              React.createElement("button", { type: "button", className: "btn btn-link btn-sm", onClick: () => hide(fact) }, "Not interesting")),
+            open === fact.fact_id && React.createElement("blockquote", { cite: fact.source_url }, fact.quote))))),
+      React.createElement("small", { className: "curator-performer-facts-source" }, "Source: ",
+        React.createElement("cite", null, React.createElement("a", { href: facts[0].source_url, target: "_blank", rel: "noopener noreferrer" }, "her biography on ThePornDB")),
+        ". Promotional text, not checked."));
+  }
   function PerformerTakeBody({ performerId, layout }) {
-    const { lead, paragraphs, scenes, suggestion, themes } = layout;
+    const { scenes, suggestion, themes } = layout;
     return React.createElement(React.Fragment, null,
-      React.createElement("div", { className: "curator-performer-take-text" },
-        lead && React.createElement("p", { className: "curator-performer-take-lead" }, performerTakeParts(lead)),
-        paragraphs.map((parts, index) => React.createElement("p", { key: index }, performerTakeParts(parts)))),
-      scenes.length > 0 && React.createElement("ul", { className: "curator-performer-take-scenes", "aria-label": "Scenes in this take" },
+      suggestion && React.createElement("div", { className: "curator-performer-take-suggestion" },
+        React.createElement(PerformerTakeStill, { scene: suggestion }),
+        React.createElement("div", null,
+          React.createElement("small", null, `Try next · ${performerTakeSceneFacts(suggestion)}`),
+          React.createElement("p", null, React.createElement(NavLink, { className: "curator-performer-take-title", to: `/scenes/${suggestion.scene_id}` }, suggestion.title)),
+          React.createElement("p", null, suggestion.premise))),
+      scenes.length > 0 && React.createElement("ul", { className: "curator-performer-take-scenes", "aria-label": "Her scenes you play most" },
         scenes.map((scene) => React.createElement("li", { key: scene.scene_id },
           React.createElement(PerformerTakeStill, { scene }),
           React.createElement("div", null,
             React.createElement(NavLink, { to: `/scenes/${scene.scene_id}`, title: scene.title }, scene.title),
             React.createElement("small", null, performerTakeSceneFacts(scene)))))),
-      suggestion && React.createElement("div", { className: "curator-performer-take-suggestion" },
-        React.createElement(PerformerTakeStill, { scene: suggestion }),
-        React.createElement("div", null,
-          React.createElement("small", null, `Try next · ${performerTakeSceneFacts(suggestion)}`),
-          React.createElement("p", null, suggestion.parts ? performerTakeParts(suggestion.parts)
-            : React.createElement(NavLink, { className: "curator-performer-take-title", to: `/scenes/${suggestion.scene_id}` }, suggestion.title)))),
       themes.length > 0 && React.createElement("nav", { className: "curator-performer-take-themes", "aria-label": "What her scenes lean on" },
         React.createElement("small", null, "More of her in"),
         themes.map((theme) => React.createElement(NavLink, { key: theme.tag_id, className: "curator-performer-take-chip", to: performerTakeThemeHref(performerId, theme) }, theme.name))));
@@ -20060,7 +20078,7 @@
       }, () => active && setData(null));
       return () => { active = false; };
     }, [performerId, tick]);
-    // While a take is on its way, look again now and then.
+    // While notes are on their way, look again now and then.
     const inBatch = data?.queue?.state === "writing" || data?.queue?.state === "batch";
     const waiting = !!data?.enabled && (data.state === "requested" || !!data.requested || inBatch);
     React.useEffect(() => {
@@ -20078,22 +20096,25 @@
     const chips = performerTakeChipList(data);
     const record = performerTakeRecord(data);
     const canRewrite = (data.state === "written" || data.state === "empty") && !data.requested && !inBatch;
-    return React.createElement("section", { className: `curator-performer-take${page ? " is-page" : ""}`, "aria-label": "Curator's take" },
+    return React.createElement("section", { className: `curator-performer-take${page ? " is-page" : ""}`, "aria-label": "Curator's notes" },
       React.createElement("header", null,
-        React.createElement("h4", null, "Curator's take"),
+        React.createElement("h4", null, "Curator's notes"),
         chips.map((chip) => React.createElement("span", { key: chip, className: "curator-performer-take-chip" }, chip)),
         record && React.createElement("span", { className: "curator-performer-take-chip is-record" }, record.text,
           React.createElement("span", { "aria-hidden": true }, React.createElement("span", { style: { width: `${(record.share * 100).toFixed(0)}%` } })))),
+      React.createElement(PerformerFacts, { facts: data.facts }),
+      data.bio && (data.facts
+        ? React.createElement("details", { className: "curator-performer-take-bio" },
+          React.createElement("summary", null, "Plain bio"),
+          React.createElement("p", null, data.bio))
+        : React.createElement("p", { className: "curator-performer-take-text" }, data.bio)),
       data.layout && React.createElement(PerformerTakeBody, { performerId, layout: data.layout }),
       React.createElement("footer", null,
         React.createElement("small", { className: inBatch ? "is-live" : "" }, performerTakeStatus(data)),
         canRewrite && React.createElement("button", {
           type: "button", className: "btn btn-link btn-sm", disabled: busy, onClick: rewrite,
-          title: "Ask for a fresh take at the next writing run",
-        }, "Rewrite")),
-      data.bio && React.createElement("details", { className: "curator-performer-take-bio" },
-        React.createElement("summary", null, "Plain bio"),
-        React.createElement("p", null, data.bio)));
+          title: "Ask for fresh notes at the next writing run",
+        }, "Rewrite")));
   }
   // On her Stash page: a host at the end of the page head, so nothing
   // native moves.

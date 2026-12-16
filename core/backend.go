@@ -188,6 +188,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opGetPerformerTakeProgress(pluginDir, payload)
 	case "get_performer_take":
 		return opGetPerformerTake(pluginDir, payload)
+	case "hide_performer_fact":
+		return opHidePerformerFact(pluginDir, payload)
 	case "rewrite_performer_take":
 		return opRewritePerformerTake(pluginDir, payload)
 	case "get_performer_map":

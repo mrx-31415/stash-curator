@@ -259,14 +259,14 @@ OR (state='failed' AND started_at_ms>?) OR started_at_ms>?)`,
 			if due, err := performerTakeCheckDue(db); err != nil || !due {
 				return
 			}
-			performers, _, err := performerTakeTodo(db)
+			performers, err := performerTakeTodo(db)
 			markPerformerTakeChecked(db)
 			if err != nil || len(performers) == 0 {
 				return
 			}
 			if ok, free := performerTakeMemoryOK(); !ok {
 				notePerformerTakeRun(db, "memory", nil, 0, free, 0)
-				infoLog(fmt.Sprintf("Performer takes wait: %.1f GB free, the model needs %.1f GB (next look in 30 minutes)", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
+				infoLog(fmt.Sprintf("Performer notes wait: %.1f GB free, the model needs %.1f GB (next look in 30 minutes)", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
 				return
 			}
 		}
@@ -308,7 +308,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if err != nil {
 		return jvNull(), err
 	}
-	performerTodo, performerLib, err := performerTakeTodo(db)
+	performerTodo, err := performerTakeTodo(db)
 	if err != nil {
 		return jvNull(), err
 	}
@@ -430,22 +430,37 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	}
 	// Performer takes run on a bigger model: one server at a time.
 	writer.stop()
-	if ok, free := performerTakeMemoryOK(); !ok {
-		infoLog(fmt.Sprintf("Skipped performer takes: %.1f GB free, the model needs %.1f GB", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
-		notePerformerTakeRun(db, "memory", nil, 0, free, 0)
-		result.set("performer_takes_skipped", jvStr("low_memory"))
-		return result, nil
-	}
 	ids := make([]string, len(performerTodo))
 	for k, src := range performerTodo {
 		ids[k] = src.id
 	}
-	notePerformerTakeRun(db, "model", ids, 0, 0, 0)
-	careers := performerCareers(base, headers, ids)
+	details := performerStashDetails(base, headers, ids)
 	for k := range performerTodo {
-		performerTodo[k].career = careers[performerTodo[k].id]
+		detail, known := details[performerTodo[k].id]
+		performerTodo[k].career, performerTodo[k].tpdbID, performerTodo[k].tpdbFailed = detail.career, detail.tpdbID, !known
 	}
-	infoLog("Getting the performer take model")
+	if facts, err := performerFactSettings(db); err != nil {
+		return jvNull(), err
+	} else if facts {
+		if performerTodo, err = addPerformerBiographies(db, base, headers, performerTodo); err != nil {
+			return jvNull(), err
+		}
+		if len(performerTodo) == 0 {
+			return result, nil
+		}
+	}
+	if ok, free := performerTakeMemoryOK(); !ok {
+		infoLog(fmt.Sprintf("Skipped performer notes: %.1f GB free, the model needs %.1f GB", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
+		notePerformerTakeRun(db, "memory", nil, 0, free, 0)
+		result.set("performer_takes_skipped", jvStr("low_memory"))
+		return result, nil
+	}
+	ids = ids[:0]
+	for _, src := range performerTodo {
+		ids = append(ids, src.id)
+	}
+	notePerformerTakeRun(db, "model", ids, 0, 0, 0)
+	infoLog("Getting the performer notes model")
 	performerModel, err := mlEnsure(store, performerTakeModel, nil)
 	if err != nil {
 		return jvNull(), err
@@ -457,13 +472,13 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	}
 	defer big.stop()
 	started = time.Now()
-	performers, noPerformer, err := writePerformerTakes(db, big, performerTodo, performerLib, func(k, n int) {
+	performers, noPerformer, err := writePerformerTakes(db, big, performerTodo, func(k, n int) {
 		progressLog(sceneEnd + (0.99-sceneEnd)*float64(k)/float64(n))
 	})
 	if err != nil {
 		return jvNull(), err
 	}
-	infoLog(fmt.Sprintf("Wrote %d performer takes (%d had no clean one) in %.0f s", performers, noPerformer, time.Since(started).Seconds()))
+	infoLog(fmt.Sprintf("Wrote notes on %d performers (nothing usable for %d) in %.0f s", performers, noPerformer, time.Since(started).Seconds()))
 	result.set("performer_takes", jvInt(int64(performers)))
 	result.set("no_performer_take", jvInt(int64(noPerformer)))
 	return result, nil
@@ -682,18 +697,13 @@ func (s *llamaServer) chat(messages []map[string]string, seed int64) (string, er
 }
 
 func (s *llamaServer) chatWith(messages []map[string]string, seed int64, maxTokens int) (string, error) {
-	return s.chatBiased(messages, seed, maxTokens, nil)
+	return s.complete(map[string]any{
+		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": maxTokens, "seed": seed,
+	})
 }
 
-// chatBiased is chatWith with words made more or less likely: pairs of text
-// and a weight added to its tokens' scores.
-func (s *llamaServer) chatBiased(messages []map[string]string, seed int64, maxTokens int, bias [][2]any) (string, error) {
-	request := map[string]any{
-		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": maxTokens, "seed": seed,
-	}
-	if len(bias) > 0 {
-		request["logit_bias"] = bias
-	}
+// complete asks for one answer to a whole chat request.
+func (s *llamaServer) complete(request map[string]any) (string, error) {
 	body, _ := json.Marshal(request)
 	timeout := s.timeout
 	if timeout == 0 {
@@ -727,7 +737,7 @@ func (s *llamaServer) chatBiased(messages []map[string]string, seed int64, maxTo
 var (
 	sceneHookExplicit = regexp.MustCompile(`(?i)\b(cum\w*|facial|cock|dick|pussy|anal|blow ?jobs?|fuck\w*|creampie|squirt\w*|tits|boob\w*|orgasm\w*|sperm|load|deepthroat\w*|sloppy|messy|rail\w*|pound\w*|suck\w*|phallus|stains?|face[- ]?fu\w*|horny|naked|nud\w+|breasts?|oral|bbc|bwc|gang ?bang\w*|dp|screw\w*)\b`)
 	// Everyone in the library is an adult; a hook never suggests otherwise.
-	sceneHookMinor = regexp.MustCompile(`(?i)(\d+[- ]years?[- ]old|\b(?:boys?|little girls?|young girls?|kids?|child\w*|minors?|underage|teens?|schoolgirls?|babysit\w*)\b)`)
+	sceneHookMinor = regexp.MustCompile(`(?i)(\d+[- ]years?[- ]old|\b(?:boys?|little girls?|young girls?|kids?|child\w*|minors?|underage|teen(?:s|age\w*)?|schoolgirls?|babysit\w*)\b)`)
 	// Stock phrases: fine now and then, mechanical on every card; see sceneHookPhrases.
 	sceneHookStock = regexp.MustCompile(`(?i)\b(unorthodox|unexpected\w*|unconventional|unlikel\w+|very personal|personal (touch|turn|one|lesson|session)|intimate\w*|turns? into|turned into|takes? an? [\w, -]*turn|(a|the) (very |whole )?different kind|new kind of|things get|a little too|a whole lot|sparks?)\b`)
 	// The model declining, or talking about itself, is not a hook.

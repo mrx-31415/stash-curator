@@ -10805,9 +10805,15 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-performer-take-chip.is-record { align-items: center; display: inline-flex; gap: 0.4rem; }
 .curator-performer-take-chip.is-record > span { background: var(--curator-border-strong); border-radius: 999px; height: 0.25rem; overflow: hidden; width: 2.5rem; }
 .curator-performer-take-chip.is-record > span > span { background: var(--curator-accent-secondary); display: block; height: 100%; }
-.curator-performer-take-text { display: grid; gap: 0.6rem; line-height: 1.55; max-width: 65ch; }
-.curator-performer-take-text p { margin: 0; }
-.curator-performer-take-text .curator-performer-take-lead { font-size: 1.15rem; line-height: 1.4; text-wrap: pretty; }
+.curator-performer-take-text { line-height: 1.55; margin: 0; max-width: 65ch; }
+.curator-performer-facts { display: grid; gap: 0.5rem; max-width: 65ch; }
+.curator-performer-facts h5 { color: var(--curator-text-muted); font-size: 0.85rem; font-weight: 600; margin: 0; }
+.curator-performer-facts ul { display: grid; gap: 0.7rem; list-style: none; margin: 0; padding: 0; }
+.curator-performer-facts li p { font-size: 1.05rem; line-height: 1.4; margin: 0; text-wrap: pretty; }
+.curator-performer-facts li small { display: flex; flex-wrap: wrap; gap: 0 0.9rem; }
+.curator-performer-facts .btn-link { font-size: 0.8rem; opacity: 0.75; padding: 0.15rem 0; }
+.curator-performer-facts blockquote { border-left: 2px solid var(--curator-border-strong); color: var(--curator-text-muted); font-size: 0.9rem; margin: 0.25rem 0 0; padding-left: 0.6rem; }
+.curator-performer-facts-source { color: var(--curator-text-muted); }
 .curator-performer-take-title { font-style: italic; font-weight: 600; }
 .curator-performer-take-scenes { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); list-style: none; margin: 0; padding: 0; }
 .curator-performer-take-scenes li { align-items: center; display: grid; gap: 0.6rem; grid-template-columns: 6rem minmax(0, 1fr); }

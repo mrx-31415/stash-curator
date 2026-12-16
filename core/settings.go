@@ -30,6 +30,7 @@ var defaultPluginConfig = jvObj(
 	jvKey("scene_hooks", jvBool(false)),
 	jvKey("scene_hook_threads", jvInt(2)),
 	jvKey("performer_takes", jvBool(false)),
+	jvKey("performer_facts", jvBool(false)),
 	jvKey("together_excluded_tags", jvArr()),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
 	jvKey("expand_horizon_days", jvInt(90)),
@@ -84,6 +85,7 @@ var settingMapping = []struct {
 	{"sceneHooks", "scene_hooks", convBool},
 	{"sceneHookThreads", "scene_hook_threads", convInt},
 	{"performerTakes", "performer_takes", convBool},
+	{"performerFacts", "performer_facts", convBool},
 	{"expandHorizonDays", "expand_horizon_days", convInt},
 	{"expandGender", "expand_gender", convStr},
 	{"expandWildcard", "expand_wildcard", convBool},
@@ -321,6 +323,9 @@ func validateConfig(values jVal) error {
 	}
 	if v := values.get("performer_takes"); v.kind != jNull && v.kind != jBool {
 		return fmt.Errorf("performer_takes must be true or false")
+	}
+	if v := values.get("performer_facts"); v.kind != jNull && v.kind != jBool {
+		return fmt.Errorf("performer_facts must be true or false")
 	}
 	if v := values.get("min_video_height"); v.kind != jNull {
 		valid := false
