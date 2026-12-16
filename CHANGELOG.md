@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.70.0](https://github.com/mrx-31415/stash-curator/compare/v0.69.2...v0.70.0) (2026-12-16)
+
+
+### Features
+
+* add Curator's take on why each top pick is good ([#560](https://github.com/mrx-31415/stash-curator/issues/560)) ([ebd5d48](https://github.com/mrx-31415/stash-curator/commit/ebd5d4820ad72b783da0b8f5caf21a938cf2fa63))
+* one ranked number for the matchup ladder, ladder start over and fill options ([#562](https://github.com/mrx-31415/stash-curator/issues/562)) ([3878832](https://github.com/mrx-31415/stash-curator/commit/38788320206270b3d6366a124871019b4d403298))
+
 ## [0.69.2](https://github.com/mrx-31415/stash-curator/compare/v0.69.1...v0.69.2) (2026-12-15)
 
 
