@@ -247,7 +247,7 @@ func asStudioShape(value jVal) jVal {
 }
 
 // currentStudioLadder is the studio ladder under the published model.
-func currentStudioLadder(db dbx, extra []string) (jVal, error) {
+func currentStudioLadder(db dbx, extra []string, rankedAt int) (jVal, error) {
 	modelID, err := currentModelID(db)
 	if err != nil || modelID == "" {
 		return jvArr(), err
@@ -268,7 +268,7 @@ func currentStudioLadder(db dbx, extra []string) (jVal, error) {
 	if err != nil {
 		return jvNull(), err
 	}
-	return asStudioShape(matchupLadder(answers, affinities, names, marks, library, extra)), nil
+	return asStudioShape(matchupLadder(answers, affinities, names, marks, library, extra, rankedAt)), nil
 }
 
 func opGetStudioMatchups(pluginDir string, payload jVal) (jVal, error) {
@@ -289,6 +289,7 @@ func idSet(value jVal) map[string]bool {
 
 func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) {
 	args := payload.get("args")
+	rankedAt := float64(matchupRankedAnswers(settings))
 	limit := argsInt(args, "limit", 5)
 	if limit < 1 || limit > 10 {
 		return jvNull(), fmt.Errorf("limit must be between 1 and 10")
@@ -417,7 +418,7 @@ func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) 
 			value: value, confidence: math.Max(learnedConfidence, performerMatchupConfidence(answerCounts[studioID])),
 			reach: share, members: members[studioID], library: library[studioID],
 			answers: int64(answerCounts[studioID]),
-			placed:  answerCounts[studioID] >= performerMatchupPlacedAnswers || learnedConfidence >= performerMatchupSettledByViewing,
+			placed:  answerCounts[studioID] >= rankedAt,
 		}
 	}
 	used := map[string]bool{}
@@ -543,7 +544,7 @@ func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) 
 			targetReach[id] = poolReach[id]
 		}
 	}
-	ladder := matchupLadder(answers, affinities, names, marks, library, shown)
+	ladder := matchupLadder(answers, affinities, names, marks, library, shown, matchupRankedAnswers(settings))
 	return jvObj(
 		jvKey("schema_version", jvInt(apiSchemaVersion)),
 		jvKey("pool_size", jvInt(int64(len(built.items)))),
@@ -629,7 +630,7 @@ VALUES (?, ?, ?, ?)`, left, right, outcome, at); err != nil {
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, err := currentStudioLadder(db, []string{left, right})
+			ladder, err := currentStudioLadder(db, []string{left, right}, matchupRankedAnswers(settings))
 			if err != nil {
 				return jvNull(), err
 			}
@@ -675,7 +676,7 @@ FROM studio_matchup ORDER BY matchup_id DESC LIMIT 1`).Scan(&matchupID, &left, &
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, err := currentStudioLadder(db, []string{left, right})
+			ladder, err := currentStudioLadder(db, []string{left, right}, matchupRankedAnswers(settings))
 			if err != nil {
 				return jvNull(), err
 			}

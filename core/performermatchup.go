@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -55,17 +56,38 @@ const performerMatchupForegoneGap = 0.15
 // a new one, so answers form chains the fit can carry.
 const performerMatchupLinkBonus = 1.25
 
-// A performer counts as placed, as the page's ranking progress shows it,
-// after performerMatchupPlacedAnswers answers or once viewing settles them
-// (learned confidence performerMatchupSettledByViewing); these mirror
-// MATCHUP_PLACED_ANSWERS and MATCHUP_SETTLED_BY_VIEWING in the plugin. A
+// A performer counts as placed (ranked), as the page's ranking progress
+// shows it, after the ladder's ranked number of answers (the plugin setting
+// ladderRankedAnswers, default performerMatchupPlacedAnswers); this mirrors
+// matchupRankedAnswers() in the plugin. Viewing alone never ranks anyone
+// (it says how much you like them, not where they stand), though learned
+// confidence still lowers a pair's worth through matchupCandidate.confidence. A
 // placed performer keeps performerMatchupPlacedShare of their worth: still a
 // known partner for an open one, rarely asked against another placed one.
 const (
-	performerMatchupPlacedAnswers    = 5
-	performerMatchupSettledByViewing = 0.9
-	performerMatchupPlacedShare      = 0.15
+	performerMatchupPlacedAnswers = 5
+	performerMatchupPlacedShare   = 0.15
 )
+
+// matchupRankedChoices: the ranked numbers the ladder setting offers.
+var matchupRankedChoices = map[int]bool{1: true, 3: true, 5: true, 10: true, 20: true}
+
+// matchupRankedAnswers: answers that rank a performer or studio, from the
+// ladderRankedAnswers plugin setting (a string, as Stash stores it).
+func matchupRankedAnswers(settings jVal) int {
+	value := settings.get("ladderRankedAnswers")
+	var n int
+	switch value.kind {
+	case jStr:
+		n, _ = strconv.Atoi(strings.TrimSpace(value.asString()))
+	case jNum:
+		n = int(pythonFloatOr(value, 0))
+	}
+	if matchupRankedChoices[n] {
+		return n
+	}
+	return performerMatchupPlacedAnswers
+}
 
 // performerMatchupCrossPool: cross-library pairs come from this many
 // performers with the most movable reach.
@@ -399,6 +421,7 @@ func pairKey(a, b string) string {
 
 func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) {
 	args := payload.get("args")
+	rankedAt := float64(matchupRankedAnswers(settings))
 	limit := argsInt(args, "limit", 5)
 	if limit < 1 || limit > 10 {
 		return jvNull(), fmt.Errorf("limit must be between 1 and 10")
@@ -582,7 +605,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 			members: members[performerID], library: library[performerID],
 			answers:          int64(answerCounts[performerID]),
 			untestedFavorite: favorites[performerID] && learnedConfidence < performerMatchupUntestedFavorite,
-			placed:           answerCounts[performerID] >= performerMatchupPlacedAnswers || learnedConfidence >= performerMatchupSettledByViewing,
+			placed:           answerCounts[performerID] >= rankedAt,
 		}
 	}
 
@@ -749,7 +772,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		return jvObj(
 			jvKey("schema_version", jvInt(apiSchemaVersion)),
 			jvKey("items", pairs),
-			jvKey("ladder", matchupLadder(answers, affinities, names, marks, library, shown)),
+			jvKey("ladder", matchupLadder(answers, affinities, names, marks, library, shown, matchupRankedAnswers(settings))),
 		), nil
 	}
 	type rankedPair struct {
@@ -849,7 +872,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 	if err != nil {
 		return jvNull(), err
 	}
-	ladder := matchupLadder(answers, affinities, names, marks, library, shown)
+	ladder := matchupLadder(answers, affinities, names, marks, library, shown, matchupRankedAnswers(settings))
 	targets := matchupRankingTargets(reach, affinities, names)
 	confidence, err := matchupConfidence(db, modelID, answers)
 	if err != nil {
@@ -1076,7 +1099,7 @@ WHERE p.performer_id IN (SELECT value FROM json_each(?))`, jsonIDs(sortedStringK
 // liked first: the blended value's order, moved to agree with the answers
 // (orderByAnswers). The page shows it next to the question and re-sorts it
 // after each answer.
-func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]string, marks map[string]stashMark, library map[string]int64, extra []string) jVal {
+func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]string, marks map[string]stashMark, library map[string]int64, extra []string, rankedAt int) jVal {
 	counts := matchupAnswerCounts(answers)
 	ids := map[string]bool{}
 	for id := range counts {
@@ -1136,10 +1159,9 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 		}
 		if gap, ok := gaps[r.id]; ok {
 			rung.set("stash_gap", jvFloat(math.Round(gap*100)/100))
-			// Placed by your answers (as many as count a performer placed on
-			// the progress strip): they outrank what Stash says, so it is no
-			// longer a disagreement to check.
-			if counts[r.id] >= performerMatchupPlacedAnswers {
+			// Ranked by your answers: they outrank what Stash says, so it is
+			// no longer a disagreement to check.
+			if counts[r.id] >= float64(rankedAt) {
 				gap = 0
 			}
 			switch {
@@ -1368,7 +1390,7 @@ func ladderStashGaps(order []string, marks map[string]stashMark) map[string]floa
 // next model build (answers reach the prior immediately; learned values
 // follow with the build). It leaves out the confidence meter, which refits
 // every answer and would hold up each pick; the page's next fetch brings it.
-func currentMatchupLadder(db dbx, extra []string) (jVal, error) {
+func currentMatchupLadder(db dbx, extra []string, rankedAt int) (jVal, error) {
 	modelID, err := currentModelID(db)
 	if err != nil || modelID == "" {
 		return jvArr(), err
@@ -1406,7 +1428,7 @@ func currentMatchupLadder(db dbx, extra []string) (jVal, error) {
 	if err != nil {
 		return jvNull(), err
 	}
-	return matchupLadder(answers, affinities, names, marks, library, extra), nil
+	return matchupLadder(answers, affinities, names, marks, library, extra, rankedAt), nil
 }
 
 func stringColumn(db dbx, query string) ([]string, error) {
@@ -1547,7 +1569,7 @@ VALUES (?, ?, ?, ?)`, left, right, outcome, at); err != nil {
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, err := currentMatchupLadder(db, []string{left, right})
+			ladder, err := currentMatchupLadder(db, []string{left, right}, matchupRankedAnswers(settings))
 			if err != nil {
 				return jvNull(), err
 			}
@@ -1593,7 +1615,7 @@ FROM performer_matchup ORDER BY matchup_id DESC LIMIT 1`).Scan(&matchupID, &left
 			if err != nil {
 				return jvNull(), err
 			}
-			ladder, err := currentMatchupLadder(db, []string{left, right})
+			ladder, err := currentMatchupLadder(db, []string{left, right}, matchupRankedAnswers(settings))
 			if err != nil {
 				return jvNull(), err
 			}

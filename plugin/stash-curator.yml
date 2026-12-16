@@ -39,6 +39,14 @@ settings:
     displayName: Sync ladder to Stash ratings
     description: After performer matchups, update performers' Stash ratings from your ladder by itself (your #1 gets 5 stars, the last 1). Only performers you've answered about; ratings you set elsewhere are kept. Restore on the Ladder tab puts earlier ratings back. Off by default.
     type: BOOLEAN
+  ladderRankedAnswers:
+    displayName: Matchups to be ranked
+    description: How many matchups rank a performer or studio, the same everywhere (the boxes above the matchups, Fill the ladder, the Ladder tabs, the Stash ratings sync). 1, 3, 5, 10 or 20; 5 by default. Also on the Ladder tab.
+    type: STRING
+  ladderRatingSyncMinAnswers:
+    displayName: Matchups before a rating syncs
+    description: Who Sync ladder to Stash ratings gives a rating. Empty (default) means ranked performers; or 1, 3, 5, 10 or 20 matchups. Below it a performer gets no rating from Curator, and one Curator rated before gets their earlier rating back.
+    type: STRING
   hideRankingComments:
     displayName: Hide comments in ranking plugins
     description: Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default; takes effect the next time the ranking plugin opens.

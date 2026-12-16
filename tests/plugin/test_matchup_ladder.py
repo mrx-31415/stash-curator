@@ -12,7 +12,7 @@ def test_matchup_ladder():
 
 
 def test_placed_means_the_same_to_the_page_and_the_picker():
-    """The progress boxes and the pair picker share one rule for placed."""
+    """The progress boxes and the pair picker share one rule for ranked."""
     import re
 
     root = Path(__file__).resolve().parents[2]
@@ -27,6 +27,10 @@ def test_placed_means_the_same_to_the_page_and_the_picker():
     assert number(r"const MATCHUP_PLACED_ANSWERS = ([\d.]+);", plugin) == number(
         r"performerMatchupPlacedAnswers\s*=\s*([\d.]+)", core
     )
-    assert number(r"const MATCHUP_SETTLED_BY_VIEWING = ([\d.]+);", plugin) == number(
-        r"performerMatchupSettledByViewing\s*=\s*([\d.]+)", core
-    )
+    # The ranked numbers the ladder setting offers.
+    page = re.search(r"const MATCHUP_RANKED_CHOICES = \[([\d, ]+)\];", plugin)
+    picker = re.search(r"var matchupRankedChoices = map\[int\]bool\{([^}]*)\}", core)
+    assert page and picker
+    assert [int(n) for n in page.group(1).split(",")] == [
+        int(n) for n in re.findall(r"(\d+): true", picker.group(1))
+    ]
