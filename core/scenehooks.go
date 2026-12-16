@@ -264,7 +264,8 @@ OR (state='failed' AND started_at_ms>?) OR started_at_ms>?)`,
 			if err != nil || len(performers) == 0 {
 				return
 			}
-			if ok, _ := performerTakeMemoryOK(); !ok {
+			if ok, free := performerTakeMemoryOK(); !ok {
+				infoLog(fmt.Sprintf("Performer takes wait: %.1f GB free, the model needs %.1f GB (next look in 30 minutes)", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
 				return
 			}
 		}

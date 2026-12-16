@@ -35,11 +35,14 @@ func memAvailable() (int64, bool) {
 		return 0, false
 	}
 	// cgroup v2 (Docker): a memory limit below the host's free memory is
-	// what counts. Its usage includes page cache the kernel can drop, so
-	// inactive file pages count as free.
+	// what counts. Its usage includes page cache (Stash reading files fills
+	// it, active or not), which the kernel drops under the limit before it
+	// fails anyone, so file pages count as free; dirty ones still have to be
+	// written first.
 	if limit, ok := cgroupBytes("/sys/fs/cgroup/memory.max"); ok {
 		if used, ok := cgroupBytes("/sys/fs/cgroup/memory.current"); ok {
-			used -= cgroupStat("/sys/fs/cgroup/memory.stat", "inactive_file")
+			stat := "/sys/fs/cgroup/memory.stat"
+			used -= cgroupStat(stat, "file") - cgroupStat(stat, "file_dirty") - cgroupStat(stat, "shmem")
 			if limit > used {
 				avail = min(avail, limit-used)
 			} else {
