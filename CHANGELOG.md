@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.0](https://github.com/mrx-31415/stash-curator/compare/v0.71.0...v0.72.0) (2026-12-16)
+
+
+### Features
+
+* add Curator's take and a plain bio for performers ([#565](https://github.com/mrx-31415/stash-curator/issues/565)) ([a333b6b](https://github.com/mrx-31415/stash-curator/commit/a333b6b1ffb0c1fa9a37674c6b745e823978809c))
+
 ## [0.71.0](https://github.com/mrx-31415/stash-curator/compare/v0.70.0...v0.71.0) (2026-12-16)
 
 
