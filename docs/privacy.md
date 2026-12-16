@@ -67,6 +67,14 @@ the scene, and the performer or theme your profile ranks highest for it). Nothin
 download requests name only the files. Hooks are stored in Curator's database and
 removed with it.
 
+**Performer takes** (off by default, needs Scene hooks) downloads a second model the
+same way: Qwen3 4B Instruct 2507 (about 2.5 GB, Apache 2.0, from Hugging Face,
+pinned checksum). It runs locally on the same terms and writes Curator's take on a
+performer, from her scenes in your library (titles, descriptions, co-stars, tags,
+studios, how often you played them) and your performer matchups, plus a plain
+three-sentence bio. The career years come from your own Stash. Takes and bios stay
+in Curator's database; this release never writes them to Stash.
+
 ## Retention and diagnostics
 
 Curator keeps the current and previous published model snapshots and the feature

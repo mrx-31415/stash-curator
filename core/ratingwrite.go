@@ -34,8 +34,12 @@ func opGetPerformerLadder(pluginDir string, payload jVal) (jVal, error) {
 			if err != nil {
 				return jvNull(), err
 			}
+			takes, takeIDs, err := performerTakeAvailability(db)
+			if err != nil {
+				return jvNull(), err
+			}
 			return jvObj(jvKey("schema_version", jvInt(apiSchemaVersion)), jvKey("ladder", ladder),
-				jvKey("rating_writes", writes)), nil
+				jvKey("rating_writes", writes), jvKey("performer_takes", jvBool(takes)), jvKey("takes", takeIDs)), nil
 		})
 }
 

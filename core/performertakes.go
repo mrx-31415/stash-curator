@@ -1096,7 +1096,10 @@ func performerTakeCheckDue(db dbx) (bool, error) {
 	if enabled, err := performerTakeSettings(db); err != nil || !enabled {
 		return false, err
 	}
-	if asked, err := scanExists(db, `SELECT 1 FROM performer_take WHERE requested_at_ms IS NOT NULL`); err != nil || asked {
+	// A request made since the last check doesn't wait (one that couldn't be
+	// met, for memory, waits like the rest: the check reads the library).
+	if asked, err := scanExists(db, `SELECT 1 FROM performer_take WHERE requested_at_ms >
+coalesce((SELECT checked_at_ms FROM performer_take_check WHERE check_id = 1), 0)`); err != nil || asked {
 		return asked, err
 	}
 	recent, err := scanExists(db, `SELECT 1 FROM performer_take_check WHERE checked_at_ms > ?`, nowMs()-performerTakeCheckInterval)
@@ -1131,6 +1134,11 @@ func opGetPerformerTake(pluginDir string, payload jVal) (jVal, error) {
 			return jvNull(), err
 		}
 		out.set("enabled", jvBool(enabled))
+		if enabled {
+			if err := performerTakeChips(db, id, settings, &out); err != nil {
+				return jvNull(), err
+			}
+		}
 		var take, bio, suggestID, suggestSentence sql.NullString
 		var writer string
 		var writtenAt int64
@@ -1222,4 +1230,48 @@ func performerTakeWithout(take, sentence string) string {
 		return take
 	}
 	return strings.Join(strings.Fields(strings.Replace(take, sentence, "", 1)), " ")
+}
+
+// performerTakeAvailability: whether performer takes are on, and who has
+// a written take (the ladder shows a Take button for them).
+func performerTakeAvailability(db dbx) (bool, jVal, error) {
+	enabled, err := performerTakeSettings(db)
+	if err != nil || !enabled {
+		return false, jvArr(), err
+	}
+	ids, err := stringColumn(db, `SELECT performer_id FROM performer_take WHERE take IS NOT NULL ORDER BY performer_id`)
+	if err != nil {
+		return false, jvArr(), err
+	}
+	out := make([]jVal, len(ids))
+	for k, id := range ids {
+		out[k] = jvStr(id)
+	}
+	return true, jvArr(out...), nil
+}
+
+// performerTakeChips adds the live numbers shown beside a take: ladder place
+// (once she's on the ladder), plays of her scenes and how many she has.
+func performerTakeChips(db dbx, id string, settings jVal, out *jVal) error {
+	ladder, err := currentMatchupLadder(db, []string{id}, matchupRankedAnswers(settings))
+	if err != nil {
+		return err
+	}
+	for k, entry := range ladder.arr {
+		if entry.get("performer_id").asString() == id {
+			if entry.get("answers").kind == jNum && pythonInt(entry.get("answers")) > 0 {
+				out.set("ladder_rank", jvInt(int64(k+1)))
+				out.set("ladder_size", jvInt(int64(len(ladder.arr))))
+			}
+			break
+		}
+	}
+	var scenes, plays int64
+	if err := db.QueryRow(`SELECT count(*), coalesce(sum(c.play_count), 0) FROM scene_performer sp
+JOIN counted_scene_play c ON c.scene_id = sp.scene_id WHERE sp.performer_id = ?`, id).Scan(&scenes, &plays); err != nil {
+		return err
+	}
+	out.set("scenes", jvInt(scenes))
+	out.set("plays", jvInt(plays))
+	return nil
 }

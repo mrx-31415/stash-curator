@@ -5538,6 +5538,8 @@
     const [plan, setPlan] = React.useState(null);
     const [progress, setProgress] = React.useState(null);
     const [note, setNote] = React.useState("");
+    const [openTake, setOpenTake] = React.useState(null);
+    const takeIds = React.useMemo(() => new Set((data?.takes || []).map(String)), [data]);
     const load = React.useCallback(() => operation({ operation: "get_performer_ladder" })
       .then((result) => { setData(result); setError(""); }, (failure) => setError(failure.message)), []);
     // The side ladder's "To Stash" opens the write panel here.
@@ -5759,7 +5761,7 @@
           React.createElement("select", { className: "form-control form-control-sm", value: sort, onChange: (event) => setSort(event.target.value) },
             LADDER_PAGE_SORTS.map((option) => React.createElement("option", { key: option.value, value: option.value }, option.label))))),
       !ladder.length && React.createElement("div", { className: "alert alert-info" }, "Your ladder is empty: answer a few performer matchups first."),
-      React.createElement("ol", { className: "curator-ladder-list" },
+      React.createElement("ol", { className: `curator-ladder-list${takeIds.size ? " has-takes" : ""}` },
         rows.slice(0, shown).map(({ rung, at }) => React.createElement("li", { key: rung.performer_id, className: rung.disagrees ? `is-stash-${rung.disagrees}` : "" },
           React.createElement("span", { className: "curator-ladder-list-rank" }, `#${at + 1}`),
           React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
@@ -5781,7 +5783,13 @@
               else routerHistory.push({ pathname: routeLocation.pathname, search: placeHref(rung) });
             },
           }, "Climb"),
-          openRecord === rung.performer_id && React.createElement(MatchupRecordPanel, { kind: "performer", id: rung.performer_id, href: (id) => `/performers/${id}` })))),
+          takeIds.size > 0 && (takeIds.has(String(rung.performer_id)) ? React.createElement("button", {
+            type: "button", className: `btn btn-sm btn-outline-secondary${openTake === rung.performer_id ? " active" : ""}`, "aria-expanded": openTake === rung.performer_id,
+            onClick: () => setOpenTake(openTake === rung.performer_id ? null : rung.performer_id), title: `Curator's take on ${rung.name}`,
+          }, "Take") : React.createElement("span", null)),
+          openRecord === rung.performer_id && React.createElement(MatchupRecordPanel, { kind: "performer", id: rung.performer_id, href: (id) => `/performers/${id}` }),
+          openTake === rung.performer_id && React.createElement("div", { className: "curator-ladder-list-take" },
+            React.createElement(PerformerTake, { performerId: rung.performer_id }))))),
       rows.length > shown && React.createElement(Button, { size: "sm", variant: "link", onClick: () => setShown(shown + 150) }, `Show more (${rows.length - shown} left)`));
   }
 
@@ -10241,6 +10249,7 @@
           : picked.label),
         React.createElement("button", { type: "button", className: "btn btn-sm btn-secondary", onClick: onClose }, "Whole map")
       ),
+      picked.performerId && React.createElement(PerformerTake, { key: `take-${picked.performerId}`, performerId: picked.performerId }),
       React.createElement("p", { className: "curator-insight-hint" }, [
         `${ids.length} scene${ids.length === 1 ? "" : "s"} on the map`,
         known.length ? `${known.length} watched` : "none watched yet",
@@ -16607,6 +16616,7 @@
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
         { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes, and each lane's top picks get Curator's take on why the scene is good (hover the corner chip). Nothing is sent anywhere. Slow on a Raspberry Pi. Off by default." },
         { key: "sceneHookThreads", configKey: "scene_hook_threads", type: "NUMBER", label: "Scene hook threads", description: "CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written." },
+        { key: "performerTakes", configKey: "performer_takes", type: "BOOLEAN", label: "Performer takes", description: "With scene hooks on: Curator's take on performers, on their Stash page, the ladder and the performer map. A paragraph on where she's at her best, from her scenes in your library and your matchups, ending on one of hers you haven't played. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],
     },
@@ -19871,8 +19881,92 @@
       React.Fragment,
       null,
       React.createElement(CuratorEntityPanel, { type, id, label, details, error, scene }),
-      !error && React.createElement(CuratorEntityChat, { type, entity: type === "scene" ? scene : performer, details })
+      !error && React.createElement(CuratorEntityChat, { type, entity: type === "scene" ? scene : performer, details }),
+      type === "performer" && React.createElement(PerformerTakeHost, { performerId: id })
     );
+  }
+  // Curator's take on a performer (written by the local model in the
+  // background; see core/performertakes.go), with live numbers as chips.
+  // On her own page a missing take is asked for once; elsewhere it's only
+  // shown. Renders nothing while performer takes are off.
+  const performerTakeAsked = new Set();
+  function performerTakeChipList(data) {
+    const chips = [];
+    if (data.ladder_rank) chips.push(`#${data.ladder_rank} of ${data.ladder_size} on your ladder`);
+    if (Number.isFinite(data.scenes)) chips.push(`${data.scenes} scene${data.scenes === 1 ? "" : "s"} · ${data.plays || 0} play${data.plays === 1 ? "" : "s"}`);
+    return chips;
+  }
+  function performerTakeStatus(data) {
+    if (data.state === "written") return data.requested ? "Rewriting: the new take comes with the next writing run." : `Written ${rankingAgo(data.written_at_ms)}.`;
+    if (data.state === "empty" && !data.requested) return "No take passed Curator's checks last time.";
+    if (data.state === "requested" || data.requested) return "Curator is writing her take; it comes with the next writing run (a few minutes when the machine is free).";
+    return "No take yet: written for your ladder's top 50 and your favourites, or when you open her page.";
+  }
+  function PerformerTake({ performerId, page = false }) {
+    const [data, setData] = React.useState(null);
+    const [busy, setBusy] = React.useState(false);
+    const [tick, setTick] = React.useState(0);
+    React.useEffect(() => {
+      let active = true;
+      const id = String(performerId);
+      operation({ operation: "get_performer_take", performer_id: id }).then((result) => {
+        if (!active) return;
+        setData(result);
+        if (page && result?.enabled && result.state === "none" && !performerTakeAsked.has(id)) {
+          performerTakeAsked.add(id);
+          operation({ operation: "rewrite_performer_take", performer_id: id })
+            .then(() => active && setData((current) => current && { ...current, requested: true }), () => {});
+        }
+      }, () => active && setData(null));
+      return () => { active = false; };
+    }, [performerId, tick]);
+    // While a take is on its way, look again now and then.
+    const waiting = !!data?.enabled && (data.state === "requested" || !!data.requested);
+    React.useEffect(() => {
+      if (!waiting) return undefined;
+      const timer = setInterval(() => setTick((value) => value + 1), 90000);
+      return () => clearInterval(timer);
+    }, [waiting]);
+    if (!data?.enabled) return null;
+    const rewrite = () => {
+      setBusy(true);
+      operation({ operation: "rewrite_performer_take", performer_id: String(performerId) })
+        .then(() => setData((current) => ({ ...current, requested: true })), () => {})
+        .finally(() => setBusy(false));
+    };
+    const chips = performerTakeChipList(data);
+    const canRewrite = (data.state === "written" || data.state === "empty") && !data.requested;
+    return React.createElement("section", { className: `curator-performer-take${page ? " is-page" : ""}`, "aria-label": "Curator's take" },
+      React.createElement("header", null,
+        React.createElement("h4", null, "Curator's take"),
+        chips.map((chip) => React.createElement("span", { key: chip, className: "curator-performer-take-chip" }, chip))),
+      data.take && React.createElement("p", { className: "curator-performer-take-text" }, data.take),
+      data.take && data.suggest_scene_id && React.createElement(NavLink, { className: "curator-performer-take-play", to: `/scenes/${data.suggest_scene_id}` }, "Open the scene it suggests ›"),
+      React.createElement("footer", null,
+        React.createElement("small", null, performerTakeStatus(data)),
+        canRewrite && React.createElement("button", {
+          type: "button", className: "btn btn-link btn-sm", disabled: busy, onClick: rewrite,
+          title: "Ask for a fresh take at the next writing run",
+        }, "Rewrite")),
+      data.bio && React.createElement("details", { className: "curator-performer-take-bio" },
+        React.createElement("summary", null, "Plain bio"),
+        React.createElement("p", null, data.bio)));
+  }
+  // On her Stash page: a host at the end of the page head, so nothing
+  // native moves.
+  function PerformerTakeHost({ performerId }) {
+    const [host, setHost] = React.useState(null);
+    React.useEffect(() => {
+      const head = document.querySelector("#performer-page .performer-head");
+      if (!head) return undefined;
+      const container = document.createElement("div");
+      container.className = "curator-performer-take-host";
+      head.append(container);
+      setHost(container);
+      return () => container.remove();
+    }, [performerId]);
+    if (!host) return null;
+    return ReactDOM.createPortal(React.createElement(PerformerTake, { performerId, page: true }), host);
   }
   // Curator's comment on Stash's own scene and performer pages, in a host
   // of its own: beside the performer's name, or in a slot held under

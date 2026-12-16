@@ -300,10 +300,43 @@ func TestPerformerTakeCheckIsThrottled(t *testing.T) {
 		t.Fatal("checked a moment ago, yet due again")
 	}
 	if _, err := db.Exec(`INSERT INTO performer_take (performer_id, input_hash, facts, writer, written_at_ms, requested_at_ms)
-VALUES ('ana', '', '', '', 0, 5)`); err != nil {
+VALUES ('ana', '', '', '', 0, ?)`, nowMs()+1000); err != nil {
 		t.Fatal(err)
 	}
 	if due, _ := performerTakeCheckDue(db); !due {
 		t.Fatal("an asked-for take must not wait for the half hour")
+	}
+	// Once checked (say memory was short), the request waits like the rest.
+	if _, err := db.Exec(`UPDATE performer_take_check SET checked_at_ms = ?`, nowMs()+2000); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := performerTakeCheckDue(db); due {
+		t.Fatal("a request that was already checked skipped the throttle")
+	}
+}
+
+func TestPerformerTakeChipsAndAvailability(t *testing.T) {
+	db := performerTakeTestDB(t)
+	if _, err := db.Exec(`UPDATE source_scene SET play_count = 2 WHERE scene_id IN ('a', 'b')`); err != nil {
+		t.Fatal(err)
+	}
+	out := jvObj()
+	if err := performerTakeChips(db, "mia", jvObj(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if pythonInt(out.get("scenes")) != 6 || pythonInt(out.get("plays")) != 4 {
+		t.Errorf("chips: %d scenes, %d plays", pythonInt(out.get("scenes")), pythonInt(out.get("plays")))
+	}
+	// No model in this fixture, so no ladder: no place is claimed.
+	if out.get("ladder_rank").kind == jNum {
+		t.Error("a ladder place without a ladder")
+	}
+	if _, err := db.Exec(`INSERT INTO performer_take (performer_id, input_hash, take, facts, writer, written_at_ms)
+VALUES ('mia', 'h', 'A take.', '', 'w', 1), ('ana', 'h', NULL, '', 'w', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	on, ids, err := performerTakeAvailability(db)
+	if err != nil || !on || len(ids.arr) != 1 || ids.arr[0].asString() != "mia" {
+		t.Fatalf("availability on=%v ids=%d err=%v", on, len(ids.arr), err)
 	}
 }
