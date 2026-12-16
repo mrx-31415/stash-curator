@@ -16757,6 +16757,7 @@
         { className: "curator-record-main" },
         React.createElement("label", { className: "curator-record-title", htmlFor: inputId }, field.label),
         React.createElement("p", { className: "curator-record-meta" }, field.description),
+        field.key === "performerTakes" && value && React.createElement(PerformerTakeProgress),
         error && React.createElement("p", { className: "curator-record-meta curator-settings-field-error" }, error)
       ),
       control,
@@ -19896,11 +19897,77 @@
     if (Number.isFinite(data.scenes)) chips.push(`${data.scenes} scene${data.scenes === 1 ? "" : "s"} · ${data.plays || 0} play${data.plays === 1 ? "" : "s"}`);
     return chips;
   }
+  function performerTakeMinutes(seconds) {
+    const minutes = Math.round(seconds / 60);
+    return minutes <= 1 ? "about a minute" : `about ${minutes} minutes`;
+  }
+  // Where her take stands in the writer's queue (get_performer_take's queue).
+  function performerTakeQueueText(queue) {
+    const left = queue.seconds ? `, ${performerTakeMinutes(queue.seconds)} left` : "";
+    if (queue.state === "writing") return `Curator is writing her take now${left}.`;
+    if (queue.state === "batch") {
+      return `${queue.ahead ? `In this batch, after ${queue.ahead} other${queue.ahead === 1 ? "" : "s"}` : "First in this batch"}${left}.`;
+    }
+    if (queue.low_memory) return "In line. The writer is waiting for enough free memory.";
+    if (queue.batch_running) return "In line for the next batch, once the current one is done.";
+    return "In line for the next batch, which starts when the machine is free.";
+  }
   function performerTakeStatus(data) {
-    if (data.state === "written") return data.requested ? "Rewriting: the new take comes with the next writing run." : `Written ${rankingAgo(data.written_at_ms)}.`;
-    if (data.state === "empty" && !data.requested) return "No take passed Curator's checks last time.";
-    if (data.state === "requested" || data.requested) return "Curator is writing her take; it comes with the next writing run (a few minutes when the machine is free).";
+    const old = data.state === "written" ? `Written ${rankingAgo(data.written_at_ms)}.` : "";
+    if (data.queue) return `${performerTakeQueueText(data.queue)}${old && ` This one: ${old.charAt(0).toLowerCase()}${old.slice(1)}`}`;
+    if (old) return old;
+    if (data.state === "empty" && !data.requested) return "No usable take came out last time.";
+    if (data.state === "requested" || data.requested) return "Asked for: Curator writes her take in its next batch.";
     return "No take yet: written for your ladder's top 50 and your favourites, or when you open her page.";
+  }
+  // The same for all of them, under the setting (get_performer_take_progress).
+  function performerTakeProgressText(data, now = Date.now()) {
+    const ready = data.written + data.empty;
+    const counts = [`${ready} of ${data.total} up to date`];
+    if (data.older) counts.push(`${data.older} older one${data.older === 1 ? "" : "s"} to rewrite`);
+    if (data.empty) counts.push(`${data.empty} without a usable take`);
+    const at = data.next_look_at_ms > now
+      ? `at about ${new Date(data.next_look_at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "soon";
+    const batch = data.batch;
+    let status;
+    if (batch) {
+      const left = batch.seconds ? ` · ${performerTakeMinutes(batch.seconds)} left` : "";
+      const place = `${Math.min(batch.done + 1, batch.total)} of ${batch.total} in this batch`;
+      status = batch.stage === "model" ? `Getting the writing model ready for ${batch.total} performer${batch.total === 1 ? "" : "s"}…`
+        : batch.stage === "bios" ? `Writing ${batch.name}'s plain bio: ${place}, takes come after${left}`
+        : `Writing ${batch.name}'s take: ${place}${left}`;
+    } else if (data.low_memory) {
+      const gb = (bytes) => (bytes / 1e9).toFixed(1);
+      status = `Waiting for memory: ${gb(data.low_memory.free_bytes)} GB free, the model needs ${gb(data.low_memory.needed_bytes)} GB. Looks again ${at}.`;
+    } else if (ready < data.total || data.requested) {
+      status = `Next batch ${at}.`;
+    } else {
+      status = "All written.";
+    }
+    return { counts: counts.join(" · "), status, share: data.total ? ready / data.total : 0, ready };
+  }
+  function PerformerTakeProgress() {
+    const [data, setData] = React.useState(null);
+    const [tick, setTick] = React.useState(0);
+    React.useEffect(() => {
+      let active = true;
+      let timer = null;
+      const again = (ms) => { if (active) timer = setTimeout(() => setTick((value) => value + 1), ms); };
+      operation({ operation: "get_performer_take_progress" }).then((result) => {
+        if (!active) return;
+        setData(result);
+        again(result?.batch ? 15000 : 60000);
+      }, () => again(60000));
+      return () => { active = false; clearTimeout(timer); };
+    }, [tick]);
+    if (!data) return null;
+    if (!data.enabled) return React.createElement("p", { className: "curator-record-meta" }, "Turn on Scene hooks as well: takes are written by the same background job.");
+    const text = performerTakeProgressText(data);
+    return React.createElement("div", { className: "curator-performer-take-progress" },
+      React.createElement("div", { className: "curator-performer-take-progress-bar", role: "progressbar", "aria-label": "Performer takes up to date", "aria-valuemin": 0, "aria-valuemax": data.total, "aria-valuenow": text.ready },
+        React.createElement("span", { style: { width: `${(text.share * 100).toFixed(1)}%` } })),
+      React.createElement("strong", null, text.counts),
+      React.createElement("small", { className: data.batch ? "is-live" : "" }, text.status));
   }
   function PerformerTake({ performerId, page = false }) {
     const [data, setData] = React.useState(null);
@@ -19915,27 +19982,28 @@
         if (page && result?.enabled && result.state === "none" && !performerTakeAsked.has(id)) {
           performerTakeAsked.add(id);
           operation({ operation: "rewrite_performer_take", performer_id: id })
-            .then(() => active && setData((current) => current && { ...current, requested: true }), () => {});
+            .then(() => active && setTick((value) => value + 1), () => {});
         }
       }, () => active && setData(null));
       return () => { active = false; };
     }, [performerId, tick]);
     // While a take is on its way, look again now and then.
-    const waiting = !!data?.enabled && (data.state === "requested" || !!data.requested);
+    const inBatch = data?.queue?.state === "writing" || data?.queue?.state === "batch";
+    const waiting = !!data?.enabled && (data.state === "requested" || !!data.requested || inBatch);
     React.useEffect(() => {
       if (!waiting) return undefined;
-      const timer = setInterval(() => setTick((value) => value + 1), 90000);
+      const timer = setInterval(() => setTick((value) => value + 1), inBatch ? 20000 : 60000);
       return () => clearInterval(timer);
-    }, [waiting]);
+    }, [waiting, inBatch]);
     if (!data?.enabled) return null;
     const rewrite = () => {
       setBusy(true);
       operation({ operation: "rewrite_performer_take", performer_id: String(performerId) })
-        .then(() => setData((current) => ({ ...current, requested: true })), () => {})
+        .then(() => setTick((value) => value + 1), () => {})
         .finally(() => setBusy(false));
     };
     const chips = performerTakeChipList(data);
-    const canRewrite = (data.state === "written" || data.state === "empty") && !data.requested;
+    const canRewrite = (data.state === "written" || data.state === "empty") && !data.requested && !inBatch;
     return React.createElement("section", { className: `curator-performer-take${page ? " is-page" : ""}`, "aria-label": "Curator's take" },
       React.createElement("header", null,
         React.createElement("h4", null, "Curator's take"),
@@ -19943,7 +20011,7 @@
       data.take && React.createElement("p", { className: "curator-performer-take-text" }, data.take),
       data.take && data.suggest_scene_id && React.createElement(NavLink, { className: "curator-performer-take-play", to: `/scenes/${data.suggest_scene_id}` }, "Open the scene it suggests ›"),
       React.createElement("footer", null,
-        React.createElement("small", null, performerTakeStatus(data)),
+        React.createElement("small", { className: inBatch ? "is-live" : "" }, performerTakeStatus(data)),
         canRewrite && React.createElement("button", {
           type: "button", className: "btn btn-link btn-sm", disabled: busy, onClick: rewrite,
           title: "Ask for a fresh take at the next writing run",

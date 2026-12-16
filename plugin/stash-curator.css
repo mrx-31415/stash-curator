@@ -10808,5 +10808,25 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-performer-take > footer .btn-link { padding: 0; }
 .curator-performer-take-bio summary { cursor: pointer; font-size: 0.85rem; opacity: 0.8; }
 .curator-performer-take-bio p { font-size: 0.9rem; margin: 0.35rem 0 0; opacity: 0.85; }
+.curator-performer-take-progress { display: grid; gap: 0.2rem; margin-top: 0.5rem; max-width: 32rem; }
+.curator-performer-take-progress-bar { background: var(--curator-border); border-radius: 999px; height: 0.4rem; overflow: hidden; }
+.curator-performer-take-progress-bar > span { background: var(--curator-accent-secondary); display: block; height: 100%; transition: width 0.4s ease; }
+.curator-performer-take-progress strong { font-size: 0.85rem; font-weight: 600; }
+.curator-performer-take-progress small { opacity: 0.8; }
+.curator-performer-take-progress small.is-live::before, .curator-performer-take > footer small.is-live::before {
+  animation: curator-performer-take-live 1.6s ease-in-out infinite;
+  background: var(--curator-accent-secondary);
+  border-radius: 50%;
+  content: "";
+  display: inline-block;
+  height: 0.5rem;
+  margin-right: 0.4rem;
+  width: 0.5rem;
+}
+@keyframes curator-performer-take-live { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) {
+  .curator-performer-take-progress small.is-live::before, .curator-performer-take > footer small.is-live::before { animation: none; }
+  .curator-performer-take-progress-bar > span { transition: none; }
+}
 .curator-ladder-list-take { grid-column: 1 / -1; min-width: 0; }
 .curator-ladder-list-take .curator-performer-take { margin: 0.2rem 0 0.4rem; }

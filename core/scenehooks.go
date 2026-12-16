@@ -265,6 +265,7 @@ OR (state='failed' AND started_at_ms>?) OR started_at_ms>?)`,
 				return
 			}
 			if ok, free := performerTakeMemoryOK(); !ok {
+				notePerformerTakeRun(db, "memory", nil, 0, free, 0)
 				infoLog(fmt.Sprintf("Performer takes wait: %.1f GB free, the model needs %.1f GB (next look in 30 minutes)", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
 				return
 			}
@@ -431,6 +432,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	writer.stop()
 	if ok, free := performerTakeMemoryOK(); !ok {
 		infoLog(fmt.Sprintf("Skipped performer takes: %.1f GB free, the model needs %.1f GB", float64(free)/1e9, float64(performerTakeMinFree)/1e9))
+		notePerformerTakeRun(db, "memory", nil, 0, free, 0)
 		result.set("performer_takes_skipped", jvStr("low_memory"))
 		return result, nil
 	}
@@ -438,6 +440,7 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	for k, src := range performerTodo {
 		ids[k] = src.id
 	}
+	notePerformerTakeRun(db, "model", ids, 0, 0, 0)
 	careers := performerCareers(base, headers, ids)
 	for k := range performerTodo {
 		performerTodo[k].career = careers[performerTodo[k].id]
@@ -679,9 +682,19 @@ func (s *llamaServer) chat(messages []map[string]string, seed int64) (string, er
 }
 
 func (s *llamaServer) chatWith(messages []map[string]string, seed int64, maxTokens int) (string, error) {
-	body, _ := json.Marshal(map[string]any{
+	return s.chatBiased(messages, seed, maxTokens, nil)
+}
+
+// chatBiased is chatWith with words made more or less likely: pairs of text
+// and a weight added to its tokens' scores.
+func (s *llamaServer) chatBiased(messages []map[string]string, seed int64, maxTokens int, bias [][2]any) (string, error) {
+	request := map[string]any{
 		"messages": messages, "temperature": 0.8, "top_p": 0.9, "max_tokens": maxTokens, "seed": seed,
-	})
+	}
+	if len(bias) > 0 {
+		request["logit_bias"] = bias
+	}
+	body, _ := json.Marshal(request)
 	timeout := s.timeout
 	if timeout == 0 {
 		timeout = 3 * time.Minute

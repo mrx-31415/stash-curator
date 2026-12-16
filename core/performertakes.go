@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Curator's take on a performer: a paragraph in Curator's voice on where
@@ -20,7 +21,7 @@ import (
 // written by Qwen3 4B (a bigger model than the hooks' Llama 3.2 3B: these
 // read many facts at once) after the hooks and scene takes, in the same job.
 const (
-	performerTakeWriter = "qwen3-4b-2507-q4km/performer-v2"
+	performerTakeWriter = "qwen3-4b-2507-q4km/performer-v3"
 	// performerTakeContext: tokens of context; the facts run to ~1,500.
 	performerTakeContext = 4096
 	// performerTakeLadder: the ladder's top performers get a take unasked.
@@ -58,15 +59,67 @@ func init() {
 	}
 }
 
-const performerTakeVoice = `You are Curator, talking to the user ("you") as a friend who knows their adult video library inside out, giving your honest take on one performer. Talk like a person over a beer: plain words, specific details, an opinion you'd stand behind. Say what she's best at and which scene shows it: praise something she does there (the setup, the job, how she treats the other person). You may mention how she does in your matchups (where you pick which of two performers you prefer). If a never-played scene is given, end by suggesting it with a reason to try it. Use only the facts given; skip any that don't help the point. One paragraph, 4-6 sentences, plain text. Quotation marks are only for scene titles, copied exactly from the facts: no quoted dialogue, thoughts or nicknames. Frank is fine; don't describe sex acts in detail. Everyone is an adult; don't mention ages.
+const performerTakeVoice = `You are Curator, talking to the user ("you") as a friend who knows their adult video library inside out, giving your honest take on one performer. Talk like a person over a beer: plain words, short sentences, an opinion you'd stand behind. Start with what she's best at, then show it with what happens in one or two of her scenes. You may mention how she does in your matchups (where you pick which of two performers you prefer). Use only the facts given; skip any that don't help the point. One paragraph, 4-6 sentences, plain text. Quotation marks are only for scene titles, copied exactly from the facts. Frank is fine; don't describe sex acts in detail. Everyone is an adult; don't mention ages.`
 
-Three examples of the voice, each for a different made-up performer. Copy the tone, not the words or the shape:
+// performerTakeBias makes the model's stock praise less likely while it picks
+// words, which costs no extra tries. Naming the words in the prompt only
+// makes it use them more.
+var performerTakeBias = func() [][2]any {
+	var bias [][2]any
+	for weight, words := range map[float64][]string{
+		-4: {" presence", " grounded", " effortless", " magnetic", " commanding", "—", " —"},
+		-3: {" confidence", " confident", " quiet", " quietly", " energy", " rare", " –", " vibe", " spark", " raw", " intensity", " edge"},
+	} {
+		for _, word := range words {
+			bias = append(bias, [2]any{word, weight})
+		}
+	}
+	return bias
+}()
 
-"Mara Vale is at her best when the joke comes first. In "Overtime" she spends half the scene fighting a jammed printer and the payoff is better for it. You usually pick her in your matchups, mostly against tall brunettes, so the red hair and the pencil skirts clearly work on you."
+// performerTakeExamples: facts and a take for made-up performers, given to
+// the model as earlier turns. A small model copies how these read far better
+// than it follows rules about style.
+var performerTakeExamples = [][2]string{
+	{`Performer: Mara Vale
+- Look: Red hair, green eyes, 178 cm, natural breasts
+- Some of her scenes in your library (premise; co-stars; how often you played it):
+  - "Overtime" (Office Hours): The printer jams the night before a deadline and she refuses to call IT. | with: Kaia Rose | one you replay (3+ plays)
+  - "Do Not Disturb" (Late Shift): A hotel manager insists on checking every pillow herself. | with: - | you played it once or twice
+- Her scenes lean on: Office, Boss, Hotel
+- In your library: 41 scenes dated 2015-2024; you've played a fair share of them
+- Women she shares the most scenes with: Kaia Rose (6 scenes)
+- One of hers you never played (the only scene you may suggest): "Night Audit": She finds a gap in the hotel's books and makes the new clerk stay until it's explained.
+- Your matchups with her: you usually pick her
 
-"Jo Lin doesn't do slow. Her gym scenes for Sweatbox are the ones you replay, and they're basically a workout that forgot to stop. Nobody she's shared a scene with keeps up with her, Dana Cruz included. "Cooldown" is still unplayed and it's her at full speed: start there."
+Write your take on her. If you bring up your matchups, keep to this: you usually pick her. End with one sentence that names "Night Audit", says you never played it, and gives a reason to try it.`,
+		`Mara Vale is funniest when she's losing an argument. In "Overtime" it's with a printer: the deadline is tomorrow, she won't call IT, and half the fun is watching her run out of patience. Give her a name badge and a rule to enforce and she's off, like the hotel manager who has to check every pillow herself. You usually pick her in your matchups, and I'd credit the comedy before the red hair. You never played "Night Audit", where she keeps the new clerk late over a gap in the books, and nobody in your library is better at being unreasonable about paperwork.`},
+	{`Performer: Jo Lin
+- Look: Black hair, brown eyes, 160 cm
+- Tattoos: Koi on right thigh
+- You marked her a favourite in Stash
+- Some of her scenes in your library (premise; co-stars; how often you played it):
+  - "Leg Day" (Sweatbox): Her trainer says one more set and she takes it as a dare. | with: Dana Cruz | one you replay (3+ plays)
+  - "Lost Bet" (Sweatbox): She loses at arm wrestling and demands a rematch on the spot. | with: - | one you replay (3+ plays)
+- Her scenes lean on: Gym, Yoga, Outdoor
+- In your library: 12 scenes dated 2019-2023; you've played most of them
+- One of hers you never played (the only scene you may suggest): "Cooldown": A massage after the race turns into a second race.
+- Your matchups with her: you almost always pick her, though she has lost a few
 
-"Ivy Marsh plays the neighbour better than anyone in your library: the borrowed sugar, the long chat over the fence, the slow realisation. She's natural, petite and freckled, and in your matchups it's about even, which feels low for someone this good."`
+Write your take on her. If you bring up your matchups, keep to this: you almost always pick her, though she has lost a few. End with one sentence that names "Cooldown", says you never played it, and gives a reason to try it.`,
+		`Jo Lin can't let anything go, and that's the whole appeal. Tell her one more set, like the trainer does in "Leg Day", and she hears a dare. She loses an arm wrestle in "Lost Bet" and wants the rematch before she's even sat back down. Most performers do a gym scene in gym clothes; she does it like there's a medal. She's lost you a matchup or two, though I couldn't tell you how. "Cooldown" is the one you never played: it starts as a massage after a race, and of course she turns that into a race as well.`},
+	{`Performer: Ivy Marsh
+- Look: Blonde hair, blue eyes, 165 cm, enhanced breasts
+- Some of her scenes in your library (premise; co-stars; how often you played it):
+  - "Sugar" (Cul-de-Sac): The neighbour comes over to borrow sugar for the third time this week. | with: - | you played it once or twice
+  - "Open House" (Cul-de-Sac): An estate agent shows a couple a house she clearly can't sell. | with: Mara Vale | never played
+- Her scenes lean on: Neighbor, Housewife, Cheating
+- In your library: 63 scenes dated 2011-2022; you've played a few of them
+- Your matchups with her: it's about even
+
+Write your take on her. If you bring up your matchups, keep to this: it's about even. Don't suggest a scene to watch.`,
+		`Ivy Marsh is a terrible liar, and she's at her best when the story needs one. She's on her third cup of borrowed sugar this week in "Sugar" and still acts like it's about the baking. Neighbours, housewives, an estate agent with a house she can't sell: it's always someone with a flimsy excuse, and she never bothers to make it a better one. Your matchups have her about even, which sounds right if you only know the few you've played. With 63 scenes sitting there, you've barely met her.`},
+}
 
 const performerBioVoice = `Write a neutral performer bio for a media library's performer page: 3 sentences, third person, factual, no praise or opinion. Use only the facts given.
 
@@ -101,16 +154,14 @@ type performerTakeSource struct {
 
 // performerTakeLibrary holds what every performer's facts read, loaded once.
 type performerTakeLibrary struct {
-	performers  map[string]performerTakeRow
-	look        map[string]string // performer_id -> performer-map group name
-	plays       map[string]int64  // scene_id -> counted plays
-	tagShare    map[string]float64
-	tagName     map[string]string
-	kinds       map[string]tagKindResult
-	studioName  map[string]string
-	sceneCount  int
-	nameList    []string // every performer name, for the invented-name check
-	performerOf map[string]string
+	performers map[string]performerTakeRow
+	plays      map[string]int64 // scene_id -> counted plays
+	tagShare   map[string]float64
+	tagName    map[string]string
+	kinds      map[string]tagKindResult
+	studioName map[string]string
+	sceneCount int
+	nameList   []string // every performer name, for the invented-name check
 }
 
 type performerTakeRow struct {
@@ -127,9 +178,8 @@ type performerTakeScene struct {
 
 func loadPerformerTakeLibrary(db dbx) (*performerTakeLibrary, error) {
 	lib := &performerTakeLibrary{
-		performers: map[string]performerTakeRow{}, look: map[string]string{}, plays: map[string]int64{},
+		performers: map[string]performerTakeRow{}, plays: map[string]int64{},
 		tagShare: map[string]float64{}, tagName: map[string]string{}, studioName: map[string]string{},
-		performerOf: map[string]string{},
 	}
 	rows, err := db.Query(`SELECT performer_id, coalesce(name, ''), coalesce(gender, ''), coalesce(hair_color, ''),
 coalesce(eye_color, ''), coalesce(measurements, ''), coalesce(augmentation, ''), coalesce(tattoos, ''),
@@ -149,15 +199,10 @@ coalesce(height_cm, 0), coalesce(favorite, 0) FROM source_performer`)
 		lib.performers[id] = r
 		if len(r.name) >= 5 {
 			lib.nameList = append(lib.nameList, r.name)
-			lib.performerOf[r.name] = id
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := scanPairs(db, `SELECT p.performer_id, g.name FROM performer_map_performer p
-JOIN performer_map_group g ON g.group_id = p.group_id`, func(id, name string) { lib.look[id] = name }); err != nil {
 		return nil, err
 	}
 	if err := scanPairs(db, `SELECT studio_id, coalesce(name, '') FROM source_studio`, func(id, name string) { lib.studioName[id] = name }); err != nil {
@@ -294,7 +339,7 @@ func performerScenePremise(db dbx, sceneID, details string) string {
 	}
 	text := strings.Join(clean, " ")
 	if text == "" {
-		return "(no clean description)"
+		return ""
 	}
 	if len(text) <= 220 {
 		return text
@@ -326,7 +371,6 @@ func performerTakeFacts(db dbx, lib *performerTakeLibrary, id string) (performer
 		strings.TrimSpace(row.hair) + map[bool]string{true: " hair", false: ""}[row.hair != ""],
 		strings.ToLower(strings.TrimSpace(row.eyes)) + map[bool]string{true: " eyes", false: ""}[row.eyes != ""],
 		map[bool]string{true: fmt.Sprintf("%d cm", row.height), false: ""}[row.height > 0],
-		row.measurements,
 		map[bool]string{true: enhanced + " breasts", false: ""}[enhanced != ""],
 	} {
 		if strings.TrimSpace(part) != "" {
@@ -334,12 +378,8 @@ func performerTakeFacts(db dbx, lib *performerTakeLibrary, id string) (performer
 		}
 	}
 	look := strings.Join(lookParts, ", ")
-	if group := lib.look[id]; group != "" {
-		add(fmt.Sprintf("Look: %s; performer-map group: %s", look, group), true)
-	} else if look != "" {
-		add("Look: "+look, true)
-	}
 	if look != "" {
+		add("Look: "+look, true)
 		bio = append(bio, "Look: "+look)
 	}
 	var tattoos []string
@@ -417,14 +457,6 @@ ORDER BY b.scene_id, b.performer_id`, id)
 	if err := castRows.Err(); err != nil {
 		return src, err
 	}
-	who := func(other string) string {
-		name := lib.performers[other].name
-		if group := lib.look[other]; group != "" {
-			return fmt.Sprintf("%s (%s)", name, group)
-		}
-		return name
-	}
-
 	// What her scenes lean on, against the whole library: themes and clothing.
 	tagCount := map[string]int{}
 	tagRows, err := db.Query(`SELECT st.tag_id, count(*) FROM scene_tag st JOIN scene_performer sp ON sp.scene_id = st.scene_id
@@ -477,29 +509,36 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		if k == 0 {
 			topTag = l.tag
 		}
-		liftText = append(liftText, fmt.Sprintf("%s (%.1fx)", lib.tagName[l.tag], l.lift))
+		if lib.kinds[l.tag].kind == tagKindTheme {
+			liftText = append(liftText, lib.tagName[l.tag])
+		}
 		liftNames = append(liftNames, lib.tagName[l.tag])
 	}
 
 	// One scene of hers never played, preferring her most typical theme.
 	var best *performerTakeScene
+	bestPremise := ""
 	for k := range scenes {
 		s := &scenes[k]
 		if s.plays > 0 || len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" || sceneHookMinor.MatchString(s.title) {
 			continue
 		}
+		premise := performerScenePremise(db, s.id, s.details)
+		if premise == "" {
+			continue
+		}
 		if best == nil {
-			best = s
+			best, bestPremise = s, premise
 		}
 		if topTag != "" && sceneHasTag(db, s.id, topTag) {
-			best = s
+			best, bestPremise = s, premise
 			break
 		}
 	}
 	suggestLine := ""
 	if best != nil {
 		src.suggestID, src.suggestTitle = best.id, best.title
-		suggestLine = fmt.Sprintf(`One of hers you never played (the only scene you may suggest): "%s": %s`, best.title, performerScenePremise(db, best.id, best.details))
+		suggestLine = fmt.Sprintf(`One of hers you never played (the only scene you may suggest): "%s": %s`, best.title, bestPremise)
 	}
 
 	// Her scenes, as premises: the most played first, then a fixed sample.
@@ -512,10 +551,14 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		if len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" || s.id == src.suggestID || sceneHookMinor.MatchString(s.title+" "+s.studio) {
 			continue
 		}
+		premise := performerScenePremise(db, s.id, s.details)
+		if premise == "" {
+			continue
+		}
 		var with []string
 		for _, other := range cast[s.id] {
 			if len(with) < 3 && lib.performers[other].name != "" {
-				with = append(with, who(other))
+				with = append(with, lib.performers[other].name)
 			}
 		}
 		withText := "-"
@@ -527,7 +570,7 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 			studio = "unknown studio"
 		}
 		sceneLines = append(sceneLines, fmt.Sprintf(`  - "%s" (%s): %s | with: %s | %s`,
-			s.title, studio, performerScenePremise(db, s.id, s.details), withText, performerPlaysWords(s.plays)))
+			s.title, studio, premise, withText, performerPlaysWords(s.plays)))
 		if s.plays > 0 {
 			src.played = append(src.played, s.title)
 		}
@@ -540,7 +583,7 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		}
 	}
 	if len(liftText) > 0 {
-		add("Her scenes lean on (against your whole library): "+strings.Join(liftText, ", "), false)
+		add("Her scenes lean on: "+strings.Join(liftText, ", "), false)
 		stable = append(stable, "lean:"+strings.Join(sortedCopy(liftNames), ","))
 		bio = append(bio, "Common themes and outfits in her scenes: "+strings.Join(liftNames, ", "))
 	}
@@ -587,7 +630,7 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 	if len(partners) > 0 && partners[0].n >= 2 {
 		var parts, names []string
 		for _, p := range partners {
-			parts = append(parts, fmt.Sprintf("%s (%d scenes; %s)", lib.performers[p.id].name, p.n, map[bool]string{true: lib.look[p.id], false: "look unknown"}[lib.look[p.id] != ""]))
+			parts = append(parts, fmt.Sprintf("%s (%d scenes)", lib.performers[p.id].name, p.n))
 			names = append(names, lib.performers[p.id].name)
 		}
 		add("Women she shares the most scenes with: "+strings.Join(parts, "; "), false)
@@ -607,12 +650,6 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 	if len(won)+len(lost) >= 3 {
 		words := performerMatchupWords(len(won), len(lost))
 		add("Your matchups with her: "+words, true)
-		if len(won) > 0 {
-			add(fmt.Sprintf("  You preferred her over: %s; their looks: %s", strings.Join(firstN(won, 6), ", "), lookWords(lib, won)), false)
-		}
-		if len(lost) > 0 {
-			add(fmt.Sprintf("  You preferred these over her: %s; their looks: %s", strings.Join(firstN(lost, 6), ", "), lookWords(lib, lost)), false)
-		}
 		src.record = words
 	}
 
@@ -698,32 +735,6 @@ ORDER BY occurred_at_ms DESC, matchup_id DESC`, id, id)
 		}
 	}
 	return won, lost, rows.Err()
-}
-
-// lookWords: the commonest performer-map words among these performers.
-func lookWords(lib *performerTakeLibrary, names []string) string {
-	count := map[string]int{}
-	for _, name := range names {
-		for _, word := range strings.Split(lib.look[lib.performerOf[name]], " · ") {
-			if word = strings.TrimSpace(word); word != "" {
-				count[word]++
-			}
-		}
-	}
-	var words []string
-	for word := range count {
-		words = append(words, word)
-	}
-	sort.Slice(words, func(a, b int) bool {
-		if count[words[a]] != count[words[b]] {
-			return count[words[a]] > count[words[b]]
-		}
-		return words[a] < words[b]
-	})
-	if len(words) == 0 {
-		return "unknown"
-	}
-	return strings.Join(firstN(words, 4), ", ")
 }
 
 // performerTakeClean returns the take in text, or "" when there's nothing to
@@ -888,17 +899,24 @@ func performerTakeAsk(src performerTakeSource) string {
 	return ask + ` End with one sentence that names "` + src.suggestTitle + `", says you never played it, and gives a reason to try it.`
 }
 
-func (s *llamaServer) performerTake(src performerTakeSource, lib *performerTakeLibrary) (take, suggest string, err error) {
+func performerTakeMessages(src performerTakeSource) []map[string]string {
 	facts := src.facts
 	if src.career != "" {
 		facts = "- Career: " + src.career + "\n" + facts
 	}
-	messages := []map[string]string{
-		{"role": "system", "content": performerTakeVoice},
-		{"role": "user", "content": "Performer: " + src.name + "\n" + facts + "\n\n" + performerTakeAsk(src)},
+	messages := []map[string]string{{"role": "system", "content": performerTakeVoice}}
+	for _, example := range performerTakeExamples {
+		messages = append(messages, map[string]string{"role": "user", "content": example[0]},
+			map[string]string{"role": "assistant", "content": example[1]})
 	}
+	messages = append(messages, map[string]string{"role": "user", "content": "Performer: " + src.name + "\n" + facts + "\n\n" + performerTakeAsk(src)})
+	return messages
+}
+
+func (s *llamaServer) performerTake(src performerTakeSource, lib *performerTakeLibrary) (take, suggest string, err error) {
+	messages := performerTakeMessages(src)
 	for try := 0; try < performerTakeTries; try++ {
-		text, err := s.chatWith(messages, int64(try+1)*7919+int64(len(src.id)), performerTakeTokens)
+		text, err := s.chatBiased(messages, int64(try+1)*7919+int64(len(src.id)), performerTakeTokens, performerTakeBias)
 		if err != nil {
 			return "", "", err
 		}
@@ -1092,14 +1110,31 @@ func performerCareers(base string, headers map[string]string, ids []string) map[
 	return out
 }
 
-// writePerformerTakes writes takes and bios with a running server.
-func writePerformerTakes(db dbx, writer *llamaServer, todo []performerTakeSource, lib *performerTakeLibrary, progress func(k, n int)) (written, none int, err error) {
+// writePerformerTakes writes takes and bios with a running server. The bios
+// come first: the server keeps the last prompt's beginning, so takes written
+// back to back read the voice and examples once.
+func writePerformerTakes(db dbx, writer *llamaServer, todo []performerTakeSource, lib *performerTakeLibrary, progress func(done, n int)) (written, none int, err error) {
+	ids := make([]string, len(todo))
 	for k, src := range todo {
-		take, suggest, err := writer.performerTake(src, lib)
-		if err != nil {
+		ids[k] = src.id
+	}
+	bios := make([]string, len(todo))
+	started := time.Now()
+	for k, src := range todo {
+		notePerformerTakeRun(db, "bios", ids, k, 0, 0)
+		if bios[k], err = writer.performerBio(src); err != nil {
 			return written, none, fmt.Errorf("performer %s: %w", src.id, err)
 		}
-		bio, err := writer.performerBio(src)
+	}
+	bioPace := performerTakePace(started, len(todo))
+	started = time.Now()
+	for k, src := range todo {
+		pace := 0.0
+		if k > 0 {
+			pace = bioPace + performerTakePace(started, k)
+		}
+		notePerformerTakeRun(db, "takes", ids, k, 0, pace)
+		take, suggest, err := writer.performerTake(src, lib)
 		if err != nil {
 			return written, none, fmt.Errorf("performer %s: %w", src.id, err)
 		}
@@ -1108,10 +1143,13 @@ func writePerformerTakes(db dbx, writer *llamaServer, todo []performerTakeSource
 		} else {
 			written++
 		}
-		if err := storePerformerTake(db, src, take, suggest, bio); err != nil {
+		if err := storePerformerTake(db, src, take, suggest, bios[k]); err != nil {
 			return written, none, err
 		}
 		progress(k+1, len(todo))
+	}
+	if len(todo) > 0 {
+		notePerformerTakeRun(db, "done", ids, len(ids), 0, bioPace+performerTakePace(started, len(todo)))
 	}
 	return written, none, nil
 }
@@ -1182,11 +1220,21 @@ func opGetPerformerTake(pluginDir string, payload jVal) (jVal, error) {
 		err = db.QueryRow(`SELECT take, bio, suggest_scene_id, suggest_sentence, writer, written_at_ms, requested_at_ms
 FROM performer_take WHERE performer_id = ?`, id).Scan(&take, &bio, &suggestID, &suggestSentence, &writer, &writtenAt, &requestedAt)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return jvNull(), err
+		}
+		if enabled {
+			run, err := loadPerformerTakeRun(db)
+			if err != nil {
+				return jvNull(), err
+			}
+			if queue := performerTakeQueue(run, id, requestedAt.Valid); queue.kind != jNull {
+				out.set("queue", queue)
+			}
+		}
+		if err != nil { // no row
 			out.set("state", jvStr(map[bool]string{true: "none", false: "off"}[enabled]))
 			return out, nil
-		case err != nil:
-			return jvNull(), err
 		}
 		state := "written"
 		if writtenAt == 0 {

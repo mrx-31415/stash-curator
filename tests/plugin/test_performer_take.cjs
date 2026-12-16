@@ -8,7 +8,7 @@ const context = { Number, Date, Math };
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf("  function rankingAgo("), source.indexOf("  function rankingWhen(")), context);
 vm.runInContext(source.slice(source.indexOf("  function performerTakeChipList("), source.indexOf("  function PerformerTake(")), context);
-const { performerTakeChipList, performerTakeStatus } = context;
+const { performerTakeChipList, performerTakeStatus, performerTakeProgressText } = context;
 
 // Live chips: ladder place only once she's on it; scenes and plays always.
 assert.deepEqual([...performerTakeChipList({ ladder_rank: 3, ladder_size: 40, scenes: 12, plays: 1 })], ["#3 of 40 on your ladder", "12 scenes · 1 play"]);
@@ -17,12 +17,26 @@ assert.deepEqual([...performerTakeChipList({ scenes: 1, plays: 0 })], ["1 scene 
 // Status: what the user can expect next, for each state.
 const day = 86400000;
 assert.equal(performerTakeStatus({ state: "written", written_at_ms: Date.now() - 3 * day }), "Written 3 days ago.");
-assert.match(performerTakeStatus({ state: "written", written_at_ms: Date.now(), requested: true }), /^Rewriting/);
-assert.match(performerTakeStatus({ state: "requested" }), /writing her take/);
-assert.match(performerTakeStatus({ state: "none", requested: true }), /writing her take/);
-assert.match(performerTakeStatus({ state: "empty" }), /checks/);
-assert.match(performerTakeStatus({ state: "empty", requested: true }), /writing her take/);
+assert.match(performerTakeStatus({ state: "requested", requested: true }), /next batch/);
+assert.match(performerTakeStatus({ state: "empty" }), /No usable take/);
 assert.match(performerTakeStatus({ state: "none" }), /top 50/);
+// With a place in the queue, it says where and how long.
+assert.equal(performerTakeStatus({ state: "requested", queue: { state: "writing", ahead: 0, seconds: 50 } }), "Curator is writing her take now, about a minute left.");
+assert.equal(performerTakeStatus({ state: "requested", queue: { state: "batch", ahead: 3, seconds: 360 } }), "In this batch, after 3 others, about 6 minutes left.");
+assert.equal(performerTakeStatus({ state: "written", written_at_ms: Date.now() - 3 * day, queue: { state: "batch", ahead: 0 } }), "First in this batch. This one: written 3 days ago.");
+assert.match(performerTakeStatus({ state: "requested", queue: { state: "waiting", low_memory: true } }), /free memory/);
+assert.match(performerTakeStatus({ state: "requested", queue: { state: "waiting", batch_running: true } }), /once the current one is done/);
+
+// The overview under the setting.
+const overview = (data) => ({ ...performerTakeProgressText({ total: 63, written: 30, older: 0, empty: 0, requested: 0, ...data }) });
+assert.equal(overview({ older: 20, empty: 2 }).counts, "32 of 63 up to date · 20 older ones to rewrite · 2 without a usable take");
+assert.equal(overview({ batch: { stage: "takes", name: "Mia Rae", done: 3, total: 10, seconds: 720 } }).status, "Writing Mia Rae's take: 4 of 10 in this batch · about 12 minutes left");
+assert.match(overview({ batch: { stage: "bios", name: "Mia Rae", done: 0, total: 10 } }).status, /plain bio: 1 of 10 in this batch, takes come after$/);
+assert.match(overview({ batch: { stage: "model", done: 0, total: 1 } }).status, /ready for 1 performer…/);
+assert.match(overview({ low_memory: { free_bytes: 2.1e9, needed_bytes: 3.5e9 } }).status, /2\.1 GB free, the model needs 3\.5 GB\. Looks again soon/);
+assert.match(overview({ next_look_at_ms: Date.now() + 600000 }).status, /^Next batch at about /);
+assert.equal(overview({ written: 63 }).status, "All written.");
+assert.equal(overview({ total: 0, written: 0 }).share, 0);
 
 // Her page asks for a missing take once per session; other surfaces only show.
 const component = source.slice(source.indexOf("  function PerformerTake("), source.indexOf("  function PerformerTakeHost("));

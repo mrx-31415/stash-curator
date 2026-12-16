@@ -41,7 +41,7 @@ func TestOpenReadonlyPragmasApplied(t *testing.T) {
 		`SELECT max(version) FROM schema_migration`).Scan(&latest); err != nil {
 		t.Fatal(err)
 	}
-	if latest != 66 {
+	if latest != 67 {
 		t.Fatalf("latest migration=%d, want 66", latest)
 	}
 }

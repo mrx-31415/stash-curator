@@ -82,16 +82,15 @@ func TestPerformerTakeFactsDescribeHerAndTheUser(t *testing.T) {
 	}
 	src, _ := performerTakeTestSource(t, db)
 	for _, want := range []string{
-		"Look: Red hair, green eyes, 170 cm, 34C-25-36, natural breasts",
+		"Look: Red hair, green eyes, 170 cm, natural breasts",
 		"Tattoos: Wrist, Star; Back, Script", // the first two only
 		"You marked her a favourite in Stash",
 		`"Room Nine" (Front Desk): She runs the front desk`,
 		"with: Ana Vale | one you replay (3+ plays)",
 		"you've played a few of them",
-		"Women she shares the most scenes with: Ana Vale (2 scenes; look unknown)",
+		"Women she shares the most scenes with: Ana Vale (2 scenes)",
 		"(the only scene you may suggest)",
 		"Your matchups with her: you have picked her every time so far",
-		"You preferred her over: Ana Vale, Zoe Quinn, Ana Vale",
 	} {
 		if !strings.Contains(src.facts, want) {
 			t.Errorf("facts lack %q:\n%s", want, src.facts)
@@ -297,10 +296,13 @@ func TestPerformerTakeRetriesThenGivesUp(t *testing.T) {
 		t.Fatalf("take %q err %v after %d asks", take, err, len(asked))
 	}
 	messages := asked[0]["messages"].([]any)
-	user := messages[1].(map[string]any)["content"].(string)
+	user := messages[len(messages)-1].(map[string]any)["content"].(string)
 	if !strings.HasPrefix(messages[0].(map[string]any)["content"].(string), "You are Curator") ||
 		!strings.Contains(user, "- Career: 2014 -") || !strings.Contains(user, "Room Nine") {
 		t.Fatalf("prompt = %v", messages)
+	}
+	if len(messages) != 2+2*len(performerTakeExamples) || len(asked[0]["logit_bias"].([]any)) == 0 {
+		t.Fatalf("%d messages, bias %v", len(messages), asked[0]["logit_bias"])
 	}
 	if asked[0]["max_tokens"].(float64) != performerTakeTokens {
 		t.Fatalf("max_tokens = %v", asked[0]["max_tokens"])
@@ -356,5 +358,70 @@ VALUES ('mia', 'h', 'A take.', '', 'w', 1), ('ana', 'h', NULL, '', 'w', 1)`); er
 	on, ids, err := performerTakeAvailability(db)
 	if err != nil || !on || len(ids.arr) != 1 || ids.arr[0].asString() != "mia" {
 		t.Fatalf("availability on=%v ids=%d err=%v", on, len(ids.arr), err)
+	}
+}
+
+// Queue places and the overview follow the batch; a killed job's leftover
+// stage counts as no batch.
+func TestPerformerTakeProgress(t *testing.T) {
+	db := performerTakeTestDB(t)
+	progress := func() jVal {
+		t.Helper()
+		out, err := performerTakeProgress(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := progress(); pythonInt(out.get("total")) != 1 || pythonInt(out.get("written")) != 0 || out.get("batch").kind != jNull {
+		t.Fatalf("before any run: %v", out)
+	}
+	ids := []string{"ana", "zoe", "mia"}
+	notePerformerTakeRun(db, "takes", ids, 1, 0, 100)
+	if run, err := loadPerformerTakeRun(db); err != nil || run.active {
+		t.Fatalf("no job runs, yet active=%v err=%v", run.active, err)
+	}
+	if _, err := db.Exec(`INSERT INTO curator_job (job_id, job_type, state, started_at_ms) VALUES ('j', ?, 'running', 1)`, sceneHooksTask); err != nil {
+		t.Fatal(err)
+	}
+	run, err := loadPerformerTakeRun(db)
+	if err != nil || !run.active {
+		t.Fatalf("active=%v err=%v", run.active, err)
+	}
+	if q := performerTakeQueue(run, "zoe", false); q.get("state").asString() != "writing" || pythonInt(q.get("seconds")) > 75 {
+		t.Errorf("zoe is being written: %v", q)
+	}
+	if q := performerTakeQueue(run, "mia", true); q.get("state").asString() != "batch" || pythonInt(q.get("ahead")) != 1 || pythonInt(q.get("seconds")) < 140 {
+		t.Errorf("mia is after one other: %v", q)
+	}
+	if q := performerTakeQueue(run, "ana", false); q.kind != jNull {
+		t.Errorf("ana is done: %v", q)
+	}
+	if q := performerTakeQueue(run, "ana", true); q.get("state").asString() != "waiting" {
+		t.Errorf("ana asked again: %v", q)
+	}
+	if out := progress(); out.get("batch").get("name").asString() != "Zoe Quinn" || pythonInt(out.get("batch").get("total")) != 3 {
+		t.Errorf("batch: %v", out)
+	}
+	// The pace survives a stage that has none yet, and low memory is told.
+	notePerformerTakeRun(db, "memory", nil, 0, 2_000_000_000, 0)
+	if run, _ := loadPerformerTakeRun(db); run.active || run.seconds != 100 {
+		t.Errorf("after a skip: %+v", run)
+	}
+	if out := progress(); pythonInt(out.get("low_memory").get("free_bytes")) != 2_000_000_000 {
+		t.Errorf("low memory not told: %v", out)
+	}
+	src, _ := performerTakeTestSource(t, db)
+	if err := storePerformerTake(db, src, "A take.", "", "A bio."); err != nil {
+		t.Fatal(err)
+	}
+	if out := progress(); pythonInt(out.get("written")) != 1 {
+		t.Errorf("written: %v", out)
+	}
+	if _, err := db.Exec(`UPDATE performer_take SET writer = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+	if out := progress(); pythonInt(out.get("written")) != 0 || pythonInt(out.get("older")) != 1 {
+		t.Errorf("older: %v", out)
 	}
 }
