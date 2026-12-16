@@ -135,6 +135,31 @@ FROM performer_matchup ORDER BY matchup_id`)
 }
 
 // matchupAnswerCounts is how many answers each performer took part in.
+// matchupRecord: a performer's (or studio's) results over every answer.
+type matchupRecord struct{ wins, losses, ties int64 }
+
+// matchupRecords counts wins, losses and ties ("about the same") per id;
+// every answer counts, a pair asked again included.
+func matchupRecords(answers []matchupAnswer) map[string]matchupRecord {
+	out := map[string]matchupRecord{}
+	for _, a := range answers {
+		left, right := out[a.left], out[a.right]
+		switch {
+		case a.leftScore > 0.5:
+			left.wins++
+			right.losses++
+		case a.leftScore < 0.5:
+			left.losses++
+			right.wins++
+		default:
+			left.ties++
+			right.ties++
+		}
+		out[a.left], out[a.right] = left, right
+	}
+	return out
+}
+
 func matchupAnswerCounts(answers []matchupAnswer) map[string]float64 {
 	counts := map[string]float64{}
 	for _, a := range answers {
@@ -1139,13 +1164,18 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 		rungs[i] = rung{id, value[id]}
 	}
 	gaps := ladderStashGaps(order, marks)
+	record := matchupRecords(answers)
 	out := jvArr()
 	for _, r := range rungs {
+		rec := record[r.id]
 		rung := jvObj(
 			jvKey("performer_id", jvStr(r.id)),
 			jvKey("name", jvStr(names[r.id])),
 			jvKey("value", jvFloat(r.value)),
 			jvKey("answers", jvInt(int64(counts[r.id]))),
+			jvKey("wins", jvInt(rec.wins)),
+			jvKey("losses", jvInt(rec.losses)),
+			jvKey("ties", jvInt(rec.ties)),
 			jvKey("library_scenes", jvInt(library[r.id])),
 		)
 		if mark, ok := marks[r.id]; ok {

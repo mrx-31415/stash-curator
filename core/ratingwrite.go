@@ -27,6 +27,9 @@ func opGetPerformerLadder(pluginDir string, payload jVal) (jVal, error) {
 			if err != nil {
 				return jvNull(), err
 			}
+			if ladder, err = withTournamentTitles(db, "performer", "performer_id", ladder); err != nil {
+				return jvNull(), err
+			}
 			writes, err := ratingWrites(db)
 			if err != nil {
 				return jvNull(), err

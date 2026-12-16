@@ -3769,6 +3769,17 @@
     }
     return chosen.sort((a, b) => a.at - b.at).map(({ rung }) => rung.performer_id);
   }
+  // The whole library as a ladder, for a tournament drawn from it: the
+  // roster `entries` in their estimated order (ladder places kept, the rest
+  // where Curator expects them), as rungs.
+  function libraryLadder(ladder, entries) {
+    const onLadder = new Map(ladder.map((rung) => [rung.performer_id, rung]));
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    return estimatedOrder(ladder, entries).map((id) => onLadder.get(id) || {
+      performer_id: id, name: byId.get(id)?.name || "", answers: Number(byId.get(id)?.answers) || 0,
+      favorite: !!byId.get(id)?.favorite, rating100: byId.get(id)?.rating100 ?? null, library_scenes: Number(byId.get(id)?.library_scenes) || 0,
+    });
+  }
   // `known`: earlier answers as pair key ("a|b", lower id first) -> winner id.
   function bracketRun(entrants, ladder, known = {}) {
     if (entrants.length < 2) return null;
@@ -5427,6 +5438,66 @@
   }
 
 
+  // A rung's matchup record: wins, losses, ties ("about the same") and the
+  // share won (a tie counts half), null before any matchup.
+  function matchupRecordOf(rung) {
+    const wins = Number(rung?.wins) || 0;
+    const losses = Number(rung?.losses) || 0;
+    const ties = Number(rung?.ties) || 0;
+    const total = wins + losses + ties;
+    return total ? { wins, losses, ties, total, share: (wins + ties / 2) / total } : null;
+  }
+  function matchupRecordText(record) {
+    if (!record) return "";
+    return `${record.wins}–${record.losses}${record.ties ? `–${record.ties}` : ""} · ${Math.round(record.share * 100)}%`;
+  }
+  // The record on a ladder row: a button that opens the head-to-head, and
+  // the tournaments won.
+  function LadderRecordButton({ rung, open, onToggle }) {
+    const record = matchupRecordOf(rung);
+    const titles = Number(rung.titles) || 0;
+    if (!record && !titles) return null;
+    return React.createElement(React.Fragment, null,
+      record && " · ",
+      record && React.createElement("button", {
+        type: "button", className: `curator-ladder-record-toggle${open ? " is-open" : ""}`, onClick: onToggle, "aria-expanded": open,
+        title: `${record.wins} won, ${record.losses} lost${record.ties ? `, ${record.ties} about the same` : ""}. Head-to-head`,
+      }, matchupRecordText(record)),
+      titles > 0 && React.createElement("span", { className: "curator-ladder-titles", title: `Won ${titles} ${titles === 1 ? "tournament" : "tournaments"}` }, ` · 🏆${titles > 1 ? `×${titles}` : ""}`));
+  }
+  // Head-to-head under a ladder row: the record against each opponent (most
+  // met first) and the tournament finals they reached.
+  function MatchupRecordPanel({ kind, id, href = null }) {
+    const [data, setData] = React.useState(null);
+    const [failure, setFailure] = React.useState("");
+    const [all, setAll] = React.useState(false);
+    React.useEffect(() => {
+      let current = true;
+      operation({ operation: "get_matchup_record", kind, id }).then((result) => { if (current) setData(result); }, (error) => { if (current) setFailure(error.message); });
+      return () => { current = false; };
+    }, [kind, id]);
+    if (failure) return React.createElement("div", { className: "curator-ladder-record" }, React.createElement("small", { className: "text-danger" }, failure));
+    if (!data) return React.createElement("div", { className: "curator-ladder-record" }, React.createElement("small", null, "Loading their record…"));
+    const opponents = data.opponents || [];
+    const shown = all ? opponents : opponents.slice(0, 12);
+    const name = (other, otherName) => (href
+      ? React.createElement("a", { href: href(other) }, otherName || other)
+      : React.createElement("strong", null, otherName || other));
+    return React.createElement("div", { className: "curator-ladder-record" },
+      (data.tournaments || []).length > 0 && React.createElement("ul", { className: "curator-ladder-record-cups" },
+        data.tournaments.map((cup, at) => React.createElement("li", { key: at },
+          cup.won ? "🏆 Won " : "🥈 Runner-up in ",
+          `a ${cup.size}-way tournament`,
+          cup.opponent_id ? React.createElement(React.Fragment, null, cup.won ? ", beating " : ", lost to ", name(cup.opponent_id, cup.opponent_name), " in the final") : "",
+          React.createElement("small", null, ` · ${new Date(Number(cup.finished_at_ms)).toLocaleDateString()}`)))),
+      opponents.length > 0 && React.createElement("ol", { className: "curator-ladder-record-list" },
+        shown.map((other) => React.createElement("li", { key: other.id, className: other.wins > other.losses ? "is-ahead" : other.wins < other.losses ? "is-behind" : "" },
+          name(other.id, other.name),
+          React.createElement("span", null, `${other.wins}–${other.losses}${other.ties ? `–${other.ties}` : ""}`)))),
+      opponents.length > shown.length && React.createElement(Button, { size: "sm", variant: "link", onClick: () => setAll(true) }, `All ${opponents.length} opponents`),
+      !opponents.length && React.createElement("small", null, "No matchups yet."));
+  }
+
   // Curate -> Your ladder: every performer on your matchup ladder, in order,
   // to browse, filter and sort; place anyone again; and write the order to
   // Stash ratings (and put the old ones back).
@@ -5444,6 +5515,7 @@
     { value: "rating", label: "Your rating" },
     { value: "scenes", label: "Scenes" },
     { value: "answers", label: "Answers" },
+    { value: "record", label: "Win rate" },
   ];
   function PerformerLadderPage({ active = true, onBack = null, onPlace = null, openWrite = 0, generation = 0, onCleared = null }) {
     const routerHistory = useHistory();
@@ -5475,6 +5547,8 @@
     const [behind, setBehind] = React.useState(null);
     const [autoSync, setAutoSync] = React.useState(false);
     const [minAnswers, setMinAnswers] = React.useState(() => matchupRankedAnswers());
+    // The row whose head-to-head is open.
+    const [openRecord, setOpenRecord] = React.useState(null);
     const ranked = useMatchupRanked();
     // Ratings Curator wrote for performers below the minimum, to put back.
     const [unranked, setUnranked] = React.useState(null);
@@ -5595,6 +5669,12 @@
       rating: (a, b) => (b.rung.rating100 ?? -1) - (a.rung.rating100 ?? -1) || a.at - b.at,
       scenes: (a, b) => (Number(b.rung.library_scenes) || 0) - (Number(a.rung.library_scenes) || 0) || a.at - b.at,
       answers: (a, b) => (Number(b.rung.answers) || 0) - (Number(a.rung.answers) || 0) || a.at - b.at,
+      // Win rate, more matchups first on a draw; no matchups last.
+      record: (a, b) => {
+        const x = matchupRecordOf(a.rung);
+        const y = matchupRecordOf(b.rung);
+        return ((y?.share ?? -1) - (x?.share ?? -1)) || ((y?.total || 0) - (x?.total || 0)) || a.at - b.at;
+      },
     }[sort];
     rows.sort(by);
     const chips = (options, value, onChange) => React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
@@ -5687,6 +5767,7 @@
             React.createElement("a", { href: `/performers/${rung.performer_id}` }, rung.name),
             React.createElement("small", null,
               React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              React.createElement(LadderRecordButton, { rung, open: openRecord === rung.performer_id, onToggle: () => setOpenRecord((current) => (current === rung.performer_id ? null : rung.performer_id)) }),
               ` · ${Number(rung.library_scenes) || 0} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
             rung.favorite && React.createElement("span", { title: "Favourite in Stash" }, "♥"),
@@ -5699,7 +5780,8 @@
               if (onPlace) onPlace({ id: rung.performer_id, name: rung.name });
               else routerHistory.push({ pathname: routeLocation.pathname, search: placeHref(rung) });
             },
-          }, "Climb")))),
+          }, "Climb"),
+          openRecord === rung.performer_id && React.createElement(MatchupRecordPanel, { kind: "performer", id: rung.performer_id, href: (id) => `/performers/${id}` })))),
       rows.length > shown && React.createElement(Button, { size: "sm", variant: "link", onClick: () => setShown(shown + 150) }, `Show more (${rows.length - shown} left)`));
   }
 
@@ -5840,6 +5922,7 @@
   // screen), best liked first, with Stash's favourite and rating beside it.
   function StudioLadderPage({ active, ladder, onBack, onPlace, onCleared }) {
     const ranked = useMatchupRanked();
+    const [openRecord, setOpenRecord] = React.useState(null);
     const [query, setQuery] = React.useState("");
     const pageRef = React.useRef(null);
     React.useEffect(() => {
@@ -5883,11 +5966,13 @@
             React.createElement("strong", null, rung.name),
             React.createElement("small", null,
               React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              React.createElement(LadderRecordButton, { rung, open: openRecord === rung.performer_id, onToggle: () => setOpenRecord((current) => (current === rung.performer_id ? null : rung.performer_id)) }),
               ` · ${(Number(rung.library_scenes) || 0).toLocaleString()} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
             [rung.favorite ? "★ favourite" : "", rung.rating100 != null ? `rated ${rung.rating100}` : ""].filter(Boolean).join(" · ")),
           React.createElement("span", { className: "curator-tag-ladder-actions" },
-            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => onPlace({ id: rung.performer_id, name: rung.name }), title: `Climb: ${rung.name} takes on the studios around it` }, "🧗 Climb"))))));
+            React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => onPlace({ id: rung.performer_id, name: rung.name }), title: `Climb: ${rung.name} takes on the studios around it` }, "🧗 Climb")),
+          openRecord === rung.performer_id && React.createElement(MatchupRecordPanel, { kind: "studio", id: rung.performer_id, href: (id) => `/studios/${id}` })))));
   }
 
   // Arrow keys in a mode's setup: within a row of options (a radiogroup)
@@ -6317,6 +6402,13 @@
       }
       const summary = placementSummary(done, ladderNow);
       const crown = done.type === "crown" ? crownSummary(done) : done.type === "bracket" ? bracketSummary(done) : null;
+      // A tournament you played (not one earlier answers decided) is kept,
+      // so the ladder can show its champion's titles.
+      if (done.type === "bracket" && done.champion && done.picks > 0 && (kind.ladder === "performer" || kind.ladder === "studio")) {
+        const final = done.rounds[done.rounds.length - 1]?.[0];
+        const runnerUp = final && final.b ? (final.winner === final.a ? final.b : final.a) : null;
+        operation({ operation: "record_tournament", kind: kind.ladder, champion_id: String(done.champion), runner_up_id: runnerUp ? String(runnerUp) : "", size: done.size }).catch(() => {});
+      }
       let checkedText = done.queueTotal ? `${done.queueIndex} of ${done.queueTotal} checked` : "";
       if (done.queueLabel === "Ranking" && rosterRef.current) {
         const after = rosterAfterRun(rosterRef.current, done.id, done.picks);
@@ -6852,7 +6944,7 @@
     }
     // The bracket being set up: size, how entrants are drawn, and a seed
     // for a random draw (so the preview is what starts).
-    const [bracketSetup, setBracketSetup] = React.useState({ size: 16, draw: "top", seed: 1 });
+    const [bracketSetup, setBracketSetup] = React.useState({ size: 16, draw: "top", seed: 1, from: "ladder" });
     // A pair of close ladder neighbours (within the filter), ones that haven't
     // met first, from a random place on the ladder; null when none can be
     // shown.
@@ -6958,10 +7050,10 @@
       }
     }
     startQuickRef.current = startQuick;
-    async function startBracket(entrants) {
+    async function startBracket(entrants, source = ladderRef.current) {
       await settled();
       await loadCrownMet();
-      const next = bracketRun(entrants, ladderRef.current, knownRef.current);
+      const next = bracketRun(entrants, source, knownRef.current);
       if (!next) { setRunNote(`A tournament needs at least two ${N.many} on your ladder for this filter.`); return ""; }
       return beginRun(next);
     }
@@ -7470,32 +7562,43 @@
           preview && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startCrown(preview.id) }, `Start: ${preview.name} defends`));
       }
       if (setup === "bracket") {
-        const entrants = bracketEntrants(ladder, poolSet, bracketSetup.size, bracketSetup.draw, bracketSetup.seed);
+        // Whole library: everyone Fill the ladder would ask about (the Who
+        // filter and its scenes minimum), in their estimated ladder order,
+        // so newcomers who never had a matchup can be drawn too.
+        const fromLibrary = bracketSetup.from === "library" && !!kind.roster;
+        const source = fromLibrary ? (rosterPool ? libraryLadder(ladder, rosterPool) : []) : ladder;
+        const entrants = bracketEntrants(source, fromLibrary ? null : poolSet, bracketSetup.size, bracketSetup.draw, bracketSetup.seed);
+        const sourceName = (id) => source.find((rung) => rung.performer_id === id)?.name || "";
         const decided = crownMet ? (() => {
-          const preview = bracketRun(entrants, ladder, knownRef.current);
+          const preview = bracketRun(entrants, source, knownRef.current);
           return preview ? preview.earlier : 0;
         })() : 0;
         const choice = (field, options) => React.createElement("div", { className: "curator-setup-chips", role: "radiogroup" },
           options.map((option) => React.createElement("button", {
             key: option.value, type: "button", role: "radio", "aria-checked": bracketSetup[field] === option.value,
             className: `curator-setup-chip${bracketSetup[field] === option.value ? " is-active" : ""}`,
-            onClick: () => setBracketSetup((current) => ({ ...current, [field]: option.value, seed: field === "draw" && option.value === "random" ? Date.now() % 100000 : current.seed })),
+            onClick: () => {
+              setBracketSetup((current) => ({ ...current, [field]: option.value, seed: field === "draw" && option.value === "random" ? Date.now() % 100000 : current.seed }));
+              if (field === "from" && option.value === "library" && !rosterRef.current) loadRoster();
+            },
           }, option.label)));
-        return panel("🏆 Tournament", `${N.Many} knock each other out, two at a time, until one is left. Round one pairs neighbours on your ladder, so every match is a close call, and winners meet the winner next to them. Pairs you've answered before are decided by that answer.`,
+        return panel("🏆 Tournament", `${N.Many} knock each other out, two at a time, until one is left. Round one pairs neighbours on your ladder, so every match is a close call, and winners meet the winner next to them. Pairs you've answered before are decided by that answer.${fromLibrary ? ` From the whole library: anyone Fill the ladder includes can be drawn, ones you've never answered about too, placed where Curator expects them.` : ""}`,
           React.createElement(React.Fragment, null,
+            kind.roster && React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "From"),
+              choice("from", [{ value: "ladder", label: "Your ladder" }, { value: "library", label: "Whole library" }])),
             React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Size"),
               choice("size", BRACKET_SIZES.map((size) => ({ value: size, label: `${size}` })))),
             React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Who's in"),
               React.createElement("div", { className: "curator-setup-inline" },
-                choice("draw", BRACKET_DRAWS),
+                choice("draw", fromLibrary ? BRACKET_DRAWS.map((draw) => (draw.value === "top" ? { ...draw, label: "Best liked" } : draw)) : BRACKET_DRAWS),
                 bracketSetup.draw === "random" && React.createElement("button", { type: "button", className: "curator-setup-chip", onClick: () => setBracketSetup((current) => ({ ...current, seed: current.seed + 7919 })) }, "🔀 Shuffle"))),
             entrants.length >= 2
               ? React.createElement("div", { className: "curator-setup-challengers" },
                 React.createElement("small", null, `${entrants.length} ${N.many}${poolSet ? ` (${poolText.toLowerCase()})` : ""}${decided ? ` · ${decided} ${decided === 1 ? "match" : "matches"} already decided by earlier answers` : ""}`),
                 React.createElement("div", { className: "curator-setup-faces" },
-                  entrants.map((id) => React.createElement("span", { key: id, title: `#${rankOfId(id) + 1} ${ladder[rankOfId(id)]?.name || ""}` }, React.createElement(MatchupPortrait, { performerId: id })))))
-              : React.createElement("p", { className: "curator-mode-setup-lead" }, `Not enough ${N.many} on your ladder for ${poolText.toLowerCase()}.`)),
-          entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants) }, `Start: ${entrants.length} ${N.many}`));
+                  entrants.map((id) => React.createElement("span", { key: id, title: rankOfId(id) >= 0 ? `#${rankOfId(id) + 1} ${sourceName(id)}` : `${sourceName(id)} (not on your ladder yet)` }, React.createElement(MatchupPortrait, { performerId: id })))))
+              : React.createElement("p", { className: "curator-mode-setup-lead" }, fromLibrary && !rosterPool ? `Counting your library…` : `Not enough ${N.many} ${fromLibrary ? "in your library" : "on your ladder"} for ${poolText.toLowerCase()}.`)),
+          entrants.length >= 2 && React.createElement(Button, { size: "sm", variant: "primary", onClick: () => startBracket(entrants, source) }, `Start: ${entrants.length} ${N.many}`));
       }
       if (setup === "quick") {
         return panel("⚡ Quick round", `60 seconds of ${isTags ? "tag pairs (as the mode you're in picks them)" : `pairs of ${N.many} you know: ones you've ranked, favourites, rated ones and your top ${N.many}`}${poolSet ? `, ${poolText.toLowerCase()}` : ""}. A pick within ${QUICK_COMBO_MS / 1000} seconds of the cards landing builds your combo; "Both the same" or a slow pick breaks it. Can't judge one? Don't know (↑) passes without breaking it. Every answer counts like any other.`,

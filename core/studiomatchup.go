@@ -545,6 +545,9 @@ func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) 
 		}
 	}
 	ladder := matchupLadder(answers, affinities, names, marks, library, shown, matchupRankedAnswers(settings))
+	if ladder, err = withTournamentTitles(db, "studio", "performer_id", ladder); err != nil {
+		return jvNull(), err
+	}
 	return jvObj(
 		jvKey("schema_version", jvInt(apiSchemaVersion)),
 		jvKey("pool_size", jvInt(int64(len(built.items)))),

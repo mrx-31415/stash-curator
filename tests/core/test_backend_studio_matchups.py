@@ -224,3 +224,60 @@ def test_clear_matchups_deletes_only_that_kind(
         payload("clear_matchups", sidecar, stub_stash, kind="studio", confirmation="CLEAR"),
     )["output"]
     assert again["removed"] == 0
+
+
+def test_records_tournaments_and_head_to_head(binary: Path, stub_stash: str, sidecar: Path) -> None:
+    a, b = sorted(_library(sidecar))[:2]
+    for outcome in ("left", "tie", "right"):
+        _run(
+            binary,
+            payload(
+                "submit_studio_matchup",
+                sidecar,
+                stub_stash,
+                left_studio_id=a,
+                right_studio_id=b,
+                outcome=outcome,
+            ),
+        )
+    record = _run(binary, payload("get_matchup_record", sidecar, stub_stash, kind="studio", id=a))[
+        "output"
+    ]
+    assert (record["wins"], record["losses"], record["ties"]) == (1, 1, 1)
+    assert [(o["id"], o["wins"], o["losses"], o["ties"]) for o in record["opponents"]] == [
+        (b, 1, 1, 1)
+    ]
+    saved = _run(
+        binary,
+        payload(
+            "record_tournament",
+            sidecar,
+            stub_stash,
+            kind="studio",
+            champion_id=a,
+            runner_up_id=b,
+            size=8,
+        ),
+    )["output"]
+    assert saved["titles"] == 1
+    ladder = _run(binary, payload("get_studio_matchups", sidecar, stub_stash, min_scenes=1))[
+        "output"
+    ]["ladder"]
+    rungs = {r["studio_id"]: r for r in ladder}
+    assert rungs[a]["titles"] == 1 and "titles" not in rungs[b]
+    assert (rungs[b]["wins"], rungs[b]["losses"], rungs[b]["ties"]) == (1, 1, 1)
+    runner_up = _run(
+        binary, payload("get_matchup_record", sidecar, stub_stash, kind="studio", id=b)
+    )["output"]
+    assert [(t["won"], t["size"], t["opponent_id"]) for t in runner_up["tournaments"]] == [
+        (False, 8, a)
+    ]
+    # Start over clears that kind's titles with its answers.
+    _run(
+        binary,
+        payload("clear_matchups", sidecar, stub_stash, kind="studio", confirmation="CLEAR"),
+    )
+    after = _run(binary, payload("get_matchup_record", sidecar, stub_stash, kind="studio", id=a))[
+        "output"
+    ]
+    assert after["tournaments"] == [] and after["opponents"] == []
