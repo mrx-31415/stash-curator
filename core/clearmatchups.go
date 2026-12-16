@@ -40,8 +40,15 @@ func opClearMatchups(pluginDir string, payload jVal) (jVal, error) {
 				if err != nil {
 					return err
 				}
-				if removed, err = result.RowsAffected(); err != nil || removed == 0 {
+				if removed, err = result.RowsAffected(); err != nil {
 					return err
+				}
+				// Its tournaments go too: a fresh ladder starts without titles.
+				if _, err := conn.ExecContext(context.Background(), `DELETE FROM matchup_tournament WHERE kind = ?`, kind); err != nil {
+					return err
+				}
+				if removed == 0 {
+					return nil
 				}
 				return coordinatorRequest(conn, spec.cause, nowMs())
 			})

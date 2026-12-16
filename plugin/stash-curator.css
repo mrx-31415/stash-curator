@@ -10759,3 +10759,18 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-matchup-pick .curator-rank-pips i { border-color: rgba(255, 255, 255, 0.7); }
 .curator-matchup-pick .curator-rank-pips i.is-on { background: #3dcc91; border-color: #b8ffe0; }
 .curator-matchup-pick .curator-rank-pips.is-done small { color: #b8ffe0; }
+
+/* Ladder rows: a performer's (or studio's) record, opening the head-to-head. */
+.curator-ladder-record-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; }
+.curator-ladder-record-toggle:hover, .curator-ladder-record-toggle.is-open { color: var(--curator-text); }
+.curator-ladder-titles { color: #ffd25a; }
+.curator-ladder-record { grid-column: 1 / -1; display: grid; gap: 0.4rem; margin: 0 0 0.3rem 3.9rem; padding: 0.5rem 0.7rem; border-radius: 8px; background: rgba(0, 0, 0, 0.2); font-size: 0.85rem; }
+.curator-ladder-record-cups { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.15rem; }
+.curator-ladder-record-cups small { color: var(--curator-text-muted); }
+.curator-ladder-record-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.15rem 1rem; }
+.curator-ladder-record-list li { display: flex; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+.curator-ladder-record-list li > :first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--curator-text); }
+.curator-ladder-record-list li > span { font-variant-numeric: tabular-nums; color: var(--curator-text-muted); }
+.curator-ladder-record-list li.is-ahead > span { color: #3dcc91; }
+.curator-ladder-record-list li.is-behind > span { color: #f58b8b; }
+@container (max-width: 600px) { .curator-ladder-record { margin-left: 0; } }

@@ -167,6 +167,13 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(estimatedOrder(lifted, [...lifted.map((rung) => ({ id: rung.performer_id, place: places.get(rung.performer_id) })), { id: "n", place: 4, value: 0.2 }]), ["a", "z", "b", "c", "n", "d"]);
   // Chosen in Up next: they go first even with more answers than others.
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, "c").id, "c");
+  // A tournament from the whole library: everyone in their estimated
+  // order, ladder rungs kept as they are, newcomers as rungs from the roster.
+  const { libraryLadder } = context;
+  const lib = libraryLadder(ladder, entries);
+  same(lib.map((rung) => rung.performer_id), ["a", "n3", "n1", "c", "n2"]);
+  assert.equal(lib[0], ladder[0]);
+  same([lib[1].answers, lib[1].library_scenes], [0, 9]);
   // Mix it up: someone already in a queued pair isn't the next to start,
   // unless nobody else is left.
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, null, new Set(["n2"])).id, "c");

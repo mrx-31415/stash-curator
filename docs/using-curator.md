@@ -390,7 +390,11 @@ cards, showing who it would ask about, with a **Start** button:
   faces whoever is left that they haven't met. The end card says who held it and
   who took it.
 - **Tournament**: 8, 16 or 32 performers (the top of your ladder, dark horses, or
-  a random draw) knock each other out until one is left. Round one pairs
+  a random draw) knock each other out until one is left. **From: Whole library**
+  draws from everyone Fill the ladder includes instead, performers you've never
+  answered about too, placed where Curator expects them, so a tournament can be a
+  way to meet new faces. Every tournament you play is kept, and its winner gets a
+  🏆 on the Ladder tab. Round one pairs
   neighbours on your ladder, so every match is a close call, and each winner meets
   the winner next to them. A pair you have answered before is decided by that
   answer without asking again (marked ↺). The tree shows under the pair while you
@@ -471,8 +475,12 @@ Why these? names matchups among a performer's evidence.
 The **Ladder** tab of Performer matchups (or **All ›** above the ladder beside the
 pair) lists every performer on your matchup ladder, in order, with
 how many answers and scenes each has and their Stash rating and favourite. Search,
-filter (answered about, favourites, rated by you, rated by Curator) and sort it;
-**Climb** goes back to the matchups and starts a climb for that performer.
+filter (answered about, ranked, favourites, rated by you, rated by Curator) and
+sort it (also by win rate); **Climb** goes back to the matchups and starts a climb
+for that performer. Each row shows the performer's record, wins–losses(–about the
+same) and the share won, and 🏆 for tournaments won; tap the record for the
+head-to-head: how they did against each opponent, most met first, and the
+tournament finals they reached. Studios have the same.
 A run you left half way waits on the Matchups tab. Keys: **/** searches, **W**
 opens Write, **Esc** or **M** goes back.
 
