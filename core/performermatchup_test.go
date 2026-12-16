@@ -225,7 +225,7 @@ func TestPlacedPerformersAreNoLongerFlagged(t *testing.T) {
 	for _, other := range []string{"a", "b", "c", "d", "e"} {
 		answers = append(answers, matchupAnswer{"low", other, 1})
 	}
-	ladder := matchupLadder(answers, jvObj(), map[string]string{}, marks, map[string]int64{}, nil)
+	ladder := matchupLadder(answers, jvObj(), map[string]string{}, marks, map[string]int64{}, nil, performerMatchupPlacedAnswers)
 	for _, rung := range ladder.arr {
 		if rung.get("performer_id").asString() == "low" && rung.get("disagrees").kind != jNull {
 			t.Fatalf("placed by five answers, yet flagged: %v", rung.get("disagrees").asString())
@@ -267,5 +267,23 @@ func TestMatchupPredictabilityWarmStartMatchesTheFullRefit(t *testing.T) {
 	gotP, gotD := matchupPredictability(answers, anchors)
 	if gotP != wantP || gotD != wantD {
 		t.Fatalf("warm start: %d of %d, full refit: %d of %d", gotP, gotD, wantP, wantD)
+	}
+}
+
+func TestMatchupRankedAnswersReadsTheLadderSetting(t *testing.T) {
+	cases := []struct {
+		settings jVal
+		want     int
+	}{
+		{jvObj(), performerMatchupPlacedAnswers},
+		{jvObj(jvKey("ladderRankedAnswers", jvStr("10"))), 10},
+		{jvObj(jvKey("ladderRankedAnswers", jvStr(" 3 "))), 3},
+		{jvObj(jvKey("ladderRankedAnswers", jvStr("7"))), performerMatchupPlacedAnswers},
+		{jvObj(jvKey("ladderRankedAnswers", jvStr(""))), performerMatchupPlacedAnswers},
+	}
+	for _, c := range cases {
+		if got := matchupRankedAnswers(c.settings); got != c.want {
+			t.Errorf("matchupRankedAnswers(%v) = %d, want %d", c.settings, got, c.want)
+		}
 	}
 }

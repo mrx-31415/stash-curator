@@ -332,6 +332,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opSetTagMatchupSkip(pluginDir, payload)
 	case "set_tag_matchup_line":
 		return opSetTagMatchupLine(pluginDir, payload)
+	case "clear_matchups":
+		return opClearMatchups(pluginDir, payload)
 	case "get_answer_review":
 		return opGetAnswerReview(pluginDir, payload)
 	case "get_curation_impact":

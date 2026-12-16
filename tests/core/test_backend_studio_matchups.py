@@ -175,3 +175,52 @@ def test_a_placement_step_is_marked_for_the_page(
     (step,) = out["items"]
     assert step["placement"] is True
     assert step["left"]["studio_id"] == a and step["right"]["studio_id"] == b
+
+
+def test_clear_matchups_deletes_only_that_kind(
+    binary: Path, stub_stash: str, sidecar: Path
+) -> None:
+    a, b = sorted(_library(sidecar))[:2]
+    for outcome in ("left", "right"):
+        _run(
+            binary,
+            payload(
+                "submit_studio_matchup",
+                sidecar,
+                stub_stash,
+                left_studio_id=a,
+                right_studio_id=b,
+                outcome=outcome,
+            ),
+        )
+    connection = connect_database(sidecar)
+    try:
+        connection.execute(
+            "INSERT INTO performer_matchup"
+            " (left_performer_id, right_performer_id, outcome, occurred_at_ms)"
+            " VALUES ('1', '2', 'left', 1)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    unconfirmed = run_backend(
+        binary, PLUGIN_DIR, payload("clear_matchups", sidecar, stub_stash, kind="studio")
+    )
+    assert "requires confirmation" in unconfirmed.stdout.decode()
+    cleared = _run(
+        binary,
+        payload("clear_matchups", sidecar, stub_stash, kind="studio", confirmation="CLEAR"),
+    )["output"]
+    assert cleared["removed"] == 2
+    listed = _run(binary, payload("list_studio_matchups", sidecar, stub_stash))["output"]
+    assert listed["items"] == []
+    connection = connect_database(sidecar)
+    try:
+        assert connection.execute("SELECT count(*) FROM performer_matchup").fetchone()[0] == 1
+    finally:
+        connection.close()
+    again = _run(
+        binary,
+        payload("clear_matchups", sidecar, stub_stash, kind="studio", confirmation="CLEAR"),
+    )["output"]
+    assert again["removed"] == 0

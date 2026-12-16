@@ -379,7 +379,7 @@ ladder is rated, performers whose place is far from what Stash says are outlined
 and **Check against Stash** above the pair places each of them in turn, biggest gap
 first.
 
-The chips next to **Ranking N% done** pick the mode. **Curator's picks** asks the
+The chips next to **Your top 100 N% ranked** pick the mode. **Curator's picks** asks the
 pairs Curator chooses; every other mode first opens a short setup in place of the
 cards, showing who it would ask about, with a **Start** button:
 
@@ -417,11 +417,14 @@ cards, showing who it would ask about, with a **Start** button:
   each other, near each other on your ladder (newcomers start where Curator's
   learned taste puts them), and about one pick in five matches one against
   someone 10 to 40 places above or below; every pick counts for both, so it
-  covers the library in about half the picks. **Climb each** gives one performer
+  covers the library in about half the picks. Pairs keeps one performer until
+  they're ranked, so their dots fill (**🎯 One at a time**); **🔀 Mix it up**
+  puts two new faces up every pick instead, still the least answered first.
+  **Climb each** gives one performer
   at a time a Climb run against their neighbours, 25 at a time, and the end card
   offers **Keep filling**. The setup shows how much of the library is ranked (say
-  312 of 1,136), counting someone as ranked after 1, 3 or 5 matchups, and the
-  chip shows the share while you play. **Min. scenes** leaves out performers with
+  312 of 1,136), counting someone as ranked after the ladder's ranked number (above), and the
+  chip shows the share while you play. **Include performers with scenes** leaves out performers with
   fewer scenes in your library. With **Sync ladder to Stash ratings** on, the whole ranking
   goes to Stash. Studio matchups have it too, using the studio page's minimum
   number of scenes.
@@ -444,9 +447,17 @@ The ladder beside the question (a strip above it on a narrow screen) lists every
 performer you have answered about, highest first. **Names** widens it, and **Whole**
 or **Around pair** sets how much of it shows. After each pick the ladder re-sorts,
 a chip says whether the answer was expected or moved someone, and the portraits fly
-back to their rungs. The progress strip, **N% done · your top 100 performers**, has one
-cell per performer; a cell fills a fifth per answer, and one is
-full after five answers, or from the start when your viewing already settles them.
+back to their rungs. The progress strip, **Your top 100 N% ranked**, has one
+cell per performer; a cell fills a step per answer and is full once the performer
+is ranked, in the same green as Fill the ladder's bar. Fill the ladder's **Your library is N% ranked** counts every performer in your library instead, so the two differ. Only matchups count: your viewing tells Curator how much you like someone,
+not where they rank, so a well-watched favourite starts empty like anyone else.
+
+**Ranked** means a performer (or studio) has had enough matchups for their place to
+hold: 5 by default. **Ranked after** beside the strip's legend, on the Ladder tabs, in
+Fill the ladder's setup and as **Matchups to be ranked** in Settings all change the
+same number (1, 3, 5, 10 or 20), for every browser. It decides when a cell is full,
+what Fill the ladder counts as done, who Curator stops treating as open when it picks
+pairs, and who gets a Stash rating from the sync below.
 Curator's comments react to each pick in your chosen chat voice.
 
 Answers become a small, bounded adjustment to each performer's learned affinity,
@@ -476,13 +487,24 @@ After you've written once, the Ladder tab says when Stash's ratings have fallen
 behind your answers, with **Update** to catch them up. To have that happen by itself,
 turn on **Sync ladder to Stash ratings** in Settings: a few seconds
 after your last pick, Curator writes the ratings of the performers you've answered
-about whose place changed, keeping ratings you set elsewhere.
+about whose place changed, keeping ratings you set elsewhere. Only ranked performers
+get a rating, so nobody is rated off a pick or two, and the 5-to-1 stars are spread
+over them. **Matchups before a rating syncs** in Settings can set another number
+instead; the write panel's first choice follows it. A performer below it gets no
+rating from Curator, and one Curator rated before (when the number was lower) gets
+their earlier rating back, unless it was changed in Stash since.
 
 Curator remembers every rating it replaces. **Restore earlier ratings…** puts them
 back (or makes a performer unrated again), except where the rating was changed in
 Stash since Curator wrote it. While Stash holds a rating Curator wrote, the model
 keeps reading the rating from before, so writing the ladder never feeds back into
 your recommendations; the ladder shows Curator's ratings in blue next to yours.
+
+**Start over…** on the Ladder tab deletes every performer matchup answer, so the
+ladder is built again from scratch. Nothing else goes: viewing history, Stash
+ratings, studio and tag answers stay, and Restore can still put back ratings
+Curator wrote. Your recommendations lose what those answers taught them. The
+studio Ladder tab has the same for studio answers.
 
 ### Studio matchups
 

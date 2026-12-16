@@ -23,7 +23,7 @@ func opGetPerformerLadder(pluginDir string, payload jVal) (jVal, error) {
 				return jvNull(), err
 			}
 			defer db.Close()
-			ladder, err := currentMatchupLadder(db, nil)
+			ladder, err := currentMatchupLadder(db, nil, matchupRankedAnswers(settings))
 			if err != nil {
 				return jvNull(), err
 			}

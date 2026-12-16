@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.js"), "utf8");
 
-const context = { window: {}, MATCHUP_PLACED_ANSWERS: 5, Math, Number, Object, JSON, React: { createContext: (value) => ({ value }) } };
+const context = { window: {}, MATCHUP_PLACED_ANSWERS: 5, matchupRankedAnswers: () => 5, Math, Number, Object, JSON, React: { createContext: (value) => ({ value }) } };
 vm.createContext(context);
 vm.runInContext(
   source.slice(source.indexOf("  // Performer matchups: two performers"), source.indexOf("  function matchupSideLine(")),
@@ -82,10 +82,11 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
 // "Ranking done": each top performer is placed after five answers, or
 // already when viewing has settled them; the share is the mean.
 {
-  const done = vm.runInContext(
-    source.slice(source.indexOf("  const MATCHUP_PLACED_ANSWERS"), source.indexOf("  function MatchupProgress(")) + "; matchupRankingDone",
-    vm.createContext({ Math, Number })
+  const ranking = vm.runInContext(
+    source.slice(source.indexOf("  const MATCHUP_PLACED_ANSWERS"), source.indexOf("  function MatchupProgress(")) + "; ({ matchupRankingDone, noteMatchupRanked, matchupRankedFrom })",
+    vm.createContext({ Math, Number, window: {} })
   );
+  const done = ranking.matchupRankingDone;
   const targets = [
     { performer_id: "a", viewing_confidence: 0.9 },
     { performer_id: "b", viewing_confidence: 0 },
@@ -93,12 +94,20 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
     { performer_id: "d", viewing_confidence: 0 },
   ];
   const ladder = [{ performer_id: "b", answers: 5 }, { performer_id: "c", answers: 1 }, { performer_id: "x", answers: 5 }];
-  // a: settled by viewing (0.9), b: five answers, c: one answer (partial
-  // viewing confidence doesn't count), d: nothing yet.
-  assert.ok(Math.abs(done(targets, ladder) - (100 * (1 + 1 + 1 / 5 + 0)) / 4) < 1e-9);
+  // Matchups only: a (well known from viewing, no answers) is empty, b has
+  // five answers, c one, d nothing yet.
+  assert.ok(Math.abs(done(targets, ladder) - (100 * (0 + 1 + 1 / 5 + 0)) / 4) < 1e-9);
   assert.equal(done([], ladder), null);
   // One more answer about d moves it forward.
   assert.ok(done(targets, [...ladder, { performer_id: "d", answers: 1 }]) > done(targets, ladder));
+  // The ladder's ranked number: 5 unless the setting says 1, 3, 5, 10 or 20.
+  assert.equal(ranking.matchupRankedFrom({}), 5);
+  assert.equal(ranking.matchupRankedFrom({ ladderRankedAnswers: "10" }), 10);
+  assert.equal(ranking.matchupRankedFrom({ ladderRankedAnswers: "7" }), 5);
+  // Ranked after 1: c's one answer fills its box.
+  ranking.noteMatchupRanked(1);
+  assert.ok(Math.abs(done(targets, ladder) - 50) < 1e-9);
+  ranking.noteMatchupRanked(5);
 }
 
 // Fill the ladder: the least answered first, then the longest since their
@@ -158,6 +167,10 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(estimatedOrder(lifted, [...lifted.map((rung) => ({ id: rung.performer_id, place: places.get(rung.performer_id) })), { id: "n", place: 4, value: 0.2 }]), ["a", "z", "b", "c", "n", "d"]);
   // Chosen in Up next: they go first even with more answers than others.
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, "c").id, "c");
+  // Mix it up: someone already in a queued pair isn't the next to start,
+  // unless nobody else is left.
+  same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, null, new Set(["n2"])).id, "c");
+  same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, null, new Set(entries.map((e) => e.id))).id, "n2");
   same(rosterAfterAnswer(entries, ["n1", "a"], 5).filter((e) => e.last_answered_ms === 5).map((e) => [e.id, e.answers]), [["a", 7], ["n1", 1]]);
 }
 
@@ -431,6 +444,9 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   const sandbox = {
     settings: { ladderRatingSync: false },
     ladderRatingPlan: context.ladderRatingPlan,
+    ratingRestorePlan: context.ratingRestorePlan,
+    matchupRankedFrom: (settings) => ([1, 3, 5, 10, 20].includes(Number(settings?.ladderRankedAnswers)) ? Number(settings.ladderRankedAnswers) : 5),
+    writes: [],
     setTimeout, clearTimeout,
     operation: async (args) => {
       calls.push(args.operation);
@@ -438,8 +454,9 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
         return { ladder: [
           { performer_id: "a", name: "A", answers: 3 }, { performer_id: "b", name: "B", answers: 1 },
           { performer_id: "c", name: "C", answers: 2 }, { performer_id: "u", name: "U", answers: 0 },
-        ] };
+        ], rating_writes: sandbox.writes };
       }
+      if (args.operation === "clear_rating_writes") calls.push(args.items.map((item) => `${item.performer_id}:${item.rating100}`).join(","));
       if (args.operation === "record_rating_writes") calls.push(args.items.map((item) => `${item.performer_id}:${item.current_rating100}>${item.written_rating100}`).join(","));
       return {};
     },
@@ -450,9 +467,36 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   const sync = vm.runInNewContext(`${block}; syncLadderRatings`, sandbox);
   assert.equal(await sync(), 0);
   same(calls, []);
-  sandbox.settings = { ladderRatingSync: true };
+  sandbox.settings = { ladderRatingSync: true, ladderRatingSyncMinAnswers: "1" };
   // a (unrated) gets 100; b keeps the 55 set elsewhere; c already holds its 20;
   // u was never answered about.
   assert.equal(await sync(), 1);
   same(calls, ["get_performer_ladder", "record_rating_writes", "a:null>100", "a=100"]);
+  // Matchups before a rating syncs: at 3, only a (3 answers) is rated; b
+  // and c (1 and 2) wait.
+  calls.length = 0;
+  sandbox.settings = { ladderRatingSync: true, ladderRatingSyncMinAnswers: "3" };
+  sandbox.stashPerformerRatings = async () => ({ a: null, b: null, c: null });
+  assert.equal(await sync(), 1);
+  same(calls, ["get_performer_ladder", "record_rating_writes", "a:null>100", "a=100"]);
+  // Unset (or unknown): the ladder's ranked number, 5 by default, so nobody
+  // here; ranked after 1, everyone answered about.
+  calls.length = 0;
+  sandbox.settings = { ladderRatingSync: true, ladderRatingSyncMinAnswers: "7" };
+  assert.equal(await sync(), 0);
+  sandbox.settings = { ladderRatingSync: true, ladderRankedAnswers: "1" };
+  assert.equal(await sync(), 3);
+  // Below the minimum after Curator rated them: b's 60 (still Curator's)
+  // goes back to unrated; c's was changed in Stash since and stays. Both
+  // writes are forgotten.
+  calls.length = 0;
+  sandbox.settings = { ladderRatingSync: true, ladderRatingSyncMinAnswers: "3" };
+  sandbox.writes = [
+    { performer_id: "a", original_rating100: null, written_rating100: 100 },
+    { performer_id: "b", original_rating100: null, written_rating100: 60 },
+    { performer_id: "c", original_rating100: 40, written_rating100: 20 },
+  ];
+  sandbox.stashPerformerRatings = async (ids) => Object.fromEntries(ids.map((id) => [id, { a: 100, b: 60, c: 70 }[id]]));
+  assert.equal(await sync(), 1);
+  same(calls, ["get_performer_ladder", "b=null", "clear_rating_writes", "b:null,c:70"]);
 })().catch((failure) => { console.error(failure); process.exit(1); });

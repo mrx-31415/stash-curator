@@ -3549,7 +3549,7 @@
     ladder.forEach((rung, i) => {
       const depth = i / (n - 1);
       // Low on the ladder, and not placed by your answers yet.
-      if (depth < 0.4 || exclude.has(rung.performer_id) || (Number(rung.answers) || 0) >= MATCHUP_PLACED_ANSWERS) return;
+      if (depth < 0.4 || exclude.has(rung.performer_id) || (Number(rung.answers) || 0) >= matchupRankedAnswers()) return;
       const place = `#${i + 1}`;
       const scenes = Number(rung.library_scenes) || 0;
       const reasons = [];
@@ -3680,7 +3680,7 @@
       + (rung.favorite ? 1 : 0)
       + (rung.rating100 != null ? Math.max(0, rung.rating100 - 50) / 50 : 0)
       + Math.log10(1 + scenes) / 2
-      + ((Number(rung.answers) || 0) < MATCHUP_PLACED_ANSWERS ? 0.6 : 0);
+      + ((Number(rung.answers) || 0) < matchupRankedAnswers() ? 0.6 : 0);
   }
   // `met`: pair keys ("a|b", lower id first) you have answered about.
   function crownPairKey(a, b) { return a < b ? `${a}|${b}` : `${b}|${a}`; }
@@ -3884,21 +3884,23 @@
   // the least answered go first, then the longest since their last answer,
   // each placed by a Climb run against the ladder. Ranked: at least
   // `target` answers.
-  const RANK_TARGETS = [1, 3, 5];
   const RANK_MIN_SCENES = [1, 3, 5, 10];
   // Pairs: two unsettled performers near each other on the ladder, or one
   // in five times someone well above or below. Climb: one at a time.
   const RANK_STYLES = ["pairs", "climb"];
+  // Pairs only. Finish: keep one performer until they're ranked, so their
+  // dots fill. Mix: two new faces every pick, the least answered first.
+  const RANK_ORDERS = ["finish", "mix"];
   const FILL_FAR_SHARE = 0.2;
   const RANK_QUEUE = 25;
   const RANK_PREFS_KEY = "stash-curator:rank-everyone:v1";
   function storedRankPrefs() {
-    const prefs = { target: 3, minScenes: 3, style: "pairs" };
+    const prefs = { minScenes: 3, style: "pairs", order: "finish" };
     try {
       const stored = JSON.parse(localStorage.getItem(RANK_PREFS_KEY) || "{}");
-      if (RANK_TARGETS.includes(stored.target)) prefs.target = stored.target;
       if (RANK_MIN_SCENES.includes(stored.minScenes)) prefs.minScenes = stored.minScenes;
       if (RANK_STYLES.includes(stored.style)) prefs.style = stored.style;
+      if (RANK_ORDERS.includes(stored.order)) prefs.order = stored.order;
     } catch (_) { /* Storage may be unavailable. */ }
     return prefs;
   }
@@ -3952,9 +3954,11 @@
   // The next pair to ask in Pairs: one of the least answered, against
   // unsettled neighbours on `order` (fewer than `target` answers first),
   // or now and then someone 10 to 40 places away. New pairs before
-  // rematches; never one in `queued`.
-  function fillPairPlan(entries, order, target, met, queued, random = Math.random, firstId = null) {
-    const queue = rankQueue(entries, new Set(), 3);
+  // rematches; never one in `queued`. `avoid`: ids not to start from when
+  // others are left (Mix: who is already in a queued pair).
+  function fillPairPlan(entries, order, target, met, queued, random = Math.random, firstId = null, avoid = null) {
+    const rotated = avoid?.size ? rankQueue(entries, avoid, 3) : [];
+    const queue = rotated.length ? rotated : rankQueue(entries, new Set(), 3);
     const first = (firstId && entries.find((entry) => entry.id === firstId)) || queue[Math.floor(random() * queue.length)];
     if (!first) return null;
     const answers = new Map(entries.map((entry) => [entry.id, Number(entry.answers) || 0]));
@@ -4167,13 +4171,18 @@
 
   // Fill the ladder: how close a performer is to ranked, one pip per
   // matchup; the pip an answer fills pops, and the last one says so.
+  const RANK_PIPS_MAX = 10;
   function RankPips({ have, need }) {
     const before = React.useRef(have);
     const fresh = have > before.current ? have : 0;
     React.useEffect(() => { before.current = have; }, [have]);
     const done = have >= need;
     return React.createElement("span", { className: `curator-rank-pips${done ? " is-done" : ""}${done && fresh ? " is-just-done" : ""}`, title: done ? `Ranked: ${have} matchups` : `${have} of ${need} matchups to be ranked` },
-      Array.from({ length: need }, (_, i) => React.createElement("i", { key: i, className: `${i < have ? "is-on" : ""}${fresh && i === Math.min(have, need) - 1 ? " is-fresh" : ""}` })),
+      need > RANK_PIPS_MAX
+        // Too many to count as dots on a card: a short bar fills instead.
+        ? React.createElement("b", { className: `curator-rank-pips-bar${fresh ? " is-fresh" : ""}`, "aria-hidden": "true" },
+          React.createElement("span", { style: { width: `${Math.min(100, (have / need) * 100)}%` } }))
+        : Array.from({ length: need }, (_, i) => React.createElement("i", { key: i, className: `${i < have ? "is-on" : ""}${fresh && i === Math.min(have, need) - 1 ? " is-fresh" : ""}` })),
       React.createElement("small", null, done ? (fresh && have === need ? "Ranked!" : "ranked") : `${have}/${need}`));
   }
   function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore, pips = null }) {
@@ -4231,7 +4240,7 @@
     );
   }
 
-  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, onWrite = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef }) {
+  function MatchupLadder({ ladder, pairIds, placingId, celebrateId, runOpen, onPlace, onShowAll = null, onWrite = null, outcome, mode, reach, onMode, named, onNamed, railRef, railScrollRef, stripRef, stripScrollRef, stripHidden = false }) {
     const kind = React.useContext(MatchupKindContext);
     const rail = ladderLayout(ladder, pairIds, "rail", mode, reach);
     const strip = ladderLayout(ladder, pairIds, "strip", mode);
@@ -4327,7 +4336,9 @@
         ),
         React.createElement("p", { className: "curator-ladder-note" }, kind.ladderNote)
       ),
-      React.createElement(
+      // The strip (narrow screens) follows the pair; with a setup open there
+      // is none, and three rungs and "…" only read as a list cut short.
+      !stripHidden && React.createElement(
         "section",
         { className: "curator-ladder-strip", "aria-label": kind.ladderLabel },
         React.createElement(
@@ -4612,25 +4623,94 @@
   }
 
   // "Ranking done": the share of your top performers (most weight in For
-  // You) placed on the ladder. A performer is placed after
-  // MATCHUP_PLACED_ANSWERS answers (a fifth per answer), or already when
-  // viewing settles them (MATCHUP_SETTLED_BY_VIEWING); partial viewing
-  // confidence says how much you like someone, not where they rank.
-  // Mirrored by performerMatchupPlacedAnswers and
-  // performerMatchupSettledByViewing in core/performermatchup.go (the picker).
-  // Five, not three: replaying the answers so far, a performer's ladder spot
+  // You) ranked on the ladder: a box fills a step per answer and is full
+  // after the ladder's ranked number of them (MATCHUP_PLACED_ANSWERS by
+  // default). Matchups only: viewing says how much you like someone, not
+  // where they rank, so a box means the same as "ranked" everywhere else.
+  // Mirrored by performerMatchupPlacedAnswers in core/performermatchup.go
+  // (the picker). MATCHUP_SETTLED_BY_VIEWING only adds a note to a box's
+  // card. Five, not three: replaying the answers so far, a performer's ladder spot
   // after three answers was still typically 30-50 places from where all of
   // them put it; after five, about half that.
   const MATCHUP_PLACED_ANSWERS = 5;
   const MATCHUP_SETTLED_BY_VIEWING = 0.9;
+  // The ladder's ranked number: answers that rank a performer or studio,
+  // the same everywhere (the boxes, Fill the ladder, the Ladder tabs, the
+  // sync to Stash ratings). The plugin setting ladderRankedAnswers, shared
+  // by every browser; MATCHUP_PLACED_ANSWERS by default. The core reads the
+  // same setting (matchupRankedAnswers in core/performermatchup.go).
+  const MATCHUP_RANKED_CHOICES = [1, 3, 5, 10, 20];
+  const MATCHUP_RANKED_EVENT = "stash-curator:ladder-ranked";
+  let matchupRankedNow = MATCHUP_PLACED_ANSWERS;
+  function matchupRankedFrom(settings) {
+    const value = Number(settings?.ladderRankedAnswers);
+    return MATCHUP_RANKED_CHOICES.includes(value) ? value : MATCHUP_PLACED_ANSWERS;
+  }
+  function matchupRankedAnswers() { return matchupRankedNow; }
+  function noteMatchupRanked(value) {
+    if (!MATCHUP_RANKED_CHOICES.includes(value) || value === matchupRankedNow) return;
+    matchupRankedNow = value;
+    window.dispatchEvent?.(new Event(MATCHUP_RANKED_EVENT));
+  }
+  // The ranked number for a component, re-rendered when it changes (here or
+  // in Settings); read from Stash's plugin settings once per mount.
+  function useMatchupRanked() {
+    const [value, setValue] = React.useState(matchupRankedNow);
+    React.useEffect(() => {
+      let current = true;
+      const update = () => { if (current) setValue(matchupRankedNow); };
+      window.addEventListener(MATCHUP_RANKED_EVENT, update);
+      getPluginSettings().then((settings) => { noteMatchupRanked(matchupRankedFrom(settings)); update(); }, () => {});
+      return () => { current = false; window.removeEventListener(MATCHUP_RANKED_EVENT, update); };
+    }, []);
+    return value;
+  }
+  // Saves a new ranked number for every browser. Who counts as ranked moves,
+  // so the ratings sync (when on) catches up.
+  async function saveMatchupRanked(value) {
+    const settings = await getPluginSettings();
+    // configurePlugin replaces the whole map: send it all.
+    await configurePlugin({ ...settings, ladderRankedAnswers: String(value) });
+    noteMatchupRanked(value);
+    scheduleLadderRatingSync();
+  }
+  // The ranked number as chips (Fill the ladder's setup) or a compact select
+  // (the boxes' legend, the Ladder tabs).
+  function MatchupRankedPicker({ chips = false, label = "Ranked after" }) {
+    const ranked = useMatchupRanked();
+    const [saving, setSaving] = React.useState(false);
+    const [failure, setFailure] = React.useState("");
+    const choose = async (value) => {
+      if (value === ranked || saving) return;
+      setSaving(true);
+      setFailure("");
+      try { await saveMatchupRanked(value); } catch (error) { setFailure(error.message); } finally { setSaving(false); }
+    };
+    const title = "How many matchups rank a performer or studio. The same everywhere: the boxes, Fill the ladder, the Ladder tab and the Stash ratings sync.";
+    if (chips) {
+      return React.createElement("div", { className: "curator-setup-field", title },
+        React.createElement("span", null, `${label} (matchups)`),
+        React.createElement("div", { className: "curator-setup-chips", role: "radiogroup", "aria-label": label, "aria-busy": saving },
+          MATCHUP_RANKED_CHOICES.map((value) => React.createElement("button", {
+            key: value, type: "button", role: "radio", "aria-checked": ranked === value, disabled: saving,
+            className: `curator-setup-chip${ranked === value ? " is-active" : ""}`, onClick: () => choose(value),
+          }, String(value)))),
+        failure && React.createElement("small", { className: "text-danger" }, failure));
+    }
+    return React.createElement("label", { className: "curator-ranked-picker", title },
+      React.createElement("span", null, label),
+      React.createElement("select", {
+        className: "form-control form-control-sm", value: ranked, disabled: saving, "aria-label": `${label} (matchups)`,
+        onChange: (event) => choose(Number(event.target.value)),
+      }, MATCHUP_RANKED_CHOICES.map((value) => React.createElement("option", { key: value, value }, value === 1 ? "1 matchup" : `${value} matchups`))),
+      failure && React.createElement("small", { className: "text-danger" }, failure));
+  }
   const MATCHUP_STREAK_MILESTONES = [5, 10, 25, 50, 100];
   function matchupRankingDone(targets, ladder) {
     if (!targets || !targets.length) return null;
     const answers = {};
     for (const rung of ladder) answers[rung.performer_id] = Number(rung.answers) || 0;
-    const placed = targets.reduce((sum, target) => sum + ((Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING
-      ? 1
-      : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS)), 0);
+    const placed = targets.reduce((sum, target) => sum + Math.min(1, (answers[target.performer_id] || 0) / matchupRankedAnswers()), 0);
     return (100 * placed) / targets.length;
   }
 
@@ -4689,9 +4769,8 @@
   function MatchupCellCard({ target, left, top, answers, rank }) {
     const kind = React.useContext(MatchupKindContext);
     const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
-    const status = settled ? "Settled by your viewing"
-      : answers >= MATCHUP_PLACED_ANSWERS ? `Placed: ${answers} answers`
-      : `${answers} of ${MATCHUP_PLACED_ANSWERS} answers`;
+    const status = (answers >= matchupRankedAnswers() ? `Ranked: ${answers} answers` : `${answers} of ${matchupRankedAnswers()} answers to be ranked`)
+      + (settled ? " · well known from your viewing" : "");
     return React.createElement(
       "span",
       { className: "curator-matchup-cell-card", style: { left: `${left}px`, top: `${top}px` }, role: "tooltip" },
@@ -4726,11 +4805,11 @@
     const width = `${Math.round(share * 1000) / 10}%`;
     return React.createElement("div", { className: `curator-rank-progress${big ? " is-big" : ""}${burst ? " is-gaining" : ""}` },
       React.createElement("div", { className: "curator-rank-head" },
-        React.createElement("span", null, "Your ladder is "),
+        React.createElement("span", null, "Your library is "),
         React.createElement("strong", { key: burst ? `p${burst.id}` : "p", className: burst ? "is-bumped" : "" }, progress ? `${((shown ?? tenths) / 10).toFixed(1)}%` : "…"),
         React.createElement("span", null, " ranked"),
         burst && React.createElement("span", { key: `g${burst.id}`, className: "curator-rank-gain", "aria-hidden": "true" }, `+${burst.gained}`)),
-      React.createElement("div", { className: "curator-rank-meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": progress?.total || 0, "aria-valuenow": progress?.ranked || 0, "aria-label": "Your ladder ranked" },
+      React.createElement("div", { className: "curator-rank-meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": progress?.total || 0, "aria-valuenow": progress?.ranked || 0, "aria-label": "Your library ranked" },
         React.createElement("span", { className: "curator-rank-fill", style: { width } }),
         burst && React.createElement("span", { key: `s${burst.id}`, className: "curator-rank-sparks", style: { left: width }, "aria-hidden": "true" },
           Array.from({ length: 12 }, (_, i) => React.createElement("i", { key: i, style: { "--a": `${i * 30 + 10}deg`, "--d": `${18 + (i % 3) * 10}px` } })))),
@@ -4740,6 +4819,7 @@
   }
   function MatchupProgress({ done, targets, ladder, pairIds, confidence, streak, ended, glow, cellRef, streakRef, filling, justPlaced, modes, library = null }) {
     const kind = React.useContext(MatchupKindContext);
+    const ranked = useMatchupRanked();
     const nodes = React.useRef({});
     const percent = done == null ? null : Math.floor(done);
     const [hovered, setHovered] = React.useState(null);
@@ -4758,14 +4838,14 @@
     return React.createElement(
       "div",
       { className: `curator-matchup-progress${filling ? " is-filling" : ""}${justPlaced?.size ? " is-celebrating" : ""}`, title: [
-        `Your top ${targets.length} ${kind.plural} by weight in For You, one cell each. A cell fills a fifth per answer about it; ones your viewing has clearly settled start full.`,
+        `Your top ${targets.length} ${kind.plural} by weight in For You, one cell each. A cell fills ${ranked === 1 ? "with one answer" : `a ${ranked === 3 ? "third" : ranked === 5 ? "fifth" : ranked === 10 ? "tenth" : "twentieth"} per answer`} about it and is full once they're ranked.`,
         agreement != null ? `Curator predicts ${agreement}% of your picks from your viewing and your other answers.` : "",
       ].filter(Boolean).join(" ") },
       React.createElement("div", { className: "curator-matchup-progress-head" },
-        libraryPercent == null && React.createElement("span", null, "Ranking"),
+        libraryPercent == null && React.createElement("span", null, `Your top ${targets.length}`),
         libraryPercent == null && React.createElement("strong", null, `${shown}%`),
-        libraryPercent == null && React.createElement("span", null, "done"),
-        libraryPercent == null && React.createElement("small", null, `· your top ${targets.length} ${kind.plural}`),
+        libraryPercent == null && React.createElement("span", null, "ranked"),
+        libraryPercent == null && React.createElement("small", null, `· by weight in For You`),
         React.createElement("span", { className: "curator-matchup-spacer" }),
         modes || null,
         React.createElement("span", { className: "curator-matchup-streak-wrap", ref: streakRef },
@@ -4776,10 +4856,9 @@
           streak === 0 && ended > 1 && React.createElement("span", { key: `e${ended}`, className: "curator-matchup-streak is-ended" }, `Streak ended at ${ended}`),
           milestone && React.createElement(MatchupConfetti, { key: `c${streak}`, burst: streak }))),
       libraryPercent != null && React.createElement(RankMeter, { progress: library, target: library.target, noun: kind.plural, big: true }),
-      libraryPercent == null && React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Ranking ${percent}% done` },
+      libraryPercent == null && React.createElement("div", { className: "curator-matchup-cells", role: "img", "aria-label": `Your top ${targets.length} ${kind.plural}: ${percent}% ranked` },
         targets.map((target) => {
-          const settled = (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING;
-          const level = settled ? 1 : Math.min(1, (answers[target.performer_id] || 0) / MATCHUP_PLACED_ANSWERS);
+          const level = Math.min(1, (answers[target.performer_id] || 0) / matchupRankedAnswers());
           return React.createElement("span", {
             key: target.performer_id,
             ref: (node) => { cellRef(target.performer_id, node); if (node) nodes.current[target.performer_id] = node; else delete nodes.current[target.performer_id]; },
@@ -4790,7 +4869,7 @@
             onMouseLeave: () => setHovered(null),
             onBlur: () => setHovered(null),
             onClick: (event) => { const node = event.currentTarget; setHovered((current) => current && current.target === target ? null : { target, left: node.offsetLeft + node.offsetWidth / 2, top: node.offsetTop }); },
-            className: `curator-matchup-cell${settled ? " is-settled" : ""}${level >= 1 && !settled ? " is-placed" : ""}${glow.has(target.performer_id) ? " is-glowing" : ""}${justPlaced?.has(target.performer_id) ? " is-just-placed" : ""}${pairIds.includes(target.performer_id) ? " is-current" : ""}`,
+            className: `curator-matchup-cell${level >= 1 ? " is-placed" : ""}${glow.has(target.performer_id) ? " is-glowing" : ""}${justPlaced?.has(target.performer_id) ? " is-just-placed" : ""}${pairIds.includes(target.performer_id) ? " is-current" : ""}`,
           }, React.createElement("span", { style: { height: `${Math.round(level * 100)}%` } }));
         }),
         [...(justPlaced || [])].map((id) => {
@@ -4804,10 +4883,10 @@
         })),
       libraryPercent == null && React.createElement("p", { className: "curator-matchup-legend" },
         `Each box is one of your top ${targets.length} ${kind.plural}. `,
-        React.createElement("span", { className: "curator-matchup-swatch is-settled", "aria-hidden": "true" }), " settled by viewing ",
-        React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), ` fills a fifth per answer `,
-        React.createElement("span", { className: "curator-matchup-swatch is-placed", "aria-hidden": "true" }), " placed ",
-        React.createElement("span", { className: "curator-matchup-swatch is-current", "aria-hidden": "true" }), " in this matchup")
+        React.createElement("span", { className: "curator-matchup-swatch is-filling", "aria-hidden": "true" }), " fills per answer ",
+        React.createElement("span", { className: "curator-matchup-swatch is-placed", "aria-hidden": "true" }), " ranked ",
+        React.createElement("span", { className: "curator-matchup-swatch is-current", "aria-hidden": "true" }), " in this matchup ",
+        React.createElement(MatchupRankedPicker, null))
     );
   }
 
@@ -5281,11 +5360,40 @@
     await operation({ operation: "record_rating_writes", items: items.map((item) => ({ performer_id: item.performer_id, current_rating100: item.current, written_rating100: item.next })) });
     await setStashPerformerRatings(items.map((item) => ({ id: item.performer_id, rating100: item.next })), onProgress);
   }
+  // Settings → Matchups before a rating syncs: who the sync (and the Ladder
+  // tab's "answered" scope) rates, so a performer isn't rated off one pick.
+  const LADDER_SYNC_MIN_ANSWERS = [1, 3, 5, 10, 20];
+  function ladderSyncMinAnswers(settings) {
+    const value = Number(settings?.ladderRatingSyncMinAnswers);
+    return LADDER_SYNC_MIN_ANSWERS.includes(value) ? value : matchupRankedFrom(settings);
+  }
+  // Ratings Curator wrote for performers now below the minimum (it went up
+  // since): they get their earlier rating back, unless it was changed in
+  // Stash since, which stays. Either way Curator forgets the write.
+  async function unrankedRatingPlan(ladder, writes, minAnswers) {
+    const rated = new Set(ladderSyncRungs(ladder, minAnswers).map((rung) => rung.performer_id));
+    const unranked = (writes || []).filter((write) => !rated.has(write.performer_id));
+    if (!unranked.length) return { restore: [], changed: [], live: {} };
+    const live = await stashPerformerRatings(unranked.map((write) => write.performer_id));
+    return { ...ratingRestorePlan(unranked, live), live };
+  }
+  async function applyUnrankedPlan(plan) {
+    if (plan.restore.length) await setStashPerformerRatings(plan.restore.map((write) => ({ id: write.performer_id, rating100: write.original_rating100 })), () => {});
+    const items = [
+      ...plan.restore.map((write) => ({ performer_id: write.performer_id, rating100: write.original_rating100 })),
+      ...plan.changed.map((write) => ({ performer_id: write.performer_id, rating100: plan.live[write.performer_id] ?? null })),
+    ];
+    if (items.length) await operation({ operation: "clear_rating_writes", items });
+    return plan.restore.length;
+  }
+  function ladderSyncRungs(ladder, minAnswers = 1) {
+    return (ladder || []).filter((rung) => Number(rung.answers) >= Math.max(1, minAnswers));
+  }
   // The ladder's Stash ratings that are out of date: the performers you've
-  // answered about, keeping ratings set elsewhere (what the automatic sync
+  // answered about (at least `minAnswers` times), keeping ratings set elsewhere (what the automatic sync
   // writes, and what the Ladder tab's Update offers).
-  async function ladderRatingsBehind(ladder) {
-    const answered = (ladder || []).filter((rung) => Number(rung.answers) > 0);
+  async function ladderRatingsBehind(ladder, minAnswers = 1) {
+    const answered = ladderSyncRungs(ladder, minAnswers);
     if (!answered.length) return [];
     return ladderRatingPlan(answered, await stashPerformerRatings(answered.map((rung) => rung.performer_id)), true);
   }
@@ -5303,11 +5411,14 @@
     if (ladderSyncing) return ladderSyncing;
     ladderSyncing = (async () => {
       try {
-        if ((await getPluginSettings().catch(() => ({}))).ladderRatingSync !== true) return 0;
+        const settings = await getPluginSettings().catch(() => ({}));
+        if (settings.ladderRatingSync !== true) return 0;
         const result = await operation({ operation: "get_performer_ladder" });
-        const items = await ladderRatingsBehind(result?.ladder);
+        const minAnswers = ladderSyncMinAnswers(settings);
+        const items = await ladderRatingsBehind(result?.ladder, minAnswers);
         if (items.length) await writeLadderRatings(items);
-        return items.length;
+        const restored = await applyUnrankedPlan(await unrankedRatingPlan(result?.ladder, result?.rating_writes, minAnswers));
+        return items.length + restored;
       } finally {
         ladderSyncing = null;
       }
@@ -5322,6 +5433,7 @@
   const LADDER_PAGE_FILTERS = [
     { value: "all", label: "Everyone" },
     { value: "answered", label: "Answered about" },
+    { value: "ranked", label: "Ranked" },
     { value: "favourites", label: "Favourites" },
     { value: "rated", label: "Rated by you" },
     { value: "curator", label: "Rated by Curator" },
@@ -5333,7 +5445,7 @@
     { value: "scenes", label: "Scenes" },
     { value: "answers", label: "Answers" },
   ];
-  function PerformerLadderPage({ active = true, onBack = null, onPlace = null, openWrite = 0 }) {
+  function PerformerLadderPage({ active = true, onBack = null, onPlace = null, openWrite = 0, generation = 0, onCleared = null }) {
     const routerHistory = useHistory();
     const routeLocation = useLocation();
     const pageRef = React.useRef(null);
@@ -5362,6 +5474,10 @@
     // automatic sync on, it catches up instead.
     const [behind, setBehind] = React.useState(null);
     const [autoSync, setAutoSync] = React.useState(false);
+    const [minAnswers, setMinAnswers] = React.useState(() => matchupRankedAnswers());
+    const ranked = useMatchupRanked();
+    // Ratings Curator wrote for performers below the minimum, to put back.
+    const [unranked, setUnranked] = React.useState(null);
     React.useEffect(() => {
       if (!active || !data) return undefined;
       let current = true;
@@ -5369,20 +5485,23 @@
         const settings = await getPluginSettings().catch(() => ({}));
         if (!current) return;
         setAutoSync(settings.ladderRatingSync === true);
+        setMinAnswers(ladderSyncMinAnswers(settings));
         if (settings.ladderRatingSync === true) {
           const wrote = await syncLadderRatings().catch(() => 0);
           if (current && wrote) load();
           if (current) setBehind([]);
           return;
         }
-        if (!(data.rating_writes || []).length) { setBehind(null); return; }
-        const items = await ladderRatingsBehind(data.ladder).catch(() => null);
-        if (current) setBehind(items);
+        if (!(data.rating_writes || []).length) { setBehind(null); setUnranked(null); return; }
+        const items = await ladderRatingsBehind(data.ladder, ladderSyncMinAnswers(settings)).catch(() => null);
+        const back = await unrankedRatingPlan(data.ladder, data.rating_writes, ladderSyncMinAnswers(settings)).catch(() => null);
+        if (current) { setBehind(items); setUnranked(back); }
       })();
       return () => { current = false; };
-    }, [active, data, load]);
-    // Fresh each time the tab opens: answers since change the order.
-    React.useEffect(() => { if (active) load(); }, [load, active]);
+    }, [active, data, load, ranked]);
+    // Fresh each time the tab opens (answers since change the order) or
+    // after Start over.
+    React.useEffect(() => { if (active) load(); }, [load, active, generation]);
     // Keys: / searches, W opens Write, Esc closes a panel (or goes back to
     // the matchups, as M does).
     const panelRef = React.useRef(null);
@@ -5409,7 +5528,9 @@
     useCuratorActivity("performer-ladder", data === null && !error, "Loading your ladder…");
     const ladder = data?.ladder || [];
     const writes = data?.rating_writes || [];
-    const answered = ladder.filter((rung) => Number(rung.answers) > 0);
+    const answered = ladderSyncRungs(ladder, minAnswers);
+    const behindCount = (behind?.length || 0) + (unranked?.restore.length || 0);
+    const rankedCount = ladder.filter((rung) => (Number(rung.answers) || 0) >= ranked).length;
     // The plan needs Stash's live ratings: looked up when the panel opens
     // or an option changes.
     React.useEffect(() => {
@@ -5464,7 +5585,7 @@
     if (data === null) return error ? React.createElement("div", { className: "alert alert-warning" }, error) : null;
     const text = query.trim().toLowerCase();
     const keep = {
-      all: () => true, answered: (rung) => Number(rung.answers) > 0, favourites: (rung) => !!rung.favorite,
+      all: () => true, answered: (rung) => Number(rung.answers) > 0, ranked: (rung) => (Number(rung.answers) || 0) >= ranked, favourites: (rung) => !!rung.favorite,
       rated: (rung) => rung.rating100 != null, curator: (rung) => rung.curator_rating100 != null,
     }[filter];
     const rows = ladder.map((rung, at) => ({ rung, at })).filter(({ rung }) => keep(rung) && (!text || (rung.name || "").toLowerCase().includes(text)));
@@ -5491,7 +5612,7 @@
       React.createElement("p", { className: "curator-mode-setup-lead" },
         `Your #1 gets ${LADDER_RATING_TOP} (5 stars), the last ${LADDER_RATING_BOTTOM} (1 star), evenly by place. Curator remembers every rating it replaces, so Restore can put them back, and it keeps reading your own ratings from before, so these don't feed back into your recommendations.`),
       React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Who"),
-        chips([{ value: "answered", label: `Answered about (${answered.length})` }, { value: "ladder", label: `Whole ladder (${ladder.length})` }], scope, setScope)),
+        chips([{ value: "answered", label: `${minAnswers === ranked ? "Ranked" : minAnswers > 1 ? `${minAnswers}+ matchups` : "Answered about"} (${answered.length})` }, { value: "ladder", label: `Whole ladder (${ladder.length})` }], scope, setScope)),
       React.createElement("div", { className: "curator-setup-field" }, React.createElement("span", null, "Existing ratings"),
         chips([{ value: true, label: "Keep them (only fill unrated)" }, { value: false, label: "Replace them" }], keepOwn, setKeepOwn)),
       !shownPlan && React.createElement("p", { className: "curator-mode-setup-lead" }, "Reading the ratings in Stash…"),
@@ -5527,17 +5648,19 @@
       React.createElement("div", { className: "curator-ladder-page-head" },
         React.createElement("div", null,
           React.createElement("strong", null, `${ladder.length} performers`),
-          React.createElement("small", null, ` · ${answered.length} answered about${writes.length ? ` · ${writes.length} rated by Curator` : ""}`)),
+          React.createElement("small", null, ` · ${ladder.filter((rung) => Number(rung.answers) > 0).length} answered about · ${rankedCount} ranked${writes.length ? ` · ${writes.length} rated by Curator` : ""}`)),
+        React.createElement(MatchupRankedPicker, null),
         React.createElement("span", { className: "curator-matchup-spacer" }),
         autoSync
           ? React.createElement("small", { className: "curator-ladder-sync" }, "Stash ratings follow the ladder (Settings)")
-          : behind?.length > 0 && React.createElement("small", { className: "curator-ladder-sync" },
-            `${behind.length} Stash ${behind.length === 1 ? "rating is" : "ratings are"} behind the ladder · `,
+          : behindCount > 0 && React.createElement("small", { className: "curator-ladder-sync" },
+            `${behindCount} Stash ${behindCount === 1 ? "rating is" : "ratings are"} behind the ladder · `,
             React.createElement(Button, { size: "sm", variant: "link", disabled: !!progress, onClick: async () => {
-              setProgress({ done: 0, total: behind.length });
+              setProgress({ done: 0, total: behindCount });
               try {
-                await writeLadderRatings(behind, (done) => setProgress({ done, total: behind.length }));
-                setNote(`Updated ${behind.length} ${behind.length === 1 ? "rating" : "ratings"} in Stash.`);
+                await writeLadderRatings(behind || [], (done) => setProgress({ done, total: behindCount }));
+                if (unranked) await applyUnrankedPlan(unranked);
+                setNote(`Updated ${behindCount} ${behindCount === 1 ? "rating" : "ratings"} in Stash.`);
               } catch (failure) {
                 setError(failure.message);
               } finally {
@@ -5545,6 +5668,7 @@
                 load();
               }
             } }, "Update")),
+        React.createElement(ClearMatchupsButton, { kind: "performer", count: Math.round(ladder.reduce((sum, rung) => sum + (Number(rung.answers) || 0), 0) / 2), ratingWrites: writes.length, onCleared: () => { setPanel(null); setNote(""); onCleared?.(); } }),
         writes.length > 0 && React.createElement(Button, { size: "sm", variant: "outline-secondary", onClick: () => setPanel(panel === "restore" ? null : "restore") }, "Restore earlier ratings…"),
         React.createElement(Button, { size: "sm", variant: "primary", disabled: !ladder.length, onClick: () => setPanel(panel === "write" ? null : "write") }, "Write to Stash ratings…")),
       writePanel, restorePanel,
@@ -5561,10 +5685,9 @@
           React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
           React.createElement("span", { className: "curator-ladder-list-name" },
             React.createElement("a", { href: `/performers/${rung.performer_id}` }, rung.name),
-            React.createElement("small", null, [
-              `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
-              `${Number(rung.library_scenes) || 0} scenes`,
-            ].join(" · "))),
+            React.createElement("small", null,
+              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              ` · ${Number(rung.library_scenes) || 0} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
             rung.favorite && React.createElement("span", { title: "Favourite in Stash" }, "♥"),
             rung.rating100 != null && React.createElement("span", { title: "Your rating in Stash" }, `★${rung.rating100}`),
@@ -5715,7 +5838,8 @@
 
   // The studio ladder: every studio you've answered about (and the ones on
   // screen), best liked first, with Stash's favourite and rating beside it.
-  function StudioLadderPage({ active, ladder, onBack, onPlace }) {
+  function StudioLadderPage({ active, ladder, onBack, onPlace, onCleared }) {
+    const ranked = useMatchupRanked();
     const [query, setQuery] = React.useState("");
     const pageRef = React.useRef(null);
     React.useEffect(() => {
@@ -5743,8 +5867,10 @@
       React.createElement("div", { className: "curator-ladder-page-head" },
         React.createElement("div", null,
           React.createElement("strong", null, `${answered.length} ${answered.length === 1 ? "studio" : "studios"}`),
-          React.createElement("small", null, " · best liked first")),
-        React.createElement("span", { className: "curator-matchup-spacer" })),
+          React.createElement("small", null, ` · ${answered.filter((rung) => (Number(rung.answers) || 0) >= ranked).length} ranked · best liked first`)),
+        React.createElement("span", { className: "curator-matchup-spacer" }),
+        React.createElement(MatchupRankedPicker, null),
+        React.createElement(ClearMatchupsButton, { kind: "studio", count: Math.round(answered.reduce((sum, rung) => sum + (Number(rung.answers) || 0), 0) / 2), onCleared })),
       React.createElement("p", { className: "curator-mode-setup-lead" }, "Studios you've answered about, in the order your picks give them. Climb sends one up against the others to find its place."),
       React.createElement("div", { className: "curator-ladder-page-tools" },
         React.createElement("input", { className: "form-control form-control-sm", type: "search", placeholder: "Find a studio…", value: query, onChange: (event) => setQuery(event.target.value) })),
@@ -5755,10 +5881,9 @@
           React.createElement(MatchupPortrait, { performerId: rung.performer_id }),
           React.createElement("span", { className: "curator-ladder-list-name" },
             React.createElement("strong", null, rung.name),
-            React.createElement("small", null, [
-              `${Number(rung.answers) || 0} ${Number(rung.answers) === 1 ? "answer" : "answers"}`,
-              `${(Number(rung.library_scenes) || 0).toLocaleString()} scenes`,
-            ].join(" · "))),
+            React.createElement("small", null,
+              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              ` · ${(Number(rung.library_scenes) || 0).toLocaleString()} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
             [rung.favorite ? "★ favourite" : "", rung.rating100 != null ? `rated ${rung.rating100}` : ""].filter(Boolean).join(" · ")),
           React.createElement("span", { className: "curator-tag-ladder-actions" },
@@ -5786,6 +5911,39 @@
     next?.focus();
   }
 
+  // The Ladder tab's "Start over…": deletes every matchup answer of this
+  // kind (performer or studio) and nothing else, so the ladder is built
+  // again from scratch. Ratings Curator wrote stay recorded for Restore.
+  function ClearMatchupsButton({ kind, count, ratingWrites = 0, onCleared }) {
+    const [busy, setBusy] = React.useState(false);
+    const [failure, setFailure] = React.useState("");
+    const noun = kind === "studio" ? "studio" : "performer";
+    async function clear() {
+      const lines = [
+        `Delete all ${count.toLocaleString()} ${noun} matchup ${count === 1 ? "answer" : "answers"} and start your ${noun} ladder over?`,
+        "Your recommendations lose what these answers taught them; viewing history, ratings and other answers stay. This can't be undone.",
+      ];
+      if (ratingWrites) lines.push(`The ${ratingWrites} Stash ${ratingWrites === 1 ? "rating" : "ratings"} Curator wrote stay as they are; Restore earlier ratings on this tab still puts the old ones back.`);
+      if (!window.confirm(lines.join("\n\n"))) return;
+      setBusy(true);
+      setFailure("");
+      try {
+        await operation({ operation: "clear_matchups", kind: noun, confirmation: "CLEAR" });
+        onCleared?.();
+      } catch (error) {
+        setFailure(error.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+    return React.createElement(React.Fragment, null,
+      failure && React.createElement("small", { className: "text-danger", role: "status" }, failure),
+      React.createElement(Button, {
+        size: "sm", variant: "link", className: "curator-ladder-clear", disabled: busy || !count, onClick: clear,
+        title: `Delete your ${noun} matchup answers and build the ladder again; nothing else is touched`,
+      }, busy ? "Clearing…" : "Start over…"));
+  }
+
   // Performer matchups has two tabs: the matchups, and the whole ladder
   // (?tab=ladder; an old section=ladder link lands there too). The matchups
   // stay mounted while the ladder shows, so a run in progress waits.
@@ -5801,6 +5959,9 @@
     React.useEffect(() => { if (tab === "ladder") setLadderSeen(true); }, [tab]);
     const control = React.useRef(null);
     const [openWrite, setOpenWrite] = React.useState(0);
+    // Bumped by Start over: the matchups page mounts afresh, its answers gone.
+    const [generation, setGeneration] = React.useState(0);
+    const cleared = () => { clearSlateCache(); setGeneration((n) => n + 1); };
     const setTab = (next, write = false) => {
       if (write) setOpenWrite((n) => n + 1);
       const params = new URLSearchParams(routeLocation.search);
@@ -5816,16 +5977,16 @@
       tabbed && React.createElement("div", { className: "curator-matchup-tabs", role: "tablist", "aria-label": `${kind.nouns.One} matchups` },
         tabButton("play", "🆚 Matchups", "M"), tabButton("ladder", "🪜 Ladder", "L")),
       React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "play" },
-        React.createElement(MatchupPage, { key: kind.activity, kind, controlRef: control, onShowLadder: (write) => setTab("ladder", write === true), onLadderData: kind.ladder === "tag" ? setTagData : kind.ladder === "studio" ? setStudioData : null })),
+        React.createElement(MatchupPage, { key: `${kind.activity}:${generation}`, kind, controlRef: control, onShowLadder: (write) => setTab("ladder", write === true), onLadderData: kind.ladder === "tag" ? setTagData : kind.ladder === "studio" ? setStudioData : null })),
       tabbed && ladderSeen && React.createElement("div", { className: "curator-matchup-tab-body", hidden: tab !== "ladder" },
         kind.ladder === "studio"
           ? React.createElement(StudioLadderPage, {
-            active: tab === "ladder", ladder: studioData?.ladder || [], onBack: () => setTab("play"),
+            active: tab === "ladder", ladder: studioData?.ladder || [], onBack: () => setTab("play"), onCleared: cleared,
             onPlace: (studio) => { setTab("play"); control.current?.place(studio); },
           })
           : kind.ladder === "performer"
           ? React.createElement(PerformerLadderPage, {
-            active: tab === "ladder", openWrite,
+            active: tab === "ladder", openWrite, generation, onCleared: cleared,
             onBack: () => setTab("play"),
             onPlace: (performer) => { setTab("play"); control.current?.place(performer); },
           })
@@ -5838,6 +5999,8 @@
   function MatchupPage({ kind, controlRef = null, onShowLadder = null, onLadderData = null }) {
     // The page's words for what it ranks ("performers", "studios").
     const N = kind.nouns;
+    // The ladder's ranked number (re-renders when it changes).
+    const ranked = useMatchupRanked();
     // Studios: the minimum number of scenes for one to come up.
     const [minScenes, setMinScenes] = React.useState(studioMinScenes);
     const [items, setItems] = React.useState(null);
@@ -5979,7 +6142,7 @@
     const fillFirst = React.useRef(null);
     const fillFocus = React.useRef(null);
     const rosterPool = roster && poolExtra !== "loading" ? roster.filter((entry) => rosterInPool(entry, pool.base, poolExtra)) : null;
-    const rankNow = rosterPool ? rankProgress(rosterPool, rankSetup.target) : null;
+    const rankNow = rosterPool ? rankProgress(rosterPool, ranked) : null;
     const poolRef = React.useRef(null);
     poolRef.current = poolSet;
     // Tag matchups: any pair, related pairs only, or a round within one
@@ -6159,7 +6322,7 @@
         const after = rosterAfterRun(rosterRef.current, done.id, done.picks);
         setRoster(after);
         rosterRef.current = after;
-        const progress = rankProgress(after.filter((entry) => rosterInPool(entry, pool.base, poolExtraRef.current)), rankRef.current.target);
+        const progress = rankProgress(after.filter((entry) => rosterInPool(entry, pool.base, poolExtraRef.current)), matchupRankedAnswers());
         checkedText = `${progress.ranked.toLocaleString()} of ${progress.total.toLocaleString()} ranked`;
       }
       pendingCelebration.current = {
@@ -6526,13 +6689,12 @@
       const rankOf = (rungs, id) => rungs.findIndex((rung) => rung.performer_id === id);
       const answersOf = (rungs, id) => Number((rungs.find((rung) => rung.performer_id === id) || {}).answers) || 0;
       const targetIds = new Set((targets || []).map((target) => target.performer_id));
-      // A box that fills with this answer (one viewing already settled was full).
-      const settledIds = new Set((targets || []).filter((target) => (Number(target.viewing_confidence) || 0) >= MATCHUP_SETTLED_BY_VIEWING).map((target) => target.performer_id));
-      const placedSides = [item.left, item.right].filter((side) => targetIds.has(side.performer_id) && !settledIds.has(side.performer_id)
-        && answersOf(before, side.performer_id) < MATCHUP_PLACED_ANSWERS
-        && answersOf(after, side.performer_id) >= MATCHUP_PLACED_ANSWERS);
+      // A box that fills with this answer.
+      const placedSides = [item.left, item.right].filter((side) => targetIds.has(side.performer_id)
+        && answersOf(before, side.performer_id) < matchupRankedAnswers()
+        && answersOf(after, side.performer_id) >= matchupRankedAnswers());
       const placed = placedSides.map((side) => side.name);
-      const isPlaced = (rungs, target) => settledIds.has(target.performer_id) || answersOf(rungs, target.performer_id) >= MATCHUP_PLACED_ANSWERS;
+      const isPlaced = (rungs, target) => answersOf(rungs, target.performer_id) >= matchupRankedAnswers();
       const placedCount = (targets || []).filter((target) => isPlaced(after, target)).length;
       // A run of your best liked (the boxes' order) completed by this answer
       const topDone = placedSides.length ? MATCHUP_TOP_RUNS.find((n) => (targets || []).length > n
@@ -6729,21 +6891,24 @@
       const met = new Set((answerItemsRef.current || []).map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
       const entries = () => list.filter((entry) => rosterInPool(entry, poolStateRef.current.base, poolExtraRef.current) && !fillDead.current.has(entry.id));
       const order = estimatedOrder(ladderRef.current, entries());
+      const mix = rankRef.current.order === "mix";
+      // Mix: start from someone not already in a queued pair.
+      const busy = mix ? new Set(upcoming.flatMap((item) => [String(item.left.performer_id), String(item.right.performer_id)])) : null;
       for (let tries = 0; tries < 6; tries += 1) {
         let firstId = fillFirst.current;
         fillFirst.current = null;
-        if (firstId) fillFocus.current = firstId;
-        const focus = fillFocus.current;
+        if (firstId && !mix) fillFocus.current = firstId;
+        const focus = mix ? null : fillFocus.current;
         if (!firstId && focus) {
           const entry = list.find((item) => item.id === focus);
           // Pairs already queued count toward them too.
           const pending = upcoming.filter((item) => [item.left.performer_id, item.right.performer_id].map(String).includes(focus)).length;
-          if (entry && !fillDead.current.has(focus) && (Number(entry.answers) || 0) + pending < rankRef.current.target) firstId = focus;
+          if (entry && !fillDead.current.has(focus) && (Number(entry.answers) || 0) + pending < matchupRankedAnswers()) firstId = focus;
           else fillFocus.current = null;
         }
-        const plan = fillPairPlan(entries(), order, rankRef.current.target, met, queued, Math.random, firstId);
+        const plan = fillPairPlan(entries(), order, matchupRankedAnswers(), met, queued, Math.random, firstId, busy);
         if (!plan) return null;
-        if (!fillFocus.current) fillFocus.current = plan.id;
+        if (!mix && !fillFocus.current) fillFocus.current = plan.id;
         if (plan.opponents.length) {
           try {
             const result = await kind.place(plan.id, plan.opponents, Math.floor(Math.random() * 3));
@@ -7369,13 +7534,14 @@
         const share = rankNow && rankNow.total ? rankNow.ranked / rankNow.total : 0;
         return panel("🧩 Fill the ladder",
           `Every ${N.one} in your library${poolSet ? ` (${poolText.toLowerCase()})` : ""}, not only the ones that shape your picks, the least answered first. ${rankSetup.style === "pairs" && kind.place
-            ? `Pairs: each pick puts two who still need answers against each other, near each other on your ladder, and now and then one against someone well above or below.`
+            ? `Pairs: each pick puts two who still need answers against each other, near each other on your ladder, and now and then one against someone well above or below. ${rankSetup.order === "mix" ? "Mix it up: two new faces every pick." : "One at a time: the same face stays until they're ranked."}`
             : `Climb each: one at a time, a few picks against neighbours on your ladder (jumping up or down while they keep winning or losing) find their place.`}`,
           React.createElement(React.Fragment, null,
-            React.createElement(RankMeter, { progress: rankNow, target: rankSetup.target, noun: N.many }),
+            React.createElement(RankMeter, { progress: rankNow, target: ranked, noun: N.many }),
             kind.place && chips("Style", RANK_STYLES, "style", (value) => (value === "pairs" ? "👥 Pairs" : "🧗 Climb each")),
-            chips("Ranked after", RANK_TARGETS, "target", (value) => (value === 1 ? "1 matchup" : `${value} matchups`)),
-            !kind.minScenes && chips("Min. scenes", RANK_MIN_SCENES, "minScenes", (value) => `${value}+`),
+            kind.place && rankSetup.style === "pairs" && chips("Order", RANK_ORDERS, "order", (value) => (value === "finish" ? "🎯 One at a time" : "🔀 Mix it up")),
+            React.createElement(MatchupRankedPicker, { chips: true }),
+            !kind.minScenes && chips(`Include ${N.many} with scenes`, RANK_MIN_SCENES, "minScenes", (value) => (value === 1 ? "Any" : `${value}+`)),
             upNext.length > 0 && React.createElement("span", { className: "curator-placement-next-label" }, "Up next"),
             upNext.length > 0 && React.createElement("div", { className: "curator-setup-grid" },
               upNext.map((entry) => performerButton({ performer_id: entry.id, name: entry.name },
@@ -7434,7 +7600,7 @@
     const rankPipsFor = (id) => {
       if (activeMode !== "rank" || setup || !roster) return null;
       const entry = roster.find((item) => item.id === String(id));
-      return entry ? { have: Number(entry.answers) || 0, need: rankSetup.target } : null;
+      return entry ? { have: Number(entry.answers) || 0, need: ranked } : null;
     };
     const rankLabel = (side) => {
       const id = pair[side].performer_id;
@@ -7454,7 +7620,7 @@
       targets && React.createElement("div", { className: "curator-matchup-status" }, React.createElement(MatchupProgress, {
         done: matchupRankingDone(targets, shownLadder), targets, ladder: shownLadder, pairIds, confidence, streak,
         ended: streakEnded, glow, cellRef, streakRef, filling, justPlaced, modes: modeBar,
-        library: activeMode === "rank" && !setup && rankNow ? { ...rankNow, target: rankSetup.target } : null,
+        library: activeMode === "rank" && !setup && rankNow ? { ...rankNow, target: ranked } : null,
       })),
       !targets && modeBar && React.createElement("div", { className: "curator-matchup-status is-modes-only" }, modeBar),
       React.createElement(
@@ -7606,6 +7772,7 @@
           // While a result shows, the ladder centres on who was placed; with
           // no pair on screen it shows the top.
           pairIds: celebration ? [celebration.id] : pairIds.length && !setup ? pairIds : [shownLadder[0].performer_id],
+          stripHidden: !!setup && !celebration,
           placingId: run?.id || null,
           celebrateId: celebration?.id || null,
           runOpen: run ? runOpenIds(run) : poolSet,
@@ -16330,6 +16497,8 @@
         { key: "hidePageComments", type: "BOOLEAN", label: "Hide Curator's comments", description: "Hide Curator's chat bubbles on its own pages (welcome-backs, lane comments, card notes, Insights) and on Stash's scene and performer pages. Off by default." },
         { key: "chatVoice", type: "SELECT", default: "friend", options: [{ value: "friend", label: "Friend: warm and casual" }, { value: "clerk", label: "Clerk: dry and understated" }, { value: "connoisseur", label: "Connoisseur: refined" }, { value: "wit", label: "Wit: deadpan" }, { value: "minimalist", label: "Minimalist: just the facts" }, { value: "detective", label: "Detective: hardboiled noir" }, { value: "captain", label: "Captain: ship's log" }, { value: "butler", label: "Butler: at your service" }, { value: "classic", label: "Classic: the original chatty voice" }], label: "Curator's voice", description: "How Curator's comments sound, on its pages, Stash's scene and performer pages, and in ranking plugins. Each voice says the same things its own way." },
         { key: "ladderRatingSync", type: "BOOLEAN", label: "Sync ladder to Stash ratings", description: "After performer matchups, update performers' Stash ratings from your ladder by itself: your #1 gets 5 stars, the last 1. Only performers you've answered about, and ratings you set elsewhere are kept; Restore on the Ladder tab puts earlier ratings back. Off by default." },
+        { key: "ladderRankedAnswers", type: "SELECT", default: "5", options: [{ value: "1", label: "1 matchup" }, { value: "3", label: "3 matchups" }, { value: "5", label: "5 matchups (default)" }, { value: "10", label: "10 matchups" }, { value: "20", label: "20 matchups" }], label: "Matchups to be ranked", description: "How many matchups rank a performer or studio, the same everywhere: the boxes above the matchups, Fill the ladder, the Ladder tabs and the Stash ratings sync. Also on the Ladder tab. 5 by default." },
+        { key: "ladderRatingSyncMinAnswers", type: "SELECT", default: "", options: [{ value: "", label: "Same as ranked (default)" }, { value: "1", label: "1 matchup" }, { value: "3", label: "3 matchups" }, { value: "5", label: "5 matchups" }, { value: "10", label: "10 matchups" }, { value: "20", label: "20 matchups" }], label: "Matchups before a rating syncs", description: "Who Sync ladder to Stash ratings (and the Ladder tab's write panel) gives a Stash rating: ranked performers by default, or another number of matchups. A performer below it gets no rating from Curator; one Curator rated before gets their earlier rating back." },
         { key: "hideRankingComments", type: "BOOLEAN", label: "Hide comments in ranking plugins", description: "Hide Curator's chat beside matches and results in ranking plugins such as Ascension and Cherry Pick brackets. Off by default." },
         { key: "pageSize", configKey: "page_size", type: "NUMBER", label: "Results per page", description: "Results per page, or per fetch when endless scrolling is enabled. Applies to recommendations, Similar, and Expand. Default 20." },
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
@@ -16544,6 +16713,8 @@
         // would wipe every other setting. Send the full map we already hold.
         await configurePlugin({ ...raw, [field.key]: value });
         if (field.key === "stashBoxEndpoint") clearEndlessCache();
+        if (field.key === "ladderRankedAnswers") noteMatchupRanked(matchupRankedFrom({ ladderRankedAnswers: value }));
+        if (field.key === "ladderRankedAnswers" || field.key === "ladderRatingSyncMinAnswers") scheduleLadderRatingSync();
         if (field.configKey) {
           const data = await operation({ operation: "get_config" });
           cachedConfigUpdatedAtMs = data.updated_at_ms;

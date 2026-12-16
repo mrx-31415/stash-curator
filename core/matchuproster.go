@@ -101,7 +101,7 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 	for i, e := range out {
 		ids[i] = e.id
 	}
-	ladder, err := currentMatchupLadder(db, ids)
+	ladder, err := currentMatchupLadder(db, ids, performerMatchupPlacedAnswers)
 	if err != nil {
 		return nil, err
 	}
