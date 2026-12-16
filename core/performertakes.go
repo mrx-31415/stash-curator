@@ -20,7 +20,7 @@ import (
 // written by Qwen3 4B (a bigger model than the hooks' Llama 3.2 3B: these
 // read many facts at once) after the hooks and scene takes, in the same job.
 const (
-	performerTakeWriter = "qwen3-4b-2507-q4km/performer-v1"
+	performerTakeWriter = "qwen3-4b-2507-q4km/performer-v2"
 	// performerTakeContext: tokens of context; the facts run to ~1,500.
 	performerTakeContext = 4096
 	// performerTakeLadder: the ladder's top performers get a take unasked.
@@ -28,7 +28,7 @@ const (
 	// performerTakePerRun caps one job: each performer takes a minute or two
 	// on a small CPU, and the job comes back for the rest.
 	performerTakePerRun = 10
-	performerTakeTries  = 4
+	performerTakeTries  = 2
 	performerTakeTokens = 380
 	performerBioTokens  = 200
 	// performerTakeRewriteMs: a changed take waits this long since it was
@@ -58,7 +58,7 @@ func init() {
 	}
 }
 
-const performerTakeVoice = `You are Curator, talking to the user ("you") as a friend who knows their adult video library inside out, giving your honest take on one performer. Talk like a person over a beer: plain words, specific details, an opinion you'd stand behind. Say what she's best at and which scene shows it. You may mention how she does in your matchups (where you pick which of two performers you prefer). If a never-played scene is given, end by suggesting it with a reason to try it. Use only the facts given; skip any that don't help the point. One paragraph, 4-6 sentences. Frank is fine; don't describe sex acts in detail. Everyone is an adult.
+const performerTakeVoice = `You are Curator, talking to the user ("you") as a friend who knows their adult video library inside out, giving your honest take on one performer. Talk like a person over a beer: plain words, specific details, an opinion you'd stand behind. Say what she's best at and which scene shows it: praise something she does there (the setup, the job, how she treats the other person). You may mention how she does in your matchups (where you pick which of two performers you prefer). If a never-played scene is given, end by suggesting it with a reason to try it. Use only the facts given; skip any that don't help the point. One paragraph, 4-6 sentences, plain text. Quotation marks are only for scene titles, copied exactly from the facts: no quoted dialogue, thoughts or nicknames. Frank is fine; don't describe sex acts in detail. Everyone is an adult; don't mention ages.
 
 Three examples of the voice, each for a different made-up performer. Copy the tone, not the words or the shape:
 
@@ -78,17 +78,9 @@ var (
 	// model repeats what it's handed); a take itself may be blunt.
 	performerTakeGraphic = regexp.MustCompile(`(?i)\b(cum\w*|cocks?|dicks?|pussy|fuck\w*|creampie\w*|anal|blow ?jobs?|squirt\w*|deepthroat\w*|gang ?bang\w*|orgasm\w*|facials?|getting laid|coming (all )?over|all over (her|your|his) (face|body|tits))\b`)
 	performerTakeRefusal = regexp.MustCompile(`(?i)^(i'm not|i am not|i can't|i cannot|i won't|i will not|sorry|as an ai|unfortunately)`)
-	// The facts speak to "you"; a take that calls the user "the reader" or
-	// "they" has lost track of who it's talking to.
-	performerTakeThirdPerson = regexp.MustCompile(`(?i)\b(the (reader|user|viewer)('s)?|their (taste|picks|library))\b`)
-	// A sentence that suggests watching something.
-	performerTakeSuggests = regexp.MustCompile(`(?i)(haven.t (seen|watched|tried|played)|never played|still unplayed|not played|start there|go there|give .{0,40} (a|another) (try|shot|go|look|watch|spin)|worth (a|your) (try|watch|look|go)|worth (trying|watching|seeing|a look)|(try|watch|play) (it )?next|next up)`)
-	// Matchup claims that only hold for an unbeaten performer.
-	performerTakeOverclaim = regexp.MustCompile(`(?i)\b(every|always|never los\w*|each time|unbeaten|undefeated|without fail)\b`)
-	performerTakeMatchup   = regexp.MustCompile(`(?i)\b(match\w*|pick\w*|prefer\w*|wins?|beat\w*)\b`)
-	// Quoted or starred spans: scene titles, as the model writes them.
-	performerTakeQuoted = regexp.MustCompile(`"([^"]{3,})"|“([^”]{3,})”|\*([^*]{3,})\*`)
-	performerTakeSplit  = regexp.MustCompile(`([.!?])\s+`)
+	// A sentence that calls a scene unplayed.
+	performerTakeUnplayed = regexp.MustCompile(`(?i)(haven.t (seen|watched|tried|played)|never[- ](seen|watched|tried|played)|unplayed)`)
+	performerTakeSplit    = regexp.MustCompile(`([.!?])\s+`)
 	// A bio is about her, not about the user.
 	performerBioAboutYou = regexp.MustCompile(`(?i)\b(you|your|played|plays|matchups?|favou?rites?|ladder|rank\w*)\b`)
 )
@@ -101,8 +93,8 @@ type performerTakeSource struct {
 	hash         string // over the stable parts of the facts
 	suggestID    string // the never-played scene the take may end on
 	suggestTitle string
-	titles       []string // scene titles the take may quote
-	lost         bool     // she has lost matchups: no "always"
+	played       []string // titles among her facts the user has played
+	record       string   // how her matchups go, in words; "" when too few
 	career       string   // filled in by the task, from Stash
 	requested    bool
 }
@@ -493,7 +485,7 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 	var best *performerTakeScene
 	for k := range scenes {
 		s := &scenes[k]
-		if s.plays > 0 || len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" {
+		if s.plays > 0 || len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" || sceneHookMinor.MatchString(s.title) {
 			continue
 		}
 		if best == nil {
@@ -517,7 +509,7 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		if shown >= performerTakeScenes {
 			break
 		}
-		if len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" || s.id == src.suggestID {
+		if len(strings.TrimSpace(s.details)) < performerTakeMinDetails || s.title == "" || s.id == src.suggestID || sceneHookMinor.MatchString(s.title+" "+s.studio) {
 			continue
 		}
 		var with []string
@@ -536,7 +528,9 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		}
 		sceneLines = append(sceneLines, fmt.Sprintf(`  - "%s" (%s): %s | with: %s | %s`,
 			s.title, studio, performerScenePremise(db, s.id, s.details), withText, performerPlaysWords(s.plays)))
-		src.titles = append(src.titles, s.title)
+		if s.plays > 0 {
+			src.played = append(src.played, s.title)
+		}
 		shown++
 	}
 	if len(sceneLines) > 0 {
@@ -619,11 +613,15 @@ WHERE sp.performer_id = ? GROUP BY st.tag_id`, id)
 		if len(lost) > 0 {
 			add(fmt.Sprintf("  You preferred these over her: %s; their looks: %s", strings.Join(firstN(lost, 6), ", "), lookWords(lib, lost)), false)
 		}
-		src.lost = len(lost) > 0
+		src.record = words
 	}
 
 	var studios []string
 	for studio, n := range studioCount {
+		// A name the bio's checks would refuse only costs the whole bio.
+		if performerTakeGraphic.MatchString(studio) || sceneHookMinor.MatchString(studio) || performerBioAboutYou.MatchString(studio) {
+			continue
+		}
 		studios = append(studios, fmt.Sprintf("%08d\x00%s", 1_000_000-n, studio))
 	}
 	sort.Strings(studios)
@@ -728,54 +726,92 @@ func lookWords(lib *performerTakeLibrary, names []string) string {
 	return strings.Join(firstN(words, 4), ", ")
 }
 
-// performerTakeClean returns the take in text, or "" when it breaks a rule.
-// Sentences that suggest a scene other than the given never-played one, or
-// overclaim her matchups, are dropped; the rest must still say something.
-// suggestSentence is the sentence that suggests the given scene, if any.
-func performerTakeClean(text string, src performerTakeSource, lib *performerTakeLibrary) (take, suggestSentence string) {
-	line := strings.Join(strings.Fields(strings.TrimSpace(text)), " ")
-	line = strings.Trim(line, "\"“” ")
-	if line == "" || performerTakeRefusal.MatchString(line) || performerTakeThirdPerson.MatchString(line) {
+// performerTakeClean returns the take in text, or "" when there's nothing to
+// keep: a refusal, youth wording, or too little text. How to write is the
+// prompt's job; the checks only guard what would be wrong to show. A
+// sentence that names a performer outside her facts, or calls a scene
+// unplayed that the user has played, is dropped. suggest is the closing part
+// that suggests the given never-played scene, if any.
+func performerTakeClean(text string, src performerTakeSource, lib *performerTakeLibrary) (take, suggest string) {
+	line := strings.Join(strings.Fields(strings.ReplaceAll(text, "*", "")), " ")
+	line = performerTakeUnwrap(line)
+	if line == "" || performerTakeRefusal.MatchString(line) || sceneHookMinor.MatchString(line) {
 		return "", ""
-	}
-	if sceneHookMinor.MatchString(line) {
-		return "", ""
-	}
-	// Quoted spans must be her scene titles (in facts). Blunt words are fine
-	// in a take (the user's own Curator, talking about their library); bios,
-	// which may be written into Stash, stay clean.
-	unquoted := line
-	for _, match := range performerTakeQuoted.FindAllStringSubmatch(line, -1) {
-		quoted := match[1] + match[2] + match[3]
-		unquoted = strings.Replace(unquoted, match[0], " ", 1)
-		if len(strings.Fields(quoted)) >= 3 && !performerTakeKnownTitle(quoted, src) {
-			return "", ""
-		}
-	}
-	// Performer names: anyone named must be in her facts.
-	for _, name := range lib.nameList {
-		if name != src.name && wordContains(unquoted, name) && !strings.Contains(src.facts, name) {
-			return "", ""
-		}
 	}
 	var kept []string
 	for _, sentence := range performerTakeSentences(line) {
-		mentionsSuggested := src.suggestTitle != "" && performerTakeMentions(sentence, src.suggestTitle)
-		if performerTakeSuggests.MatchString(sentence) && !mentionsSuggested {
-			continue // suggests something other than the given never-played scene
-		}
-		if src.lost && performerTakeOverclaim.MatchString(sentence) && performerTakeMatchup.MatchString(sentence) {
+		if performerTakeNamesStranger(sentence, src, lib) || performerTakeWrongUnplayed(sentence, src) {
 			continue
-		}
-		if mentionsSuggested && suggestSentence == "" {
-			suggestSentence = sentence
 		}
 		kept = append(kept, sentence)
 	}
-	if len(kept) < 3 {
+	if len(kept) < 2 {
 		return "", ""
 	}
-	return strings.Join(kept, " "), suggestSentence
+	return strings.Join(kept, " "), performerTakeSuggestion(kept, src.suggestTitle)
+}
+
+// performerTakeUnwrap strips quotes around the whole text, not a title's at
+// either end.
+func performerTakeUnwrap(line string) string {
+	for _, pair := range [][2]string{{"\"", "\""}, {"“", "”"}} {
+		inner, opened := strings.CutPrefix(line, pair[0])
+		inner, closed := strings.CutSuffix(inner, pair[1])
+		if opened && closed && strings.Count(inner, pair[0])%2 == 0 && !strings.HasPrefix(inner, pair[0]) {
+			first := strings.Index(inner, pair[0])
+			if first < 0 || first > 0 && inner[first-1] == ' ' {
+				return strings.TrimSpace(inner)
+			}
+		}
+	}
+	return line
+}
+
+// performerTakeNamesStranger: the sentence names a library performer who
+// isn't in her facts. Scene titles may contain any name.
+func performerTakeNamesStranger(sentence string, src performerTakeSource, lib *performerTakeLibrary) bool {
+	for _, name := range lib.nameList {
+		if name != src.name && strings.Contains(name, " ") && wordContains(sentence, name) && !strings.Contains(src.facts, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// performerTakeWrongUnplayed: the sentence calls a scene unplayed that the
+// user has played.
+func performerTakeWrongUnplayed(sentence string, src performerTakeSource) bool {
+	if !performerTakeUnplayed.MatchString(sentence) || src.suggestTitle != "" && performerTakeMentions(sentence, src.suggestTitle) {
+		return false
+	}
+	for _, title := range src.played {
+		if performerTakeMentions(sentence, title) {
+			return true
+		}
+	}
+	return false
+}
+
+// performerTakeSuggestion is the end of the take from where it turns to the
+// suggested scene, so all of it can be hidden once that scene is played. A
+// mention earlier than the last three sentences is taken alone.
+func performerTakeSuggestion(sentences []string, title string) string {
+	if title == "" {
+		return ""
+	}
+	for k, sentence := range sentences {
+		if !performerTakeMentions(sentence, title) {
+			continue
+		}
+		if k < len(sentences)-3 {
+			return sentence
+		}
+		if k > 1 && performerTakeUnplayed.MatchString(sentences[k-1]) {
+			k-- // "The one you never played?"
+		}
+		return strings.Join(sentences[k:], " ")
+	}
+	return ""
 }
 
 func performerTakeSentences(text string) []string {
@@ -792,6 +828,8 @@ func performerTakeSentences(text string) []string {
 // performerTakeMentions: a sentence names a title (its first words are
 // enough; models shorten long titles).
 func performerTakeMentions(sentence, title string) bool {
+	plain := strings.NewReplacer("’", "'", "‘", "'", "“", "\"", "”", "\"")
+	sentence, title = plain.Replace(sentence), plain.Replace(title)
 	key := strings.ToLower(strings.TrimSpace(title))
 	// Episode and part suffixes ("Snack On This - S14:E2") get dropped.
 	if k := strings.Index(key, " - "); k >= 6 {
@@ -801,20 +839,6 @@ func performerTakeMentions(sentence, title string) bool {
 		key = key[:18]
 	}
 	return strings.Contains(strings.ToLower(sentence), strings.TrimSpace(key))
-}
-
-func performerTakeKnownTitle(quoted string, src performerTakeSource) bool {
-	q := strings.ToLower(strings.Trim(quoted, " .,!?"))
-	for _, title := range append(append([]string(nil), src.titles...), src.suggestTitle) {
-		t := strings.ToLower(title)
-		if t == "" {
-			continue
-		}
-		if strings.Contains(t, q) || strings.Contains(q, t) || performerTakeMentions(q, title) {
-			return true
-		}
-	}
-	return false
 }
 
 // wordContains: text contains phrase as whole words.
@@ -852,6 +876,18 @@ func performerBioClean(text string) string {
 	return line
 }
 
+// performerTakeAsk closes the prompt with what holds for this performer.
+func performerTakeAsk(src performerTakeSource) string {
+	ask := "Write your take on her."
+	if src.record != "" {
+		ask += " If you bring up your matchups, keep to this: " + src.record + "."
+	}
+	if src.suggestTitle == "" {
+		return ask + " Don't suggest a scene to watch."
+	}
+	return ask + ` End with one sentence that names "` + src.suggestTitle + `", says you never played it, and gives a reason to try it.`
+}
+
 func (s *llamaServer) performerTake(src performerTakeSource, lib *performerTakeLibrary) (take, suggest string, err error) {
 	facts := src.facts
 	if src.career != "" {
@@ -859,7 +895,7 @@ func (s *llamaServer) performerTake(src performerTakeSource, lib *performerTakeL
 	}
 	messages := []map[string]string{
 		{"role": "system", "content": performerTakeVoice},
-		{"role": "user", "content": "Performer: " + src.name + "\n" + facts + "\n\nWrite your take on her."},
+		{"role": "user", "content": "Performer: " + src.name + "\n" + facts + "\n\n" + performerTakeAsk(src)},
 	}
 	for try := 0; try < performerTakeTries; try++ {
 		text, err := s.chatWith(messages, int64(try+1)*7919+int64(len(src.id)), performerTakeTokens)

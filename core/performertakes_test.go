@@ -100,7 +100,7 @@ func TestPerformerTakeFactsDescribeHerAndTheUser(t *testing.T) {
 	if strings.Contains(src.facts, "Ankle") {
 		t.Errorf("more than two tattoos:\n%s", src.facts)
 	}
-	if src.suggestID == "" || src.suggestID == "a" || containsString(src.titles, src.suggestTitle) {
+	if src.suggestID == "" || src.suggestID == "a" || strings.Count(src.facts, src.suggestTitle) != 1 {
 		t.Errorf("suggestion %q (%q) must be a never-played scene not shown above", src.suggestID, src.suggestTitle)
 	}
 	for _, leak := range []string{"you", "favourite", "matchup", "Mia Rae,"} {
@@ -140,19 +140,22 @@ func TestPerformerTakeHashMovesOnlyOnRealChanges(t *testing.T) {
 	}
 	addMatchup(t, db, "zoe", "mia", "left", 10) // her first loss
 	lost, _ := performerTakeTestSource(t, db)
-	if lost.hash == first.hash || !lost.lost {
+	if lost.hash == first.hash || lost.record == first.record {
 		t.Fatal("a first loss must change the take")
 	}
 }
 
 func TestPerformerTakeCleanChecksFactsNotStyle(t *testing.T) {
 	db := performerTakeTestDB(t)
+	if _, err := db.Exec(`UPDATE source_scene SET play_count = 4 WHERE scene_id = 'a'`); err != nil {
+		t.Fatal(err)
+	}
 	addMatchup(t, db, "mia", "ana", "left", 1)
 	addMatchup(t, db, "mia", "ana", "left", 2)
 	addMatchup(t, db, "zoe", "mia", "left", 3)
 	src, lib := performerTakeTestSource(t, db)
-	if !src.lost || src.suggestTitle == "" {
-		t.Fatalf("fixture: lost=%v suggest=%q", src.lost, src.suggestTitle)
+	if src.suggestTitle == "" {
+		t.Fatal("fixture: no never-played scene")
 	}
 	suggest := `If you haven't seen "` + src.suggestTitle + `" yet, start there: it's her at her calmest.`
 	good := `Mia Rae is at her best behind a front desk. In "Room Nine" she makes checking on a guest look like a hobby. ` +
@@ -162,27 +165,42 @@ func TestPerformerTakeCleanChecksFactsNotStyle(t *testing.T) {
 		t.Fatalf("clean take changed:\n%q\nsuggest %q", take, sentence)
 	}
 	for name, bad := range map[string]string{
-		"invented performer": good + " She'd be great with Kai Moss.",
-		"age":                strings.Replace(good, "a front desk", "a front desk like a teen", 1),
-		"unknown title":      strings.Replace(good, `"Room Nine"`, `"The Grand Hotel Affair"`, 1),
-		"the reader":         good + " The reader's picks say it all.",
-		"refusal":            "I can't write about this performer.",
+		"youth wording": strings.Replace(good, "a front desk", "a front desk like a teen", 1),
+		"refusal":       "I can't write about this performer.",
+		"too little":    "Mia Rae is great.",
 	} {
 		if got, _ := performerTakeClean(bad, src, lib); got != "" {
 			t.Errorf("%s: should reject, got %q", name, got)
 		}
 	}
-	// Blunt words are fine in a take; bios stay clean (TestPerformerBioStaysAboutHer).
-	if got, _ := performerTakeClean(good+" She fucks like she means it.", src, lib); got == "" {
-		t.Error("a blunt take was rejected")
+	// Style is the prompt's job: none of this costs the take.
+	for _, extra := range []string{
+		"She fucks like she means it.",
+		`She has that "I know what I'm doing" look.`,
+		"You pick her in nearly every matchup.",
+		`Give "Room Nine" another go.`,
+		`In "Room Nine" the hurt is real, not played.`,
+	} {
+		text := strings.Replace(good, "She and Ana", extra+" She and Ana", 1)
+		if got, _ := performerTakeClean(text, src, lib); got != text {
+			t.Errorf("%q changed the take:\n%q", extra, got)
+		}
 	}
-	// Overclaims and other suggestions lose their sentence; the rest stays.
-	dropped := good + ` You pick her every time in your matchups. Give "Room Nine" another go. "Wake Up Call" is worth trying too.`
-	if got, _ := performerTakeClean(dropped, src, lib); got != good {
-		t.Errorf("sentences not dropped:\n%q", got)
+	// A wrong fact loses its sentence; the rest stays.
+	for _, wrong := range []string{"She'd be great with Kai Moss.", `You never played "Room Nine".`} {
+		text := strings.Replace(good, "She and Ana", wrong+" She and Ana", 1)
+		if got, _ := performerTakeClean(text, src, lib); got != good {
+			t.Errorf("%q not dropped:\n%q", wrong, got)
+		}
 	}
-	if got, _ := performerTakeClean(`Mia Rae is great. You pick her every time in your matchups. Watch it.`, src, lib); got != "" {
-		t.Errorf("too little left after drops: %q", got)
+	// Everything from the turn to the suggested scene is hidden with it.
+	long := strings.Replace(good, suggest, `The one you never played? "`+src.suggestTitle+`". Start there.`, 1)
+	if got, closing := performerTakeClean(long, src, lib); got != long || performerTakeWithout(got, closing) != performerTakeWithout(good, sentence) {
+		t.Errorf("suggestion = %q in %q", closing, got)
+	}
+	titled := `"Room Nine" is her best. You usually pick her. End on "` + src.suggestTitle + `"`
+	if got, _ := performerTakeClean(titled, src, lib); got != titled {
+		t.Errorf("a title's quotes were stripped: %q", got)
 	}
 	if got := performerTakeWithout(good, sentence); strings.Contains(got, "start there") || !strings.HasSuffix(got, "your matchups.") {
 		t.Errorf("played suggestion not hidden: %q", got)
