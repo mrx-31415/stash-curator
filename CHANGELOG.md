@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.71.0](https://github.com/mrx-31415/stash-curator/compare/v0.70.0...v0.71.0) (2026-12-16)
+
+
+### Features
+
+* add whole-library tournaments, matchup records and head-to-head ([#563](https://github.com/mrx-31415/stash-curator/issues/563)) ([7251dc0](https://github.com/mrx-31415/stash-curator/commit/7251dc02db74b9b486d39faec69342f51c25ef75))
+
 ## [0.70.0](https://github.com/mrx-31415/stash-curator/compare/v0.69.2...v0.70.0) (2026-12-16)
 
 
