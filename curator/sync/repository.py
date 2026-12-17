@@ -400,20 +400,20 @@ class SyncRepository:
                 piercings, updated_at, source_hash, gender, rating100
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(performer_id) DO UPDATE SET name=excluded.name, favorite=excluded.favorite,
-                birthdate=COALESCE(excluded.birthdate, source_performer.birthdate),
-                ethnicity=COALESCE(excluded.ethnicity, source_performer.ethnicity),
-                country=COALESCE(excluded.country, source_performer.country),
-                eye_color=COALESCE(excluded.eye_color, source_performer.eye_color),
-                hair_color=COALESCE(excluded.hair_color, source_performer.hair_color),
-                height_cm=COALESCE(excluded.height_cm, source_performer.height_cm),
-                weight_kg=COALESCE(excluded.weight_kg, source_performer.weight_kg),
-                measurements=COALESCE(excluded.measurements, source_performer.measurements),
-                augmentation=COALESCE(excluded.augmentation, source_performer.augmentation),
-                tattoos=COALESCE(excluded.tattoos, source_performer.tattoos),
-                piercings=COALESCE(excluded.piercings, source_performer.piercings),
+                birthdate=excluded.birthdate,
+                ethnicity=excluded.ethnicity,
+                country=excluded.country,
+                eye_color=excluded.eye_color,
+                hair_color=excluded.hair_color,
+                height_cm=excluded.height_cm,
+                weight_kg=excluded.weight_kg,
+                measurements=excluded.measurements,
+                augmentation=excluded.augmentation,
+                tattoos=excluded.tattoos,
+                piercings=excluded.piercings,
                 updated_at=excluded.updated_at, source_hash=excluded.source_hash,
-                gender=COALESCE(excluded.gender, source_performer.gender),
-                rating100=COALESCE(excluded.rating100, source_performer.rating100)
+                gender=excluded.gender,
+                rating100=excluded.rating100
             """,
             (
                 performer.id,
