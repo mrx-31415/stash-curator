@@ -20102,12 +20102,8 @@
         chips.map((chip) => React.createElement("span", { key: chip, className: "curator-performer-take-chip" }, chip)),
         record && React.createElement("span", { className: "curator-performer-take-chip is-record" }, record.text,
           React.createElement("span", { "aria-hidden": true }, React.createElement("span", { style: { width: `${(record.share * 100).toFixed(0)}%` } })))),
+      data.bio && React.createElement("p", { className: "curator-performer-take-text" }, data.bio),
       React.createElement(PerformerFacts, { facts: data.facts }),
-      data.bio && (data.facts
-        ? React.createElement("details", { className: "curator-performer-take-bio" },
-          React.createElement("summary", null, "Plain bio"),
-          React.createElement("p", null, data.bio))
-        : React.createElement("p", { className: "curator-performer-take-text" }, data.bio)),
       data.layout && React.createElement(PerformerTakeBody, { performerId, layout: data.layout }),
       React.createElement("footer", null,
         React.createElement("small", { className: inBatch ? "is-live" : "" }, performerTakeStatus(data)),
