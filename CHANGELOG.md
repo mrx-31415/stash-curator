@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.74.2](https://github.com/mrx-31415/stash-curator/compare/v0.74.1...v0.74.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* keep the database intact on folders shared through Docker Desktop ([#576](https://github.com/mrx-31415/stash-curator/issues/576)) ([f8699a9](https://github.com/mrx-31415/stash-curator/commit/f8699a93fe072a3bda33098c2bfc53714ab092f5))
+
 ## [0.74.1](https://github.com/mrx-31415/stash-curator/compare/v0.74.0...v0.74.1) (2026-12-17)
 
 
