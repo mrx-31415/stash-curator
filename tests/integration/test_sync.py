@@ -787,3 +787,19 @@ def test_incremental_sync_skips_unchanged_source_rows(connection: sqlite3.Connec
     assert not any(result.changed_entity_counts.values())
     assert result.scene_ids == ()
     assert not any(statement.startswith("DELETE FROM source_") for statement in statements)
+
+
+def test_sync_clears_performer_details_cleared_in_stash(connection: sqlite3.Connection) -> None:
+    service = SyncService(SyntheticClient(_entities()), SyncRepository(connection), page_size=2)
+    service.sync(full=True)
+
+    entities = _entities()
+    entities["performer"][0].update(rating100=None, gender=None, weight=None, fake_tits=None)
+    cleared = SyncService(SyntheticClient(entities), SyncRepository(connection), page_size=2)
+    cleared.sync(full=True)
+
+    assert tuple(
+        connection.execute(
+            "SELECT rating100, gender, weight_kg, augmentation FROM source_performer"
+        ).fetchone()
+    ) == (None, None, None, None)
