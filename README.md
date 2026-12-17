@@ -61,7 +61,9 @@ to watch.
 Lanes also appear as rows on Stash's home page and as a **Curator Lane** filter on
 Stash's scene list. **Play lane** turns a lane into a continuous playlist, and
 **Roulette** spins a wheel of the lane's picks and plays the winner.
+A lane can also be kept as a Stash group, to play it in other apps that use Stash.
 [Play a lane](docs/using-curator.md#play-a-lane) ·
+[Other apps](docs/using-curator.md#play-a-lane-in-other-apps) ·
 [Roulette](docs/using-curator.md#roulette).
 
 ### Find

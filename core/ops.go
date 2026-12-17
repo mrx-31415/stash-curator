@@ -41,6 +41,7 @@ var taskDisplayNames = map[string]string{
 	fileQualityTask:    "Read video resolutions",
 	sceneHooksTask:     "Write scene hooks",
 	whisparrSearchTask: "Search Whisparr for missing scenes",
+	laneGroupsTask:     "Sync lanes to Stash groups",
 }
 
 // activeCuratorJobs renders the queued + running curator_job rows in the

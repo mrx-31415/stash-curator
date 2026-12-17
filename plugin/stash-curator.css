@@ -2777,6 +2777,15 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
 
 .curator-together-picker .curator-token-filter + .curator-token-filter { margin-top: 0.4rem; }
 .curator-together-picker .curator-token-filter { display: block; width: 100%; }
+.curator-lane-group-list { list-style: none; margin: 0; padding: 0; }
+.curator-lane-group-list li {
+  align-items: center;
+  display: flex;
+  gap: 0.4rem;
+  justify-content: space-between;
+  padding: 0.2rem 0;
+}
+.curator-lane-group-list span { min-width: 0; overflow-wrap: anywhere; }
 
 .curator-together-picker {
   border: 0;

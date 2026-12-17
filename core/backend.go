@@ -118,7 +118,7 @@ func writeOutput(output jVal) {
 func taskModeNative(mode string) bool {
 	switch mode {
 	case "backup", "compact", "vacuum", "prepare", "sync-plays", "expand-refresh", "expand-rebuild", localMatchTask, fileQualityTask, sceneHooksTask,
-		"build", "force-build", "update-model", "sync-build", "full-sync-build", whisparrSearchTask:
+		"build", "force-build", "update-model", "sync-build", "full-sync-build", whisparrSearchTask, laneGroupsTask:
 		return true
 	}
 	return false

@@ -210,6 +210,25 @@ shortcuts to move through it. Stash's **Continue** setting decides whether the
 next scene starts on its own. Filters and mood are fixed when the queue starts;
 click **Play lane** again for a fresh batch.
 
+### Play a lane in other apps
+
+Apps that connect to Stash can't see Curator's lanes, but many can show Stash's groups.
+Under **Manage → Settings → Stash groups**, pick a lane, optionally a mood, and click
+**Add group**. Curator creates a group such as **Curator: For You** or **Curator: Best
+Bets · Together** and fills it with the lane's top scenes, best first: 50 by default, up
+to 200. The group gets a cover with the lane
+and the mood; set another in Stash and Curator leaves it.
+
+The groups follow the model: after a model update Curator adds new picks, takes out
+scenes that left the lane, and renumbers the rest. Because each change edits a scene in
+Stash, this happens at most every 6 hours; **Sync now** does it at once. Edited scenes
+get a new "updated" date in Stash. Their other groups, tags and details stay as they are,
+and Curator doesn't learn anything from groups.
+
+Curator replaces changes you make to these groups. To keep one as it is, rename it in
+Stash: it is yours from then on, and Curator makes a new one. **Remove** deletes the
+group (never its scenes), and so does the next sync after you delete its mood.
+
 ## Roulette
 
 Choose a recommendation lane and filters or mood, then click **Roulette** to spin

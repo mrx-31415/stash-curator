@@ -1249,6 +1249,8 @@ func optStrValue(value string, has bool) jVal {
 var allowedConfigKeys = map[string]bool{
 	"saved_filters":                          true,
 	"moods":                                  true,
+	"lane_groups":                            true,
+	"lane_group_size":                        true,
 	"together_excluded_tags":                 true,
 	"page_size":                              true,
 	"recommendation_endless_scroll":          true,

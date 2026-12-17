@@ -1068,7 +1068,7 @@ def test_reset_removes_core_and_artifacts_identically(
     assert py[0] == go[0], f"stdout differs:\npython: {py[0]!r}\ngo:     {go[0]!r}"
     assert py[2] == go[2] == ["curator-derived", "curator.sqlite3"]
     assert py[3] == go[3] == ["junk.txt"]
-    assert py[4] == go[4] == 68
+    assert py[4] == go[4] == 69
     assert py[5] == go[5] == "ok"
 
 
@@ -1146,6 +1146,9 @@ def _run_hook(
     "hook_context",
     [
         {"type": "Scene.Update.Post", "id": "scene-42"},
+        {"type": "Scene.Update.Post", "id": "scene-42", "inputFields": ["id", "groups"]},
+        {"type": "Scene.Update.Post", "id": "scene-42", "inputFields": ["ids", "group_ids"]},
+        {"type": "Scene.Update.Post", "id": "scene-42", "inputFields": ["id", "groups", "title"]},
         {"type": "Scene.Create.Post", "id": "scene-42"},
         {"type": "Scene.Destroy.Post", "id": "scene-42"},
         {"type": "Performer.Create.Post", "id": "perf-7"},
@@ -1191,7 +1194,9 @@ def test_entity_sync_hook_byte_identical(
     out = json.loads(py[0])["output"]
     known = isinstance(hook_context, dict) and hook_context.get("type") in HOOK_TYPES
     has_id = isinstance(hook_context, dict) and bool(hook_context.get("id"))
-    if known and has_id:
+    fields = set(hook_context.get("inputFields", ())) if isinstance(hook_context, dict) else set()
+    only_groups = bool(fields) and fields <= {"id", "ids", "groups", "group_ids"}
+    if known and has_id and not only_groups:
         assert out["handled"] is True and out["enqueued"] is True
         entity_type = str(hook_context["type"]).split(".")[0].lower()
         assert out["entity_type"] == entity_type

@@ -16084,6 +16084,7 @@
     "expand-refresh": "Refresh Expand cache",
     "whisparr-search": "Search Whisparr for missing scenes",
     "scene-hooks": "Write scene hooks and takes",
+    "sync-groups": "Sync lanes to Stash groups",
   };
   // What a finished writing job wrote.
   function writingSummary(summary) {
@@ -16205,6 +16206,7 @@
       if (job.job_type === "file-quality") return "Video resolutions read";
       if (job.job_type === "sync-plays") return "Play history synced";
       if (job.job_type === "scene-hooks" && job.state === "complete") return writingSummary(summary);
+      if (job.job_type === "sync-groups" && job.state === "complete") return `${summary.groups} group${summary.groups === 1 ? "" : "s"} · ${summary.changed_scenes} scene${summary.changed_scenes === 1 ? "" : "s"} changed`;
       return scenes || "Done";
     }
     function taskRow(job) {
@@ -16785,6 +16787,55 @@
       value: enabled, onSave: change,
     });
   }
+  // Lanes kept as Stash groups (core/lanegroups.go), for apps that only talk to
+  // Stash. The task applies the saved settings, deleted groups included.
+  const LANE_GROUPS_TASK = "Sync lanes to Stash groups";
+  function LaneGroupsSetting({ config, onConfig }) {
+    const groups = config.lane_groups || [];
+    const moods = config.moods || [];
+    const [lane, setLane] = React.useState("for_you");
+    const [moodID, setMoodID] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [status, setStatus] = React.useState("");
+    const [error, setError] = React.useState("");
+    const mood = moods.find((item) => item.id === moodID)?.id || "";
+    const exists = groups.some((item) => item.lane === lane && item.mood_id === mood);
+    async function apply(values) {
+      setBusy(true); setError(""); setStatus("");
+      try {
+        if (values) onConfig((await operation({ operation: "update_config", values })).config);
+        await runTask(LANE_GROUPS_TASK);
+        setStatus("Updating the groups in Stash. Follow it under Manage → Tasks.");
+      } catch (failure) {
+        setError(failure.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+    function groupName(item) {
+      const label = laneByValue.get(item.lane)?.label || item.lane;
+      if (!item.mood_id) return label;
+      return `${label} · ${moods.find((entry) => entry.id === item.mood_id)?.name || "deleted mood"}`;
+    }
+    const size = config.lane_group_size || 50;
+    return React.createElement("div", { className: "curator-settings-group curator-lane-groups" },
+      React.createElement("h3", null, "Stash groups"),
+      React.createElement("p", { className: "curator-record-meta" }, "Keep a lane as a group in Stash, best pick first, so you can play it in other apps that use Stash. Groups follow model updates, at most every 6 hours. Curator replaces changes you make to them; rename a group in Stash to keep it."),
+      React.createElement("fieldset", { className: "curator-together-picker", disabled: busy, "aria-busy": busy },
+        groups.length > 0 && React.createElement("ul", { className: "curator-lane-group-list" }, groups.map((item) => React.createElement("li", { key: `${item.lane}:${item.mood_id}` },
+          React.createElement("span", null, groupName(item)),
+          React.createElement(Button, { size: "sm", variant: "outline-danger", "aria-label": `Remove ${groupName(item)}`, title: "Stop syncing and delete the group in Stash", onClick: () => apply({ lane_groups: groups.filter((other) => other !== item) }) }, "Remove")))),
+        React.createElement("div", { className: "curator-mood-create" },
+          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Lane to sync", value: lane, onChange: (event) => setLane(event.target.value) }, LANES.map((item) => React.createElement("option", { key: item.value, value: item.value }, item.label))),
+          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Mood for the group", value: mood, onChange: (event) => setMoodID(event.target.value) }, [{ id: "", name: "No mood" }, ...moods].map((item) => React.createElement("option", { key: item.id, value: item.id }, item.name))),
+          React.createElement(Button, { size: "sm", disabled: exists || groups.length >= 20, onClick: () => apply({ lane_groups: [...groups, { lane, mood_id: mood }] }) }, "Add group")),
+        groups.length > 0 && React.createElement("div", { className: "curator-mood-create" },
+          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Scenes per group", value: String(size), onChange: (event) => apply({ lane_group_size: Number(event.target.value) }) }, [...new Set([20, 50, 100, 200, size])].sort((left, right) => left - right).map((count) => React.createElement("option", { key: count, value: String(count) }, `${count} scenes per group`))),
+          React.createElement(Button, { size: "sm", variant: "secondary", onClick: () => apply(null) }, "Sync now"))),
+      error && React.createElement("div", { className: "alert alert-danger", role: "alert" }, error),
+      status && React.createElement("span", { className: "curator-settings-saving", role: "status" }, status)
+    );
+  }
   // Why this machine can't write scene hooks (from get_config), or "".
   let sceneHooksUnsupported = "";
   function SettingsPanel({ diversityEnabled, diversitySaving, onToggleDiversity, onMoodsSaved, onConfigSaved }) {
@@ -16920,6 +16971,7 @@
           togetherSaving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…")
         )
       ),
+      React.createElement(LaneGroupsSetting, { config, onConfig: setConfig }),
       React.createElement("div", { className: "curator-settings-group" },
         React.createElement("h3", null, "Playback"), React.createElement(RouletteAnimationSetting)),
       SETTINGS_FIELD_GROUPS.map((group) => React.createElement(

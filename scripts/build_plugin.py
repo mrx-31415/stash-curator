@@ -222,6 +222,7 @@ def _core_binary_fresh(path: Path) -> bool:
             if not source.name.endswith("_test.go")
         ),
         *sorted((ROOT / "core" / "migrations").glob("*.sql")),
+        *sorted((ROOT / "core" / "fonts").glob("*")),
         *sorted((ROOT / "scripts" / "zig").rglob("*")),
     ]
     newest = max(source.stat().st_mtime for source in sources)
