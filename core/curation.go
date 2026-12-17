@@ -612,9 +612,10 @@ func curationImpact(db dbx) (jVal, error) {
 		meta := sceneMeta[e.id]
 		var title, date, studio jVal = jvNull(), jvNull(), jvNull()
 		if meta != nil {
-			title = jvStr(*meta[0])
-			date = jvStr(*meta[1])
-			studio = jvStr(*meta[2])
+			// A scene may lack any of these in Stash.
+			title = jvOptionalString(meta[0])
+			date = jvOptionalString(meta[1])
+			studio = jvOptionalString(meta[2])
 		}
 		contribs := make([]jVal, 0, len(sceneContributors[e.id]))
 		for _, c := range sceneContributors[e.id] {
