@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.74.1](https://github.com/mrx-31415/stash-curator/compare/v0.74.0...v0.74.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* clear performer ratings and details that were cleared in Stash ([#574](https://github.com/mrx-31415/stash-curator/issues/574)) ([8138cde](https://github.com/mrx-31415/stash-curator/commit/8138cde54d3bdf390372377b80bbb5145f83a81e))
+
 ## [0.74.0](https://github.com/mrx-31415/stash-curator/compare/v0.73.0...v0.74.0) (2026-12-17)
 
 
