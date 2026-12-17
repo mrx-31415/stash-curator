@@ -2775,6 +2775,9 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
 .curator-mood-create input { min-width: 0; }
 .curator-mood-create button { flex-shrink: 0; }
 
+.curator-together-picker .curator-token-filter + .curator-token-filter { margin-top: 0.4rem; }
+.curator-together-picker .curator-token-filter { display: block; width: 100%; }
+
 .curator-together-picker {
   border: 0;
   margin: 0.4rem 0;

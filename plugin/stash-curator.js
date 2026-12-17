@@ -16863,7 +16863,7 @@
     const moods = config.moods || [];
     const editingMood = moods.find((mood) => mood.id === editingMoodID) || moods[0];
     async function addMood() {
-      const mood = { id: uuid(), name: newMoodName.trim(), excluded_tags: [] };
+      const mood = { id: uuid(), name: newMoodName.trim(), excluded_tags: [], included_tags: [] };
       if (await saveMoods([...moods, mood])) { setEditingMoodID(mood.id); setNewMoodName(""); }
     }
     return React.createElement(
@@ -16898,7 +16898,7 @@
         ),
         React.createElement("div", { className: "curator-settings-together" },
           React.createElement("span", { className: "curator-record-title" }, "Moods"),
-          React.createElement("p", { className: "curator-record-meta" }, "Each mood hides its excluded tags and their children. Changes save automatically."),
+          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with all its included tags and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
           React.createElement("fieldset", { className: "curator-together-picker", disabled: togetherSaving, "aria-busy": togetherSaving },
             React.createElement("div", { className: "curator-mood-create" },
               React.createElement("input", { className: "form-control form-control-sm", "aria-label": "New mood name", placeholder: "New mood name…", maxLength: 80, value: newMoodName, onChange: (event) => setNewMoodName(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && newMoodName.trim()) { event.preventDefault(); addMood(); } } }),
@@ -16910,6 +16910,7 @@
                 React.createElement("input", { key: editingMood.id + editingMood.name, className: "form-control form-control-sm", "aria-label": "Mood name", maxLength: 80, defaultValue: editingMood.name, onBlur: async (event) => { const input = event.target; const name = input.value.trim(); if (name === editingMood.name) return; if (!name || !await saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, name } : mood))) input.value = editingMood.name; }, onKeyDown: (event) => { if (event.key === "Enter") event.target.blur(); } }),
                 React.createElement(Button, { size: "sm", variant: "outline-danger", onClick: () => saveMoods(moods.filter((mood) => mood.id !== editingMood.id)) }, "Delete mood")
               ),
+              React.createElement(FilterTokens, { kind: "tag", label: "Included tags", values: editingMood.included_tags || [], onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
               React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) })
             )
           ),

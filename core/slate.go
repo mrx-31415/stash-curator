@@ -187,14 +187,14 @@ func getSlateCore(db dbx, config jVal, lane string, count, page int64, impressio
 	if err != nil {
 		return jvNull(), err
 	}
-	tags, moodID := selectedMood(cfg, moodID)
+	mood, moodID := selectedMood(cfg, moodID)
 	if moodID != "" {
-		blocked, err := togetherBlockedScenes(db, tags)
+		inMood, err := moodSceneFilter(db, mood)
 		if err != nil {
 			return jvNull(), err
 		}
 		previous := sceneFilter
-		sceneFilter = func(id string) bool { return !blocked[id] && (previous == nil || previous(id)) }
+		sceneFilter = func(id string) bool { return inMood(id) && (previous == nil || previous(id)) }
 	}
 	var total int64 = -1
 	if exploration == 0 {

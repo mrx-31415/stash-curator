@@ -205,6 +205,24 @@ class CuratorAPI:
         self.connection = connection
         self.stashbox_endpoint = stashbox_endpoint
 
+    def _scenes_with_tags(self, tags: list[dict[str, str]]) -> set[str]:
+        """Scenes with any of the tags or their descendants."""
+        if not tags:
+            return set()
+        return {
+            row[0]
+            for row in self.connection.execute(
+                "WITH RECURSIVE wanted(tag_id) AS ("
+                "SELECT tag_id FROM source_tag WHERE tag_id IN ("
+                + ",".join("?" for _ in tags)
+                + ") UNION SELECT tp.tag_id FROM tag_parent tp "
+                "JOIN wanted w ON tp.parent_tag_id=w.tag_id) "
+                "SELECT DISTINCT st.scene_id FROM scene_tag st "
+                "JOIN wanted w ON st.tag_id=w.tag_id",
+                [tag["id"] for tag in tags],
+            )
+        }
+
     def get_slate(
         self,
         lane: str,
@@ -251,23 +269,15 @@ class CuratorAPI:
         selected_mood = next((mood for mood in moods if mood["id"] == requested_mood), None)
         active_mood_id = selected_mood["id"] if selected_mood else ""
         together_mode = bool(active_mood_id)
-        together_tags = selected_mood["excluded_tags"] if selected_mood else []
-        if together_tags:
-            assert isinstance(together_tags, list)
-            ids = [tag["id"] for tag in together_tags]
-            excluded.update(
-                row[0]
-                for row in self.connection.execute(
-                    "WITH RECURSIVE excluded(tag_id) AS ("
-                    "SELECT tag_id FROM source_tag WHERE tag_id IN ("
-                    + ",".join("?" for _ in ids)
-                    + ") UNION SELECT tp.tag_id FROM tag_parent tp "
-                    "JOIN excluded e ON tp.parent_tag_id=e.tag_id) "
-                    "SELECT DISTINCT st.scene_id FROM scene_tag st "
-                    "JOIN excluded e ON st.tag_id=e.tag_id",
-                    ids,
+        if selected_mood:
+            excluded |= self._scenes_with_tags(selected_mood["excluded_tags"])
+            for tag in selected_mood.get("included_tags", []):
+                wanted = self._scenes_with_tags([tag])
+                excluded.update(
+                    row[0]
+                    for row in self.connection.execute("SELECT scene_id FROM source_scene")
+                    if row[0] not in wanted
                 )
-            )
         start = (page - 1) * count
         end = page * count
         builder = SlateBuilder(self.connection, diversity_enabled=bool(config["diversity_enabled"]))
@@ -1933,6 +1943,23 @@ class CuratorAPI:
                 ids.add(mood["id"])
                 names.add(name_key)
                 CuratorAPI._validate_config({"together_excluded_tags": mood["excluded_tags"]})
+                included = mood.get("included_tags", [])
+                if (
+                    not isinstance(included, list)
+                    or len(included) > 50
+                    or any(
+                        not isinstance(tag, dict)
+                        or any(
+                            not isinstance(tag.get(key), str) or not tag[key]
+                            for key in ("id", "name")
+                        )
+                        for tag in included
+                    )
+                ):
+                    raise ValueError(
+                        "a mood's included_tags must be a list of at most 50 tags "
+                        "with an id and a name"
+                    )
         tags = values.get("together_excluded_tags")
         if tags is not None:
             if not isinstance(tags, list) or len(tags) > 50:

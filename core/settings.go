@@ -294,6 +294,9 @@ func validateConfig(values jVal) error {
 			if err := validateConfig(jvObj(jvKey("together_excluded_tags", mood.get("excluded_tags")))); err != nil {
 				return err
 			}
+			if mood.has("included_tags") && !validMoodTags(mood.get("included_tags")) {
+				return fmt.Errorf("a mood's included_tags must be a list of at most 50 tags with an id and a name")
+			}
 		}
 	}
 	if tags := values.get("together_excluded_tags"); tags.kind != jNull {
