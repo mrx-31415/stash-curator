@@ -490,10 +490,14 @@
 
   // actionError adds an actionable hint to SQLite busy/lock failures (#109):
   // the working sidecar must live on local storage, not a network share.
+  // A damaged database fails every request, so it says how to recover.
   function actionError(message) {
     const text = String(message || "");
     if (/database is locked|database is busy|SQLITE_BUSY/i.test(text)) {
       return `${text} — Curator could not access its database. If this repeats, move the Sidecar database path to local storage and keep backups on the network share (plugin settings).`;
+    }
+    if (/malformed|file is not a database/i.test(text)) {
+      return `${text} — Curator's database is damaged. Stop Stash and move curator.sqlite3 (with any -wal and -shm files next to it) out of the plugin's data folder, or out of your Sidecar database path. After a restart Curator starts with a new one, and you can restore a backup under Manage → Backups.`;
     }
     return text;
   }

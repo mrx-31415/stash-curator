@@ -1,5 +1,6 @@
 // SQLite connection setup for the backend ops, mirroring
-// curator/storage/database.py connect_database: WAL for writable connections,
+// curator/storage/database.py connect_database: WAL for writable connections
+// (a rollback journal on Docker Desktop shares, see sharedmount.go),
 // foreign keys on, a shared 128 MiB page cache, and the read-only mmap for
 // artifacts. Connections opened under an active trace are wrapped so every
 // statement records a sqlite span, matching Python's ProfiledConnection.
@@ -109,23 +110,48 @@ func openDatabase(path string, readonly bool, trace *trace) (dbx, error) {
 			return nil, err
 		}
 	} else {
-		var mode string
-		if err := out.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
-			db.Close()
-			return nil, err
-		}
-		if !strings.EqualFold(mode, "wal") {
-			if _, err := out.Exec("PRAGMA journal_mode = WAL"); err != nil {
-				db.Close()
-				return nil, err
-			}
-		}
-		if _, err := out.Exec("PRAGMA synchronous = NORMAL"); err != nil {
+		if err := setJournalMode(out, onDesktopShare(path)); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// setJournalMode puts a writable database in WAL mode, or in rollback-journal
+// mode when its mount can't share WAL's index (see sharedmount.go). Leaving
+// WAL needs the database to itself; while others have it open it stays in WAL,
+// and a later open tries again.
+func setJournalMode(db dbx, rollback bool) error {
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return err
+	}
+	wal := strings.EqualFold(mode, "wal")
+	if rollback {
+		if wal {
+			if _, err := db.Exec("PRAGMA busy_timeout = 0"); err != nil {
+				return err
+			}
+			_, err := db.Exec("PRAGMA journal_mode = DELETE")
+			if _, restoreErr := db.Exec("PRAGMA busy_timeout = 30000"); restoreErr != nil {
+				return restoreErr
+			}
+			if err != nil && !isBusyError(err) {
+				return err
+			}
+		}
+		// NORMAL is only safe against power loss in WAL mode.
+		_, err := db.Exec("PRAGMA synchronous = FULL")
+		return err
+	}
+	if !wal {
+		if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec("PRAGMA synchronous = NORMAL")
+	return err
 }
 
 // fileURI builds a Python-connect-style file URI: file:///abs/path with the
@@ -161,6 +187,11 @@ func openSidecar(pluginDir string, payload, settings jVal, attachArtifacts bool)
 			return nil, fmt.Errorf("could not create database directory: %v", err)
 		}
 	}
+	unlock := func() {}
+	if onDesktopShare(path) {
+		unlock = lockDatabaseSetup(path)
+	}
+	defer unlock()
 	var lastErr error
 	for attempt := range busyRetryAttempts {
 		stage := time.Now()
