@@ -51,6 +51,13 @@ func runEntityHook(pluginDir string, payload jVal) jVal {
 			jvKey("hook_type", jvStr(hookType)),
 		)
 	}
+	if hookType == "Scene.Update.Post" && onlyGroupsChanged(hookContext.get("inputFields")) {
+		return jvObj(
+			jvKey("handled", jvBool(false)),
+			jvKey("hook_type", jvStr(hookType)),
+			jvKey("reason", jvStr("only groups changed")),
+		)
+	}
 	entityID := pythonStrOrEmpty(hookContext.get("id"))
 	if entityID == "" {
 		return jvObj(
@@ -100,6 +107,24 @@ ON CONFLICT(entity_type, entity_id) DO UPDATE SET
 		jvKey("entity_id", jvStr(entityID)),
 		jvKey("enqueued", jvBool(true)),
 	)
+}
+
+// groupEditFields are the input fields of a scene edit that only moves it
+// between groups. Curator reads nothing from groups, and its own group sync
+// (lanegroups.go) makes such edits after a model update: counting them as
+// changes would queue the next update, and so on without end.
+var groupEditFields = map[string]bool{
+	"id": true, "ids": true, "clientMutationId": true,
+	"groups": true, "group_ids": true, "movies": true, "movie_ids": true,
+}
+
+func onlyGroupsChanged(fields jVal) bool {
+	for _, field := range fields.arr {
+		if !groupEditFields[field.asString()] {
+			return false
+		}
+	}
+	return len(fields.arr) > 0
 }
 
 // neutralHookResult mirrors the _run_entity_hook except-branch: a warning was

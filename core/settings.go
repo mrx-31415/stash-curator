@@ -33,6 +33,8 @@ var defaultPluginConfig = jvObj(
 	jvKey("performer_facts", jvBool(false)),
 	jvKey("together_excluded_tags", jvArr()),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
+	jvKey("lane_groups", jvArr()),
+	jvKey("lane_group_size", jvInt(50)),
 	jvKey("expand_horizon_days", jvInt(90)),
 	jvKey("expand_gender", jvStr("FEMALE")),
 	jvKey("expand_wildcard", jvBool(false)),
@@ -298,6 +300,9 @@ func validateConfig(values jVal) error {
 				return fmt.Errorf("a mood's included_tags must be a list of at most 50 tags with an id and a name")
 			}
 		}
+	}
+	if err := validateLaneGroups(values); err != nil {
+		return err
 	}
 	if tags := values.get("together_excluded_tags"); tags.kind != jNull {
 		if tags.kind != jArr || len(tags.arr) > 50 {

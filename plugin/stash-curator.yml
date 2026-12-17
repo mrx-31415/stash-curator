@@ -276,6 +276,10 @@ tasks:
     description: Write one-line hooks for scenes in your lanes that lack one. Needs the Scene hooks setting; runs by itself in the background when it is on.
     execArgs:
       - scene-hooks
+  - name: Sync lanes to Stash groups
+    description: Update the Stash groups picked under Curator → Manage → Settings → Stash groups. Runs by itself after model updates, at most every 6 hours.
+    execArgs:
+      - sync-groups
   - name: Prepare local scene matches
     description: Check your library for scenes already owned before browsing Expand.
     execArgs:

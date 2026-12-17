@@ -25,6 +25,7 @@ from curator.interactions import InteractionStore
 from curator.model import ModelUpdateCoordinator, RecommendationModelStore
 from curator.profiling import record_duration, span
 from curator.ranking import SlateBuilder
+from curator.ranking.policy import LANES
 from curator.ranking.slate import LaneEntry, Slate
 from curator.similarity import SimilarityService
 from curator.storage import transaction
@@ -109,6 +110,8 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "performer_facts": False,
     "together_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
+    "lane_groups": [],
+    "lane_group_size": 50,
     "expand_horizon_days": 90,
     "expand_gender": "FEMALE",
     "expand_wildcard": False,
@@ -1842,6 +1845,8 @@ class CuratorAPI:
         allowed = {
             "saved_filters",
             "moods",
+            "lane_groups",
+            "lane_group_size",
             "together_excluded_tags",
             "page_size",
             "recommendation_endless_scroll",
@@ -1960,6 +1965,28 @@ class CuratorAPI:
                         "a mood's included_tags must be a list of at most 50 tags "
                         "with an id and a name"
                     )
+        lane_groups = values.get("lane_groups")
+        if lane_groups is not None:
+            if not isinstance(lane_groups, list) or len(lane_groups) > 20:
+                raise ValueError("lane_groups must be a list of at most 20 lanes")
+            seen = set()
+            for item in lane_groups:
+                if (
+                    not isinstance(item, dict)
+                    or item.get("lane") not in ("for_you", *LANES)
+                    or not isinstance(item.get("mood_id"), str)
+                ):
+                    raise ValueError("each lane group needs a known lane and a mood_id string")
+                if (item["lane"], item["mood_id"]) in seen:
+                    raise ValueError("lane groups must be unique")
+                seen.add((item["lane"], item["mood_id"]))
+        lane_group_size = values.get("lane_group_size")
+        if lane_group_size is not None and (
+            isinstance(lane_group_size, bool)
+            or not isinstance(lane_group_size, int)
+            or not 1 <= lane_group_size <= 200
+        ):
+            raise ValueError("lane_group_size must be an integer from 1 to 200")
         tags = values.get("together_excluded_tags")
         if tags is not None:
             if not isinstance(tags, list) or len(tags) > 50:

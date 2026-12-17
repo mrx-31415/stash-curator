@@ -1549,6 +1549,14 @@ _HOOK_ENTITY_TYPES = {
 }
 
 
+# Input fields of a scene edit that only moves it between groups. Curator reads nothing
+# from groups, and its own group sync makes such edits after a model update: counting them
+# as changes would queue the next update, and so on without end.
+_GROUP_EDIT_FIELDS = frozenset(
+    {"id", "ids", "clientMutationId", "groups", "group_ids", "movies", "movie_ids"}
+)
+
+
 def _run_entity_hook(payload: dict[str, Any]) -> dict[str, object]:
     """Enqueue a changed entity after a Stash create/update/destroy hook.
 
@@ -1569,6 +1577,9 @@ def _run_entity_hook(payload: dict[str, Any]) -> dict[str, object]:
         entity_type = _HOOK_ENTITY_TYPES.get(hook_type)
         if entity_type is None:
             return {"handled": False, "hook_type": hook_type}
+        fields = hook_context.get("inputFields") or []
+        if hook_type == "Scene.Update.Post" and fields and _GROUP_EDIT_FIELDS.issuperset(fields):
+            return {"handled": False, "hook_type": hook_type, "reason": "only groups changed"}
         entity_id = str(hook_context.get("id") or "")
         if not entity_id:
             return {"handled": False, "hook_type": hook_type, "reason": "missing entity id"}

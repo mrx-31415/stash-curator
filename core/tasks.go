@@ -292,6 +292,8 @@ func runTaskMode(db dbx, pluginDir string, payload jVal, mode string, settings j
 		return taskSyncBuild(db, pluginDir, payload, mode, settings)
 	case whisparrSearchTask:
 		return taskWhisparrSearch(db, settings)
+	case laneGroupsTask:
+		return taskLaneGroups(db, payload)
 	}
 	return jvNull(), fmt.Errorf("unknown Curator task: %s", mode)
 }
@@ -600,6 +602,7 @@ func taskBuild(db dbx, pluginDir string, payload jVal, mode string) (jVal, error
 	if err != nil {
 		return jvNull(), err
 	}
+	enqueueLaneGroups(db, payload)
 	progressLog(0.99)
 	return jvObj(
 		jvKey("updated", jvBool(true)),
@@ -774,6 +777,7 @@ func taskSyncBuild(db dbx, pluginDir string, payload jVal, mode string, settings
 		return jvNull(), err
 	}
 	progressLog(0.99)
+	enqueueLaneGroups(db, payload)
 	infoLog(fmt.Sprintf("Recommendation model ready: %s", modelID))
 	return jvObj(
 		jvKey("sync_run_id", jvStr(synced.runID)),
