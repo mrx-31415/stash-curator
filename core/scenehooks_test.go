@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +119,22 @@ func TestSceneHookAvoidsPhrasesOtherHooksOveruse(t *testing.T) {
 	calls = 0
 	if hook, _ := writer.hook(src, used); hook != answers[0] || calls != sceneHookTries {
 		t.Fatalf("fallback hook = %q after %d calls", hook, calls)
+	}
+}
+
+func TestCPUUnsupported(t *testing.T) {
+	const celeron = "processor\t: 0\nmodel name\t: Intel(R) Celeron(R) J4125 CPU @ 2.00GHz\n" +
+		"flags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 movbe popcnt aes rdrand sha_ni\nbugs\t\t: spectre_v1\n"
+	const haswell = "processor\t: 0\nflags\t\t: fpu sse4_2 fma avx f16c rdrand bmi1 avx2 bmi2\n"
+	if reason := cpuUnsupported(celeron); !strings.Contains(reason, "AVX support") {
+		t.Errorf("Celeron J4125: %q", reason)
+	}
+	if reason := cpuUnsupported(strings.Replace(haswell, " avx2", "", 1)); !strings.Contains(reason, "AVX2 support") {
+		t.Errorf("AVX only: %q", reason)
+	}
+	for name, info := range map[string]string{"Haswell": haswell, "no flags line": "processor\t: 0\n", "empty": ""} {
+		if reason := cpuUnsupported(info); reason != "" {
+			t.Errorf("%s: %q", name, reason)
+		}
 	}
 }

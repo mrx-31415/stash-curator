@@ -415,6 +415,9 @@ func getConfigBody(pluginDir string, payload, settings jVal) (jVal, error) {
 	}
 	result.set("code_version", jvStr(installedCodeVersion(pluginDir)))
 	result.set("whisparr_enabled", jvBool(whisparrEnabled(settings)))
+	if reason := sceneHooksUnsupported(); reason != "" {
+		result.set("scene_hooks_unsupported", jvStr(reason))
+	}
 	return result, nil
 }
 
