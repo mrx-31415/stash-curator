@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -49,7 +46,7 @@ func performerTakeTestDB(t *testing.T) dbx {
 	return db
 }
 
-func performerTakeTestSource(t *testing.T, db dbx) (performerTakeSource, *performerTakeLibrary) {
+func performerTakeTestSource(t *testing.T, db dbx) performerTakeSource {
 	t.Helper()
 	lib, err := loadPerformerTakeLibrary(db)
 	if err != nil {
@@ -59,7 +56,7 @@ func performerTakeTestSource(t *testing.T, db dbx) (performerTakeSource, *perfor
 	if err != nil {
 		t.Fatal(err)
 	}
-	return src, lib
+	return src
 }
 
 func addMatchup(t *testing.T, db dbx, left, right, outcome string, at int64) {
@@ -70,148 +67,55 @@ func addMatchup(t *testing.T, db dbx, left, right, outcome string, at int64) {
 	}
 }
 
-// The facts carry her look, scenes, co-stars and one never-played scene to
-// suggest; the bio facts leave out the user and her own-name studio.
-func TestPerformerTakeFactsDescribeHerAndTheUser(t *testing.T) {
+// The bio is written from her look, co-stars and studios, never from what the
+// user did, so plays and matchups don't cause a rewrite.
+func TestPerformerTakeFactsDescribeHerNotTheUser(t *testing.T) {
 	db := performerTakeTestDB(t)
+	before := performerTakeTestSource(t, db)
 	if _, err := db.Exec(`UPDATE source_scene SET play_count = 4 WHERE scene_id = 'a'`); err != nil {
 		t.Fatal(err)
 	}
-	for k, other := range []string{"ana", "zoe", "ana"} {
-		addMatchup(t, db, "mia", other, "left", int64(k+1))
-	}
-	src, _ := performerTakeTestSource(t, db)
+	addMatchup(t, db, "zoe", "mia", "left", 1)
+	src := performerTakeTestSource(t, db)
 	for _, want := range []string{
 		"Look: Red hair, green eyes, 170 cm, natural breasts",
 		"Tattoos: Wrist, Star; Back, Script", // the first two only
-		"You marked her a favourite in Stash",
-		`"Room Nine" (Front Desk): She runs the front desk`,
-		"with: Ana Vale | one you replay (3+ plays)",
-		"you've played a few of them",
-		"Women she shares the most scenes with: Ana Vale (2 scenes)",
-		"(the only scene you may suggest)",
-		"Your matchups with her: you have picked her every time so far",
+		"Women she appears with most: Ana Vale",
+		"Studios she appears with most: Front Desk", // not her own-name studio
 	} {
-		if !strings.Contains(src.facts, want) {
-			t.Errorf("facts lack %q:\n%s", want, src.facts)
+		if !strings.Contains(src.bioFacts, want) {
+			t.Errorf("bio facts lack %q:\n%s", want, src.bioFacts)
 		}
 	}
-	if strings.Contains(src.facts, "Ankle") {
-		t.Errorf("more than two tattoos:\n%s", src.facts)
-	}
-	if src.suggestID == "" || src.suggestID == "a" || strings.Count(src.facts, src.suggestTitle) != 1 {
-		t.Errorf("suggestion %q (%q) must be a never-played scene not shown above", src.suggestID, src.suggestTitle)
-	}
-	for _, leak := range []string{"you", "favourite", "matchup", "Mia Rae,"} {
+	for _, leak := range []string{"Ankle", "you", "favourite", "matchup", "Mia Rae"} {
 		if strings.Contains(strings.ToLower(src.bioFacts), strings.ToLower(leak)) {
 			t.Errorf("bio facts mention %q:\n%s", leak, src.bioFacts)
 		}
 	}
-	if !strings.Contains(src.bioFacts, "Studios she appears with most: Front Desk") {
-		t.Errorf("bio studios:\n%s", src.bioFacts)
+	if src.hash != before.hash {
+		t.Error("a play and a matchup changed the hash")
 	}
-}
-
-// Only meaningful changes move the hash: plays and matchups count in
-// buckets, and the same library always gives the same facts.
-func TestPerformerTakeHashMovesOnlyOnRealChanges(t *testing.T) {
-	db := performerTakeTestDB(t)
-	set := func(query string) {
-		t.Helper()
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
+	if src.suggestID == "" || src.suggestID == "a" {
+		t.Errorf("suggestion %q must be never played", src.suggestID)
 	}
-	set(`UPDATE source_scene SET play_count = 3 WHERE scene_id = 'a'`)
-	for k := 0; k < 4; k++ {
-		addMatchup(t, db, "mia", "ana", "left", int64(k+1))
-	}
-	first, _ := performerTakeTestSource(t, db)
-	again, _ := performerTakeTestSource(t, db)
-	if first.hash != again.hash || first.facts != again.facts {
-		t.Fatal("the same library must give the same facts")
-	}
-	set(`UPDATE source_scene SET play_count = 5 WHERE scene_id = 'a'`) // still "replay"
-	addMatchup(t, db, "mia", "zoe", "left", 9)                         // still unbeaten
-	same, _ := performerTakeTestSource(t, db)
-	if same.hash != first.hash {
-		t.Fatalf("a play or win within the same bucket changed the hash:\n%s\n---\n%s", first.facts, same.facts)
-	}
-	addMatchup(t, db, "zoe", "mia", "left", 10) // her first loss
-	lost, _ := performerTakeTestSource(t, db)
-	if lost.hash == first.hash || lost.record == first.record {
-		t.Fatal("a first loss must change the take")
-	}
-}
-
-func TestPerformerTakeCleanChecksFactsNotStyle(t *testing.T) {
-	db := performerTakeTestDB(t)
-	if _, err := db.Exec(`UPDATE source_scene SET play_count = 4 WHERE scene_id = 'a'`); err != nil {
+	if _, err := db.Exec(`UPDATE source_performer SET hair_color = 'Black' WHERE performer_id = 'mia'`); err != nil {
 		t.Fatal(err)
 	}
-	addMatchup(t, db, "mia", "ana", "left", 1)
-	addMatchup(t, db, "mia", "ana", "left", 2)
-	addMatchup(t, db, "zoe", "mia", "left", 3)
-	src, lib := performerTakeTestSource(t, db)
-	if src.suggestTitle == "" {
-		t.Fatal("fixture: no never-played scene")
-	}
-	suggest := `If you haven't seen "` + src.suggestTitle + `" yet, start there: it's her at her calmest.`
-	good := `Mia Rae is at her best behind a front desk. In "Room Nine" she makes checking on a guest look like a hobby. ` +
-		`She and Ana Vale clearly enjoy each other. You usually pick her in your matchups. ` + suggest
-	take, sentence := performerTakeClean(good, src, lib)
-	if take != good || sentence != suggest {
-		t.Fatalf("clean take changed:\n%q\nsuggest %q", take, sentence)
-	}
-	for name, bad := range map[string]string{
-		"youth wording": strings.Replace(good, "a front desk", "a front desk like a teen", 1),
-		"refusal":       "I can't write about this performer.",
-		"too little":    "Mia Rae is great.",
-	} {
-		if got, _ := performerTakeClean(bad, src, lib); got != "" {
-			t.Errorf("%s: should reject, got %q", name, got)
-		}
-	}
-	// Style is the prompt's job: none of this costs the take.
-	for _, extra := range []string{
-		"She fucks like she means it.",
-		`She has that "I know what I'm doing" look.`,
-		"You pick her in nearly every matchup.",
-		`Give "Room Nine" another go.`,
-		`In "Room Nine" the hurt is real, not played.`,
-	} {
-		text := strings.Replace(good, "She and Ana", extra+" She and Ana", 1)
-		if got, _ := performerTakeClean(text, src, lib); got != text {
-			t.Errorf("%q changed the take:\n%q", extra, got)
-		}
-	}
-	// A wrong fact loses its sentence; the rest stays.
-	for _, wrong := range []string{"She'd be great with Kai Moss.", `You never played "Room Nine".`} {
-		text := strings.Replace(good, "She and Ana", wrong+" She and Ana", 1)
-		if got, _ := performerTakeClean(text, src, lib); got != good {
-			t.Errorf("%q not dropped:\n%q", wrong, got)
-		}
-	}
-	// Everything from the turn to the suggested scene is hidden with it.
-	long := strings.Replace(good, suggest, `The one you never played? "`+src.suggestTitle+`". Start there.`, 1)
-	if got, closing := performerTakeClean(long, src, lib); got != long || performerTakeWithout(got, closing) != performerTakeWithout(good, sentence) {
-		t.Errorf("suggestion = %q in %q", closing, got)
-	}
-	titled := `"Room Nine" is her best. You usually pick her. End on "` + src.suggestTitle + `"`
-	if got, _ := performerTakeClean(titled, src, lib); got != titled {
-		t.Errorf("a title's quotes were stripped: %q", got)
-	}
-	if got := performerTakeWithout(good, sentence); strings.Contains(got, "start there") || !strings.HasSuffix(got, "your matchups.") {
-		t.Errorf("played suggestion not hidden: %q", got)
+	if performerTakeTestSource(t, db).hash == src.hash {
+		t.Error("a new look must change the hash")
 	}
 }
 
-func TestPerformerTakeMentionsShortenedTitles(t *testing.T) {
-	if !performerTakeMentions(`That's why "Snack On This" is worth trying.`, "Snack On This - S14:E2") {
-		t.Error("an episode suffix must not hide the title")
-	}
-	if performerTakeMentions(`"Room Nine" is worth trying.`, "Snack On This - S14:E2") {
-		t.Error("another title matched")
+// A scene worded as if anyone in it were young is never suggested.
+func TestPerformerTakeNeverSuggestsYouthWording(t *testing.T) {
+	db := performerTakeTestDB(t)
+	for _, wording := range []string{"a teenage boy", "two teenagers", "a teen"} {
+		if _, err := db.Exec(`UPDATE source_scene SET details = ? || ' waits at the desk. ' || ?`, wording, performerTakeLong); err != nil {
+			t.Fatal(err)
+		}
+		if src := performerTakeTestSource(t, db); src.suggestID != "" {
+			t.Errorf("%q: suggested %q", wording, src.suggestID)
+		}
 	}
 }
 
@@ -236,76 +140,42 @@ func TestPerformerBioStaysAboutHer(t *testing.T) {
 // change rewrites it; asking for one skips the wait.
 func TestPerformerTakeTodoWaitsUnlessAsked(t *testing.T) {
 	db := performerTakeTestDB(t)
-	todo, _, err := performerTakeTodo(db)
+	todo, err := performerTakeTodo(db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(todo) != 1 || todo[0].id != "mia" {
 		t.Fatalf("todo = %+v, want the favourite", todo)
 	}
-	if err := storePerformerTake(db, todo[0], "A take.", "", "A bio."); err != nil {
+	if err := storePerformerTake(db, todo[0], "A bio.", nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if todo, _, _ = performerTakeTodo(db); len(todo) != 0 {
+	if todo, _ = performerTakeTodo(db); len(todo) != 0 {
 		t.Fatal("a fresh take was queued again")
 	}
-	if _, err := db.Exec(`UPDATE source_scene SET play_count = 1 WHERE scene_id = 'b'`); err != nil {
+	if _, err := db.Exec(`UPDATE source_performer SET hair_color = 'Black' WHERE performer_id = 'mia'`); err != nil {
 		t.Fatal(err)
 	}
-	if todo, _, _ = performerTakeTodo(db); len(todo) != 0 {
+	if todo, _ = performerTakeTodo(db); len(todo) != 0 {
 		t.Fatal("a change within two weeks rewrote the take")
 	}
 	if _, err := db.Exec(`UPDATE performer_take SET requested_at_ms = 1 WHERE performer_id = 'mia'`); err != nil {
 		t.Fatal(err)
 	}
-	if todo, _, _ = performerTakeTodo(db); len(todo) != 1 || !todo[0].requested {
+	if todo, _ = performerTakeTodo(db); len(todo) != 1 || !todo[0].requested {
 		t.Fatal("an asked-for take must skip the wait")
 	}
 	if _, err := db.Exec(`UPDATE performer_take SET requested_at_ms = NULL, written_at_ms = 1 WHERE performer_id = 'mia'`); err != nil {
 		t.Fatal(err)
 	}
-	if todo, _, _ = performerTakeTodo(db); len(todo) != 1 {
+	if todo, _ = performerTakeTodo(db); len(todo) != 1 {
 		t.Fatal("a changed take older than two weeks must be rewritten")
 	}
 	if _, err := db.Exec(`UPDATE curator_config SET config_json = '{"scene_hooks": true}' WHERE singleton = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if todo, _, _ = performerTakeTodo(db); len(todo) != 0 {
+	if todo, _ = performerTakeTodo(db); len(todo) != 0 {
 		t.Fatal("performer takes are off by default")
-	}
-}
-
-// The model gets Curator's voice, the career line and her facts; a take
-// that fails the checks is retried, then stored as none.
-func TestPerformerTakeRetriesThenGivesUp(t *testing.T) {
-	db := performerTakeTestDB(t)
-	src, lib := performerTakeTestSource(t, db)
-	src.career = "2014 -"
-	var asked []map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		asked = append(asked, body)
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{
-			"content": "Mia Rae is a teen favourite."}}}})
-	}))
-	defer server.Close()
-	writer := &llamaServer{base: server.URL}
-	take, _, err := writer.performerTake(src, lib)
-	if err != nil || take != "" || len(asked) != performerTakeTries {
-		t.Fatalf("take %q err %v after %d asks", take, err, len(asked))
-	}
-	messages := asked[0]["messages"].([]any)
-	user := messages[len(messages)-1].(map[string]any)["content"].(string)
-	if !strings.HasPrefix(messages[0].(map[string]any)["content"].(string), "You are Curator") ||
-		!strings.Contains(user, "- Career: 2014 -") || !strings.Contains(user, "Room Nine") {
-		t.Fatalf("prompt = %v", messages)
-	}
-	if len(messages) != 2+2*len(performerTakeExamples) || len(asked[0]["logit_bias"].([]any)) == 0 {
-		t.Fatalf("%d messages, bias %v", len(messages), asked[0]["logit_bias"])
-	}
-	if asked[0]["max_tokens"].(float64) != performerTakeTokens {
-		t.Fatalf("max_tokens = %v", asked[0]["max_tokens"])
 	}
 }
 
@@ -357,8 +227,8 @@ func TestPerformerTakeChipsAndAvailability(t *testing.T) {
 	if out.get("ladder_rank").kind == jNum {
 		t.Error("a ladder place without a ladder")
 	}
-	if _, err := db.Exec(`INSERT INTO performer_take (performer_id, input_hash, take, facts, writer, written_at_ms)
-VALUES ('mia', 'h', 'A take.', '', 'w', 1), ('ana', 'h', NULL, '', 'w', 1)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO performer_take (performer_id, input_hash, bio, facts, writer, written_at_ms)
+VALUES ('mia', 'h', 'A bio.', '', 'w', 1), ('ana', 'h', NULL, '', 'w', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	on, ids, err := performerTakeAvailability(db)
@@ -397,7 +267,7 @@ func TestPerformerTakeProgress(t *testing.T) {
 	if q := performerTakeQueue(run, "zoe", false); q.get("state").asString() != "writing" || pythonInt(q.get("seconds")) > 75 {
 		t.Errorf("zoe is being written: %v", q)
 	}
-	if q := performerTakeQueue(run, "mia", true); q.get("state").asString() != "batch" || pythonInt(q.get("ahead")) != 1 || pythonInt(q.get("seconds")) < 140 {
+	if q := performerTakeQueue(run, "mia", true); q.get("state").asString() != "batch" || pythonInt(q.get("ahead")) != 1 || pythonInt(q.get("seconds")) < 100 {
 		t.Errorf("mia is after one other: %v", q)
 	}
 	if q := performerTakeQueue(run, "ana", false); q.kind != jNull {
@@ -417,8 +287,7 @@ func TestPerformerTakeProgress(t *testing.T) {
 	if out := progress(); pythonInt(out.get("low_memory").get("free_bytes")) != 2_000_000_000 {
 		t.Errorf("low memory not told: %v", out)
 	}
-	src, _ := performerTakeTestSource(t, db)
-	if err := storePerformerTake(db, src, "A take.", "", "A bio."); err != nil {
+	if err := storePerformerTake(db, performerTakeTestSource(t, db), "A bio.", nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if out := progress(); pythonInt(out.get("written")) != 1 {

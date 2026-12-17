@@ -106,6 +106,7 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "scene_hooks": False,
     "scene_hook_threads": 2,
     "performer_takes": False,
+    "performer_facts": False,
     "together_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "expand_horizon_days": 90,
@@ -1840,6 +1841,7 @@ class CuratorAPI:
             "scene_hooks",
             "scene_hook_threads",
             "performer_takes",
+            "performer_facts",
             "rotation_cooldown_days",
             "sync_page_size",
             "debounce_ms",
@@ -1968,6 +1970,9 @@ class CuratorAPI:
         performer_takes = values.get("performer_takes")
         if performer_takes is not None and not isinstance(performer_takes, bool):
             raise ValueError("performer_takes must be true or false")
+        performer_facts = values.get("performer_facts")
+        if performer_facts is not None and not isinstance(performer_facts, bool):
+            raise ValueError("performer_facts must be true or false")
         for key in (
             "schedule_expand_refresh_at_hour",
             "schedule_sync_build_at_hour",

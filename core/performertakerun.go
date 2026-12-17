@@ -68,7 +68,7 @@ FROM performer_take_run WHERE run_id = 1`).Scan(&run.stage, &list, &run.done, &f
 }
 
 // performerBioShare: how much of a performer's writing time the bio takes.
-const performerBioShare = 0.25
+const performerBioShare = 0.4
 
 // secondsUntil estimates when the performer at index k of the batch is
 // done; 0 when there's no pace to go by.
@@ -155,7 +155,13 @@ func performerTakeProgress(db dbx) (jVal, error) {
 		current, hasTake bool
 	}
 	have := map[string]state{}
-	rows, err := db.Query(`SELECT performer_id, writer, take IS NOT NULL FROM performer_take WHERE written_at_ms > 0`)
+	facts, err := performerFactSettings(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	current := performerTakeWriterNow(facts)
+	rows, err := db.Query(`SELECT performer_id, writer, bio IS NOT NULL OR EXISTS
+(SELECT 1 FROM performer_fact f WHERE f.performer_id = performer_take.performer_id) FROM performer_take WHERE written_at_ms > 0`)
 	if err != nil {
 		return jvNull(), err
 	}
@@ -166,7 +172,7 @@ func performerTakeProgress(db dbx) (jVal, error) {
 		if err := rows.Scan(&id, &writer, &hasTake); err != nil {
 			return jvNull(), err
 		}
-		have[id] = state{writer == performerTakeWriter, hasTake}
+		have[id] = state{writer == current, hasTake}
 	}
 	if err := rows.Err(); err != nil {
 		return jvNull(), err

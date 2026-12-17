@@ -133,6 +133,10 @@ jobs:
       # stalled for minutes on a slow mirror.
       - name: Install Playwright browsers
         run: uv run playwright install --only-shell chromium
+      # The Stash image is public. The runner image's own Docker Hub login was
+      # refused ("incorrect username or password"), which fails even public pulls.
+      - name: Pull from Docker Hub without a login
+        run: docker logout || true
       - name: Run integration tests
         run: scripts/verify integration ${{ matrix.shard.tests }}
       - uses: actions/upload-artifact@v7

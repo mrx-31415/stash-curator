@@ -133,21 +133,22 @@ Curator's **Manage → Settings**. Useful early choices are:
   hover or tap the corner chip. Your taste picks what the take is about, but the
   take itself never mentions it. **Scene hook threads** (default 2) sets how much CPU the writer may use.
   Works on Linux, Windows and macOS; slow on a Raspberry Pi.
-- **Performer takes:** off by default, and needs Scene hooks. Turned on, Curator
-  writes its take on performers: a paragraph on where she's at her best, from her
-  scenes in your library and your matchups, ending on one of hers you haven't
-  played. It shows on her Stash page, as **Take** on the ladder, and in the
-  performer map's panel, with her ladder place and plays as live chips beside it.
-  Takes are written for your ladder's top 50 and your favourites, and for anyone
-  else when you open her page; **Rewrite** asks for a fresh one.
-  **Manage → Tasks** shows how many are written and what comes next. A take is
-  rewritten by itself only after a real change (another scene, a new co-star, her
-  matchup record moving a step), at most every two weeks. A second model writes
-  them (Qwen3 4B, Apache 2.0; about 2.5 GB to download and about 3 GB of memory
-  while writing, so a run waits while less than 3.5 GB is free). A plain bio comes
-  with each take, under **Plain bio**.
-  Scene titles and co-stars in a take are links, the scenes it names are shown
-  below it, and the unplayed scene it suggests has a card of its own.
+- **Performer notes:** off by default, and needs Scene hooks. Turned on, Curator
+  keeps notes on performers: a plain bio from your library, the scenes of hers you
+  play most and one to try next. They show on her Stash page, as **Notes** on the
+  ladder, and in the performer map's panel, with her ladder place and plays as live
+  chips beside them. Notes are written for your ladder's top 50 and your favourites,
+  and for anyone else when you open her page; **Rewrite** asks for fresh ones.
+  They are written again by themselves when her details change, at most every two
+  weeks. **Manage → Tasks** shows how many are written and what comes next. A second
+  model writes them (Qwen3 4B, Apache 2.0; about 2.5 GB to download and about 3 GB
+  of memory while writing, so a run waits while less than 3.5 GB is free).
+- **Did you know:** off by default, and needs Performer notes. Adds up to three facts
+  below her bio, such as an earlier job or a story from a shoot, picked from her
+  biography on ThePornDB (set it up as a Stash-box in Stash). Each fact opens the
+  sentence it came from and links to the source; **Not interesting** hides it for
+  good. These are promotional texts and nobody checks them, and many performers
+  have none worth showing.
 - **Disable recommendation variety:** leave unchecked to avoid repeating performers,
   studios, and similar content; check it for score-first ordering.
 - **Prune tag:** defaults to `[Prune]`.

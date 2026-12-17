@@ -200,8 +200,12 @@ settings:
     description: CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written.
     type: NUMBER
   performerTakes:
-    displayName: Performer takes
-    description: "With scene hooks on: Curator's take on performers, on their Stash page, the ladder and the performer map. A paragraph on where she's at her best, from her scenes in your library and your matchups, ending on one of hers you haven't played. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default."
+    displayName: Performer notes
+    description: "With scene hooks on: Curator's notes on performers, on their Stash page, the ladder and the performer map. A plain bio from your library, the scenes of hers you play most and one to try next. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default."
+    type: BOOLEAN
+  performerFacts:
+    displayName: Did you know
+    description: "With performer notes on: up to three facts about her, such as an earlier job or a story from a shoot, with their source. Curator looks up her biography on ThePornDB, with the connection set up in Stash, and the local model picks from it. This tells ThePornDB which performers Curator writes notes on. Off by default."
     type: BOOLEAN
   expandHorizonDays:
     displayName: Expand recent-release horizon (days)

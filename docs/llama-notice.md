@@ -24,9 +24,9 @@ with llama.cpp's licence; `scripts/build_llama_server.sh` rebuilds it. On Window
 and macOS, Curator uses llama.cpp's own
 [b13132 release builds](https://github.com/ggml-org/llama.cpp/releases/tag/b13132).
 
-## Qwen3 4B (Performer takes)
+## Qwen3 4B (Performer notes)
 
-The optional **Performer takes** feature downloads Qwen3 4B Instruct 2507
+The optional **Performer notes** feature downloads Qwen3 4B Instruct 2507
 (quantised to GGUF Q4_K_M by Unsloth) and runs it with the same llama.cpp server.
 Curator does not include or redistribute the model files. Qwen3 is Copyright © Alibaba
 Cloud and licensed under the
