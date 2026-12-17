@@ -72,6 +72,11 @@ must be writable by Stash. In Docker, use a path inside the container backed by 
 persistent local volume or bind mount. Changing this setting later opens a different
 database; it does not move your existing Curator data.
 
+With Docker Desktop on a Mac or Windows PC, folders shared from the computer can't
+hold a database in SQLite's WAL mode safely. Curator detects them and uses SQLite's
+slower rollback journal there. For the best speed, point **Sidecar database path** at a
+Docker volume instead, and keep **Backup directory** on the shared folder.
+
 To hide Curator's ratings/confidence badges on Stash scene and performer cards,
 enable **Manage → Settings → Page settings → Hide card ratings and confidence**.
 This updates the card display immediately. The same option is available in Stash's
