@@ -312,6 +312,21 @@ def test_together_mode_all_lanes(
         same_path=path,
         timing_fields=("timings_ms", "ranking_timings_ms"),
     )
+    moods[1]["included_tags"] = [{"id": "together-parent", "name": "Parent"}]
+    save_moods()
+    required = json.loads(run_backend(binary, PLUGIN_DIR, named).stdout)["output"]
+    assert [item["scene_id"] for item in required["items"]] == [
+        item["scene_id"] for item in off["items"] if item["scene_id"] in hidden
+    ]
+    assert required["total"] == len(required["items"])
+    assert_slice1_identical(
+        binary,
+        PLUGIN_DIR,
+        named,
+        same_path=path,
+        timing_fields=("timings_ms", "ranking_timings_ms"),
+    )
+    moods[1]["included_tags"] = []
     moods[1]["name"] = "Relaxed"
     save_moods()
     renamed = json.loads(run_backend(binary, PLUGIN_DIR, named).stdout)["output"]

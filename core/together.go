@@ -13,27 +13,56 @@ func requestedMoodID(args jVal) string {
 func selectedMood(config jVal, id string) (jVal, string) {
 	for _, mood := range config.get("moods").arr {
 		if mood.get("id").asString() == id {
-			return mood.get("excluded_tags"), id
+			return mood, id
 		}
 	}
-	return jvArr(), ""
+	return jvNull(), ""
 }
 
+// moodSceneFilter keeps scenes with none of the mood's excluded tags and all
+// of its included ones. A tag counts with its descendants either way.
+func moodSceneFilter(db dbx, mood jVal) (func(string) bool, error) {
+	blocked, err := scenesWithTags(db, mood.get("excluded_tags").arr)
+	if err != nil {
+		return nil, err
+	}
+	var required []map[string]bool
+	for _, tag := range mood.get("included_tags").arr {
+		scenes, err := scenesWithTags(db, []jVal{tag})
+		if err != nil {
+			return nil, err
+		}
+		required = append(required, scenes)
+	}
+	return func(id string) bool {
+		if blocked[id] {
+			return false
+		}
+		for _, scenes := range required {
+			if !scenes[id] {
+				return false
+			}
+		}
+		return true
+	}, nil
+}
+
+// scenesWithTags finds the scenes with any of the tags or their descendants.
 // Descendants are resolved from current metadata on every request. UNION
 // deduplicates shared descendants and terminates even with cyclic tag parents.
-func togetherBlockedScenes(db dbx, tags jVal) (map[string]bool, error) {
-	blocked := make(map[string]bool)
-	if len(tags.arr) == 0 {
-		return blocked, nil
+func scenesWithTags(db dbx, tags []jVal) (map[string]bool, error) {
+	scenes := make(map[string]bool)
+	if len(tags) == 0 {
+		return scenes, nil
 	}
-	args := make([]any, len(tags.arr))
-	for i, tag := range tags.arr {
+	args := make([]any, len(tags))
+	for i, tag := range tags {
 		args[i] = tag.get("id").asString()
 	}
-	rows, err := db.Query(`WITH RECURSIVE excluded(tag_id) AS (
+	rows, err := db.Query(`WITH RECURSIVE wanted(tag_id) AS (
 SELECT tag_id FROM source_tag WHERE tag_id IN (`+inClause(len(args))+`)
-UNION SELECT tp.tag_id FROM tag_parent tp JOIN excluded e ON tp.parent_tag_id=e.tag_id
-) SELECT DISTINCT st.scene_id FROM scene_tag st JOIN excluded e ON st.tag_id=e.tag_id`, args...)
+UNION SELECT tp.tag_id FROM tag_parent tp JOIN wanted w ON tp.parent_tag_id=w.tag_id
+) SELECT DISTINCT st.scene_id FROM scene_tag st JOIN wanted w ON st.tag_id=w.tag_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +72,19 @@ UNION SELECT tp.tag_id FROM tag_parent tp JOIN excluded e ON tp.parent_tag_id=e.
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		blocked[id] = true
+		scenes[id] = true
 	}
-	return blocked, rows.Err()
+	return scenes, rows.Err()
+}
+
+func validMoodTags(tags jVal) bool {
+	if tags.kind != jArr || len(tags.arr) > 50 {
+		return false
+	}
+	for _, tag := range tags.arr {
+		if tag.kind != jObj || tag.get("id").kind != jStr || tag.get("id").s == "" || tag.get("name").kind != jStr || tag.get("name").s == "" {
+			return false
+		}
+	}
+	return true
 }

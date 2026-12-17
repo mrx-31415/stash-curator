@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNamedMoodMigrationAndSelection(t *testing.T) {
 	db, _ := openTempDB(t)
@@ -31,7 +34,8 @@ func TestNamedMoodMigrationAndSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.get("config")
-	tags, id := selectedMood(cfg, "together")
+	selected, id := selectedMood(cfg, "together")
+	tags := selected.get("excluded_tags")
 	if id != "together" || len(tags.arr) != 1 || tags.arr[0].get("id").s != "parent" || pythonInt(cfg.get("page_size")) != 12 {
 		t.Fatalf("migration lost settings: %s", config.marshalCompact())
 	}
@@ -65,14 +69,14 @@ func TestTogetherDescendants(t *testing.T) {
 		}
 	}
 	tags := jvArr(jvObj(jvKey("id", jvStr("parent")), jvKey("name", jvStr("Parent"))))
-	blocked, err := togetherBlockedScenes(db, tags)
+	blocked, err := scenesWithTags(db, tags.arr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(blocked) != 2 || !blocked["direct"] || !blocked["nested"] || blocked["allowed"] {
 		t.Fatalf("blocked: %v", blocked)
 	}
-	empty, err := togetherBlockedScenes(db, jvArr())
+	empty, err := scenesWithTags(db, nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty: %v, %v", empty, err)
 	}
@@ -81,5 +85,57 @@ func TestTogetherDescendants(t *testing.T) {
 	}
 	if err := validateConfig(jvObj(jvKey("together_excluded_tags", jvArr(jvStr("parent"))))); err == nil {
 		t.Fatal("invalid tag accepted")
+	}
+}
+
+func TestMoodRequiresEveryIncludedTag(t *testing.T) {
+	db, _ := openTempDB(t)
+	defer db.Close()
+	if err := migrate(db, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`INSERT INTO source_tag(tag_id,name,source_hash) VALUES ('sport','Sport','h'),('hockey','Hockey','h'),('night','Night','h'),('golf','Golf','h')`,
+		`INSERT INTO tag_parent VALUES ('hockey','sport'),('golf','sport')`,
+		`INSERT INTO source_scene(scene_id,source_hash) VALUES ('both','h'),('sport-only','h'),('night-only','h'),('golf-night','h'),('none','h')`,
+		`INSERT INTO scene_tag(scene_id,tag_id) VALUES ('both','hockey'),('both','night'),('sport-only','sport'),('night-only','night'),('golf-night','golf'),('golf-night','night')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tag := func(id string) jVal { return jvObj(jvKey("id", jvStr(id)), jvKey("name", jvStr(id))) }
+	mood := func(excluded, included jVal) jVal {
+		return jvObj(jvKey("id", jvStr("m")), jvKey("name", jvStr("M")), jvKey("excluded_tags", excluded), jvKey("included_tags", included))
+	}
+	for name, test := range map[string]struct {
+		mood jVal
+		want string
+	}{
+		"none required":        {mood(jvArr(), jvArr()), "both sport-only night-only golf-night none"},
+		"child counts":         {mood(jvArr(), jvArr(tag("sport"))), "both sport-only golf-night"},
+		"all are required":     {mood(jvArr(), jvArr(tag("sport"), tag("night"))), "both golf-night"},
+		"exclusion still wins": {mood(jvArr(tag("golf")), jvArr(tag("sport"), tag("night"))), "both"},
+		"deleted tag":          {mood(jvArr(), jvArr(tag("gone"))), ""},
+	} {
+		keep, err := moodSceneFilter(db, test.mood)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, id := range []string{"both", "sport-only", "night-only", "golf-night", "none"} {
+			if keep(id) {
+				got = append(got, id)
+			}
+		}
+		if strings.Join(got, " ") != test.want {
+			t.Errorf("%s: got %v, want %s", name, got, test.want)
+		}
+		if err := validateConfig(jvObj(jvKey("moods", jvArr(test.mood)))); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := validateConfig(jvObj(jvKey("moods", jvArr(mood(jvArr(), jvArr(jvStr("sport"))))))); err == nil {
+		t.Error("invalid required tag accepted")
 	}
 }
