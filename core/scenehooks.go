@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +145,44 @@ func llamaPlatformKey() string {
 	return key
 }
 
+// llamaCPUFlags are the instructions the linux-x64 server is built with
+// (scripts/build_llama_server.sh). Without them it dies on its first model
+// load. A build without them would run, but far too slowly to be useful.
+var llamaCPUFlags = []string{"avx", "avx2", "bmi2", "f16c", "fma"}
+
+// sceneHooksUnsupported says why this machine can't write hooks, or "".
+func sceneHooksUnsupported() string {
+	key := llamaPlatformKey()
+	if key == "" {
+		return "Scene hooks need llama.cpp, which has no build for this platform yet."
+	}
+	if key == "linux-x64" {
+		// Unreadable: let the server try.
+		if info, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+			return cpuUnsupported(string(info))
+		}
+	}
+	return ""
+}
+
+func cpuUnsupported(cpuinfo string) string {
+	for line := range strings.Lines(cpuinfo) {
+		name, value, _ := strings.Cut(line, ":")
+		if strings.TrimSpace(name) != "flags" {
+			continue
+		}
+		flags := strings.Fields(value)
+		for _, flag := range llamaCPUFlags {
+			if !slices.Contains(flags, flag) {
+				return "This computer's processor can't run the language model: it has no " + strings.ToUpper(flag) +
+					" support, which many Celeron, Pentium and Atom processors lack."
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
 // sceneHookSettings reads the scene hook settings from the sidecar config.
 func sceneHookSettings(db dbx) (enabled bool, threads int, err error) {
 	config, err := sidecarConfig(db)
@@ -238,7 +277,7 @@ JOIN source_performer p ON p.performer_id = sp.performer_id WHERE sp.scene_id = 
 // and at most once every half hour.
 func ensureSceneHooks(pluginDir string, payload, settings jVal, db dbx) {
 	enabled, _, err := sceneHookSettings(db)
-	if err != nil || !enabled || llamaPlatformKey() == "" {
+	if err != nil || !enabled || sceneHooksUnsupported() != "" {
 		return
 	}
 	// One job at a time; after a failed run, wait half an hour before trying
@@ -296,10 +335,10 @@ func taskSceneHooks(db dbx, pluginDir string, payload jVal) (jVal, error) {
 	if !enabled {
 		return jvObj(jvKey("scene_hooks", jvBool(false))), nil
 	}
-	key := llamaPlatformKey()
-	if key == "" {
-		return jvNull(), errors.New("scene hooks need llama.cpp, which has no build for this platform yet")
+	if reason := sceneHooksUnsupported(); reason != "" {
+		return jvNull(), errors.New(reason)
 	}
+	key := llamaPlatformKey()
 	todo, err := sceneHookTodo(db)
 	if err != nil {
 		return jvNull(), err
@@ -860,7 +899,7 @@ func opGetSceneHooks(pluginDir string, payload jVal) (jVal, error) {
 		return jvObj(
 			jvKey("schema_version", jvInt(apiSchemaVersion)),
 			jvKey("enabled", jvBool(enabled)),
-			jvKey("supported", jvBool(llamaPlatformKey() != "")),
+			jvKey("supported", jvBool(sceneHooksUnsupported() == "")),
 			jvKey("hooks", hooks),
 			jvKey("takes", takes),
 		), nil

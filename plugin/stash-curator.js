@@ -16785,6 +16785,8 @@
       value: enabled, onSave: change,
     });
   }
+  // Why this machine can't write scene hooks (from get_config), or "".
+  let sceneHooksUnsupported = "";
   function SettingsPanel({ diversityEnabled, diversitySaving, onToggleDiversity, onMoodsSaved, onConfigSaved }) {
     const [config, setConfig] = React.useState(null);
     const [raw, setRaw] = React.useState(null);
@@ -16803,6 +16805,7 @@
       Promise.all([operation({ operation: "get_config" }), getPluginSettings(), getStashBoxEndpoints()])
         .then(([configData, settingsData, boxes]) => {
           if (cancelled) return;
+          sceneHooksUnsupported = configData.scene_hooks_unsupported || "";
           setConfig(configData.config);
           setRaw(settingsData);
           setStashBoxes(boxes);
@@ -16940,7 +16943,7 @@
             field,
             value,
             saving: savingKeys.has(field.key),
-            error: fieldErrors[field.key],
+            error: fieldErrors[field.key] || (field.key === "sceneHooks" ? sceneHooksUnsupported : ""),
             onSave: (next) => saveField(field, next),
           });
         })

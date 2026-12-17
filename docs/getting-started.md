@@ -132,7 +132,9 @@ Curator's **Manage → Settings**. Useful early choices are:
   **Curator's take**: a sentence or two on why the scene is good, shown when you
   hover or tap the corner chip. Your taste picks what the take is about, but the
   take itself never mentions it. **Scene hook threads** (default 2) sets how much CPU the writer may use.
-  Works on Linux, Windows and macOS; slow on a Raspberry Pi.
+  Works on Linux, Windows and macOS; slow on a Raspberry Pi. On Linux an Intel or AMD
+  processor needs AVX2, which many Celeron, Pentium and Atom models (common in NAS
+  boxes) lack; Settings says so when yours does.
 - **Performer notes:** off by default, and needs Scene hooks. Turned on, Curator
   keeps notes on performers: a plain bio from your library, the scenes of hers you
   play most and one to try next. They show on her Stash page, as **Notes** on the
