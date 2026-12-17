@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.74.0](https://github.com/mrx-31415/stash-curator/compare/v0.73.0...v0.74.0) (2026-12-17)
+
+
+### Features
+
+* keep lanes as Stash groups for other apps ([#572](https://github.com/mrx-31415/stash-curator/issues/572)) ([0dd7242](https://github.com/mrx-31415/stash-curator/commit/0dd72426eabb26d17b35fff2f23d21e17be1c48a))
+* let moods require tags as well as exclude them ([#569](https://github.com/mrx-31415/stash-curator/issues/569)) ([a6aae91](https://github.com/mrx-31415/stash-curator/commit/a6aae91c9583ccdf40299ad6a3d7cdca9c5eaf86))
+
+
+### Bug Fixes
+
+* say when the processor can't run scene hooks ([#571](https://github.com/mrx-31415/stash-curator/issues/571)) ([3467da1](https://github.com/mrx-31415/stash-curator/commit/3467da19c9bcd41dd57242c7ae434e0dcb21d10f))
+* stop Impact crashing on scenes without a title, date or studio ([#573](https://github.com/mrx-31415/stash-curator/issues/573)) ([8f7e4f7](https://github.com/mrx-31415/stash-curator/commit/8f7e4f710d523d3ba8a182cae29f7e53cc7c0de4))
+
 ## [0.73.0](https://github.com/mrx-31415/stash-curator/compare/v0.72.0...v0.73.0) (2026-12-17)
 
 
