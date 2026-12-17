@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.73.0](https://github.com/mrx-31415/stash-curator/compare/v0.72.0...v0.73.0) (2026-12-17)
+
+
+### Features
+
+* show sourced "Did you know" facts on performers instead of takes ([#567](https://github.com/mrx-31415/stash-curator/issues/567)) ([9b469f6](https://github.com/mrx-31415/stash-curator/commit/9b469f6cffecbcbd43b5e54dda66f3e923d3e1d7))
+
 ## [0.72.0](https://github.com/mrx-31415/stash-curator/compare/v0.71.0...v0.72.0) (2026-12-16)
 
 
