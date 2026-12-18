@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestProcZombie(t *testing.T) {
@@ -34,8 +35,14 @@ func TestWorkerPidIsWorkerRecognizesLiveDaemon(t *testing.T) {
 	}()
 	pid := cmd.Process.Pid
 
-	if !workerPidIsWorker(pid, pluginDir) {
-		t.Fatalf("live daemon %d not recognized as a worker", pid)
+	// Right after Start the child may not have exec'd yet and still carries
+	// the test binary's argv; wait for the shell to take over.
+	deadline := time.Now().Add(5 * time.Second)
+	for !workerPidIsWorker(pid, pluginDir) {
+		if time.Now().After(deadline) {
+			t.Fatalf("live daemon %d not recognized as a worker", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if workerPidIsWorker(pid, t.TempDir()) {
 		t.Fatal("daemon recognized as a worker of another plugin dir")
