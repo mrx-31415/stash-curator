@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.75.2](https://github.com/mrx-31415/stash-curator/compare/v0.75.1...v0.75.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* show the example clips on Tag Questions again ([#585](https://github.com/mrx-31415/stash-curator/issues/585)) ([2fec368](https://github.com/mrx-31415/stash-curator/commit/2fec368df550380af89d67e221396e4d7efa7254))
+
 ## [0.75.1](https://github.com/mrx-31415/stash-curator/compare/v0.75.0...v0.75.1) (2026-12-18)
 
 
