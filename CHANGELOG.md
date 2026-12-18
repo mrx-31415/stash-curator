@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.75.1](https://github.com/mrx-31415/stash-curator/compare/v0.75.0...v0.75.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* stop Curator daemons piling up on macOS ([#582](https://github.com/mrx-31415/stash-curator/issues/582)) ([8d6a1a8](https://github.com/mrx-31415/stash-curator/commit/8d6a1a8814c2b4c472f01a6c104ab9480550d08b))
+
 ## [0.75.0](https://github.com/mrx-31415/stash-curator/compare/v0.74.2...v0.75.0) (2026-12-18)
 
 
