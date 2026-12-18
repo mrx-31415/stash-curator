@@ -81,6 +81,7 @@ function harness({ candidates, storage, impact = IMPACT }) {
     faCheckCircle: "check",
     Date, JSON, Set, Map, Error, Object, Math, Number, String, Promise, setTimeout, clearTimeout,
     keepPreviewMuted: () => {},
+    PreviewSoundButton: "preview-sound-button",
     loadPerformerAffinities: async () => ({ affinities: {
       p4: { affinity: 0.1, confidence: 0.5, affinity_details: { learned: 0.05, learned_confidence: 0.5 } },
     } }),

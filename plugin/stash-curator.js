@@ -10,7 +10,7 @@
   const { Button, ButtonGroup, Nav } = libraries.Bootstrap;
   const { NavLink, useHistory, useLocation } = libraries.ReactRouterDOM;
   const { FontAwesomeIcon } = libraries.ReactFontAwesome;
-  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
+  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faVolumeHigh, faVolumeXmark, faWrench } = libraries.FontAwesomeSolid;
   const componentTransforms = window.StashCuratorComponentTransforms ||= {};
 
   function transformComponentProps(name, props) {
@@ -2371,20 +2371,75 @@
     return tiles;
   }
 
-  // Preview clips (the wall, tag questions) never get sound; several play at
-  // once. Mute synchronously at attach (mobile requires muted *before* the
-  // autoplay check) so playback starts silently, and mute again on every play
-  // and volume change, because Stash's SFW switch unmutes and restarts media
-  // outside React. Use as the video's ref.
+  // Preview clips (the wall, matchups, tag questions) start silent; several
+  // play at once. Mute synchronously at attach (mobile requires muted
+  // *before* the autoplay check) so playback starts silently, and mute again
+  // on every play and volume change, because Stash's SFW switch unmutes and
+  // restarts media outside React. The one clip given sound with its speaker
+  // button is left alone. Use as the video's ref.
   function keepPreviewMuted(node) {
     if (!node) return;
-    node.muted = true;
-    node.defaultMuted = true;
+    if (previewSound.node !== node) {
+      node.muted = true;
+      node.defaultMuted = true;
+    }
     if (node.curatorKeepsMuted) return;
     node.curatorKeepsMuted = true;
-    const forceMuted = () => { node.muted = true; node.defaultMuted = true; };
+    const forceMuted = () => {
+      if (previewSound.node === node) return;
+      node.muted = true;
+      node.defaultMuted = true;
+    };
     node.addEventListener("play", forceMuted);
     node.addEventListener("volumechange", forceMuted);
+  }
+  // At most one preview has sound: giving it to one clip mutes the last.
+  const previewSound = {
+    node: null,
+    listeners: new Set(),
+    give(node) {
+      const previous = this.node;
+      this.node = node;
+      if (previous && previous !== node) { previous.muted = true; previous.defaultMuted = true; }
+      if (node) {
+        node.muted = false;
+        node.play?.().catch(() => {});
+      }
+      this.listeners.forEach((listener) => listener());
+    },
+  };
+  // A speaker button for the clip beside it (the first video in its parent).
+  // It sits inside the clip's link, so it keeps the click to itself.
+  function PreviewSoundButton() {
+    const button = React.useRef(null);
+    const [, rerender] = React.useState(0);
+    const last = React.useRef(null);
+    const video = () => button.current?.parentElement?.querySelector("video") || last.current;
+    React.useEffect(() => { last.current = video(); });
+    React.useEffect(() => {
+      const listener = () => rerender((value) => value + 1);
+      previewSound.listeners.add(listener);
+      return () => {
+        previewSound.listeners.delete(listener);
+        // A clip that leaves takes its sound with it.
+        if (last.current && previewSound.node === last.current) previewSound.give(null);
+      };
+    }, []);
+    const on = Boolean(previewSound.node) && previewSound.node === video();
+    const label = on ? "Mute preview" : "Play preview with sound";
+    return React.createElement("button", {
+      ref: button,
+      type: "button",
+      className: `curator-preview-sound${on ? " is-on" : ""}`,
+      title: label,
+      "aria-label": label,
+      "aria-pressed": on,
+      onClick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        previewSound.give(on ? null : video());
+      },
+    }, React.createElement(FontAwesomeIcon, { icon: on ? faVolumeHigh : faVolumeXmark }));
   }
 
   // Example clip size, remembered per browser. Small is the old 640px strip;
@@ -2452,7 +2507,8 @@
             autoPlay: true,
             preload: "metadata",
           }),
-          tile.marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
+          tile.marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker"),
+          React.createElement(PreviewSoundButton)
         ))
       )
     );
@@ -4168,7 +4224,8 @@
           if (Number.isFinite(node.duration) && node.duration > 4) node.currentTime = node.duration * (0.15 + Math.random() * 0.3);
         },
       }),
-      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
+      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker"),
+      React.createElement(PreviewSoundButton)
     );
   }
 
@@ -8425,7 +8482,8 @@
             ref: keepPreviewMuted, className: "scene-card-image card-section",
             src: scene.paths.preview, poster: scene.paths.screenshot,
             muted: true, loop: true, playsInline: true, autoPlay: true, preload: "metadata",
-          })
+          }),
+          React.createElement(PreviewSoundButton)
         ),
         React.createElement("p", { className: "curator-reason-title" },
           scene.title || scene.files?.[0]?.basename || `Scene ${scene.id}`,
@@ -13458,6 +13516,7 @@
           React.createElement("video", { ref: keepPreviewMuted, className: "curator-preview-video", src: `/scene/${scene_id}/preview`, poster: `/scene/${scene_id}/screenshot`, muted: true, defaultMuted: true, loop: true, playsInline: true, autoPlay: index < WALL_CAP, preload: index < WALL_CAP ? "auto" : "none" })
         )
       ),
+      React.createElement(PreviewSoundButton),
       React.createElement("span", { className: "curator-preview-lane", style: { color: laneColor }, title: laneLabel, "aria-label": laneLabel }, React.createElement(FontAwesomeIcon, { icon: wallLaneIcon(lane) })),
       hovered && React.createElement("div", { className: "curator-preview-hover", onMouseEnter: onEnter, onMouseLeave: onLeave, onFocus: onEnter, onBlur: onLeave },
         hasAffinity && React.createElement("span", { className: "curator-preview-affinity", title: `Curator affinity ${label}`, "aria-label": `Curator affinity ${label}` }, React.createElement(FontAwesomeIcon, { icon: faCompass }), React.createElement("span", null, label)),
@@ -16841,11 +16900,11 @@
           React.createElement("span", null, groupName(item)),
           React.createElement(Button, { size: "sm", variant: "outline-danger", "aria-label": `Remove ${groupName(item)}`, title: "Stop syncing and delete the group in Stash", onClick: () => apply({ lane_groups: groups.filter((other) => other !== item) }) }, "Remove")))),
         React.createElement("div", { className: "curator-mood-create" },
-          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Lane to sync", value: lane, onChange: (event) => setLane(event.target.value) }, LANES.map((item) => React.createElement("option", { key: item.value, value: item.value }, item.label))),
-          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Mood for the group", value: mood, onChange: (event) => setMoodID(event.target.value) }, [{ id: "", name: "No mood" }, ...moods].map((item) => React.createElement("option", { key: item.id, value: item.id }, item.name))),
+          React.createElement("select", { className: "form-control form-control-sm curator-select", "aria-label": "Lane to sync", value: lane, onChange: (event) => setLane(event.target.value) }, LANES.map((item) => React.createElement("option", { key: item.value, value: item.value }, item.label))),
+          React.createElement("select", { className: "form-control form-control-sm curator-select", "aria-label": "Mood for the group", value: mood, onChange: (event) => setMoodID(event.target.value) }, [{ id: "", name: "No mood" }, ...moods].map((item) => React.createElement("option", { key: item.id, value: item.id }, item.name))),
           React.createElement(Button, { size: "sm", disabled: exists || groups.length >= 20, onClick: () => apply({ lane_groups: [...groups, { lane, mood_id: mood }] }) }, "Add group")),
         groups.length > 0 && React.createElement("div", { className: "curator-mood-create" },
-          React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Scenes per group", value: String(size), onChange: (event) => apply({ lane_group_size: Number(event.target.value) }) }, [...new Set([20, 50, 100, 200, size])].sort((left, right) => left - right).map((count) => React.createElement("option", { key: count, value: String(count) }, `${count} scenes per group`))),
+          React.createElement("select", { className: "form-control form-control-sm curator-select", "aria-label": "Scenes per group", value: String(size), onChange: (event) => apply({ lane_group_size: Number(event.target.value) }) }, [...new Set([20, 50, 100, 200, size])].sort((left, right) => left - right).map((count) => React.createElement("option", { key: count, value: String(count) }, `${count} scenes per group`))),
           React.createElement(Button, { size: "sm", variant: "secondary", onClick: () => apply(null) }, "Sync now"))),
       error && React.createElement("div", { className: "alert alert-danger", role: "alert" }, error),
       status && React.createElement("span", { className: "curator-settings-saving", role: "status" }, status)
@@ -16893,6 +16952,8 @@
         return true;
       } catch (failure) {
         setError(failure.message);
+        // The save may still have landed: show what Curator holds now.
+        operation({ operation: "get_config" }).then((data) => setConfig(data.config), () => {});
         return false;
       } finally {
         togetherSaveInFlight.current = false;
@@ -16931,7 +16992,9 @@
     if (!config || !raw) return React.createElement("div", { className: "alert alert-danger" }, error || "Unable to load settings.");
     const moods = config.moods || [];
     const editingMood = moods.find((mood) => mood.id === editingMoodID) || moods[0];
+    const moodNameTaken = moods.some((mood) => mood.name.trim().toLowerCase() === newMoodName.trim().toLowerCase());
     async function addMood() {
+      if (!newMoodName.trim() || moodNameTaken || moods.length >= 50) return;
       const mood = { id: uuid(), name: newMoodName.trim(), excluded_tags: [], included_tags: [] };
       if (await saveMoods([...moods, mood])) { setEditingMoodID(mood.id); setNewMoodName(""); }
     }
@@ -16967,26 +17030,33 @@
         ),
         React.createElement("div", { className: "curator-settings-together" },
           React.createElement("span", { className: "curator-record-title" }, "Moods"),
-          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with all its included tags, or any of them with Match any, and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
+          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with its included tags (all of them, or any one) and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
           React.createElement("fieldset", { className: "curator-together-picker", disabled: togetherSaving, "aria-busy": togetherSaving },
             React.createElement("div", { className: "curator-mood-create" },
               React.createElement("input", { className: "form-control form-control-sm", "aria-label": "New mood name", placeholder: "New mood name…", maxLength: 80, value: newMoodName, onChange: (event) => setNewMoodName(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && newMoodName.trim()) { event.preventDefault(); addMood(); } } }),
-              React.createElement(Button, { size: "sm", disabled: !newMoodName.trim() || moods.length >= 50, onClick: addMood }, "Add mood")
+              React.createElement(Button, { size: "sm", disabled: !newMoodName.trim() || moodNameTaken || moods.length >= 50, onClick: addMood }, "Add mood")
             ),
+            moodNameTaken && React.createElement("small", { className: "curator-mood-note", role: "status" }, `There is already a mood called ${newMoodName.trim()}: pick it under Edit mood.`),
+            !moodNameTaken && moods.length >= 50 && React.createElement("small", { className: "curator-mood-note", role: "status" }, "You have 50 moods, the most there can be."),
             editingMood && React.createElement(React.Fragment, null,
-              React.createElement("select", { className: "form-control form-control-sm", "aria-label": "Mood to edit", value: editingMood.id, onChange: (event) => setEditingMoodID(event.target.value) }, moods.map((mood) => React.createElement("option", { key: mood.id, value: mood.id }, mood.name))),
+              React.createElement("label", { className: "curator-mood-pick" },
+                React.createElement("span", null, moods.length > 1 ? `Edit mood (${moods.length})` : "Edit mood"),
+                React.createElement("select", { className: "form-control form-control-sm curator-select", value: editingMood.id, onChange: (event) => setEditingMoodID(event.target.value) }, moods.map((mood) => React.createElement("option", { key: mood.id, value: mood.id }, mood.name)))),
               React.createElement("div", { className: "curator-mood-create" },
                 React.createElement("input", { key: editingMood.id + editingMood.name, className: "form-control form-control-sm", "aria-label": "Mood name", maxLength: 80, defaultValue: editingMood.name, onBlur: async (event) => { const input = event.target; const name = input.value.trim(); if (name === editingMood.name) return; if (!name || !await saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, name } : mood))) input.value = editingMood.name; }, onKeyDown: (event) => { if (event.key === "Enter") event.target.blur(); } }),
                 React.createElement(Button, { size: "sm", variant: "outline-danger", onClick: () => saveMoods(moods.filter((mood) => mood.id !== editingMood.id)) }, "Delete mood")
               ),
-              React.createElement(FilterTokens, { kind: "tag", label: "Included tags", values: editingMood.included_tags || [], onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
-              (editingMood.included_tags || []).length > 1 && React.createElement(
-                "div",
-                { className: "btn-group btn-group-sm curator-mood-match", role: "group", "aria-label": "Scenes need" },
-                [["all", "Match all"], ["any", "Match any"]].map(([value, text]) => {
-                  const active = (editingMood.included_match || "all") === value;
-                  return React.createElement(Button, { key: value, size: "sm", variant: active ? "primary" : "secondary", "aria-pressed": active, onClick: () => active ? undefined : saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_match: value } : mood)) }, text);
-                })
+              React.createElement("div", { className: "curator-mood-included" },
+                React.createElement(FilterTokens, { kind: "tag", label: "Included tags", values: editingMood.included_tags || [], onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
+                React.createElement("div", { className: "curator-mood-match" },
+                  React.createElement("span", { id: "curator-mood-match-label" }, "Scenes need"),
+                  React.createElement("div", { className: "btn-group btn-group-sm", role: "group", "aria-labelledby": "curator-mood-match-label" },
+                    [["all", "All of these tags"], ["any", "Any of these tags"]].map(([value, text]) => {
+                      const active = (editingMood.included_match || "all") === value;
+                      return React.createElement(Button, { key: value, size: "sm", variant: active ? "primary" : "secondary", "aria-pressed": active, onClick: () => active ? undefined : saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_match: value } : mood)) }, text);
+                    })
+                  )
+                )
               ),
               React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) })
             )

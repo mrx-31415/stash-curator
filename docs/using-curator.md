@@ -361,6 +361,12 @@ Curate brings together Performer matchups (with its Ladder tab), Tag matchups, T
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
+Clips in matchups, Tag questions, Why these?, and the preview wall play without
+sound. Point at a clip (or look at its corner on a touch screen) and click the
+speaker to hear it; giving sound to another clip mutes the first. Clips only have
+sound when Stash generated its previews with audio (**Settings → System →
+Preview generation**).
+
 ### Performer matchups
 
 Performer matchups ranks the performers in your recommendations by asking which

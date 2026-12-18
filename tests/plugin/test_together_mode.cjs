@@ -159,12 +159,20 @@ assert.equal(focusCount, 9);
   assert.deepEqual(JSON.parse(JSON.stringify(state[0].moods[1].included_tags)), [{ id: "7", name: "Must" }]);
   assert.equal(state[0].moods[1].excluded_tags[0].id, "42");
   const matchButton = (text) => settings().find((node) => node.type === "button" && node.children[0] === text);
-  assert.equal(matchButton("Match any"), undefined, "one included tag needs no match choice");
+  // The switch always shows, inside the included tags' group.
+  const included = settings().find((node) => node.props?.className === "curator-mood-included");
+  assert.ok(nodes(included).some((node) => node.type === context.FilterTokens && node.props.label === "Included tags"));
+  assert.ok(nodes(included).some((node) => node.children?.[0] === "Any of these tags"));
+  assert.equal(matchButton("All of these tags").props["aria-pressed"], true);
   await settings().find((node) => node.type === context.FilterTokens && node.props.label === "Included tags").props.onChange([{ id: 7, name: "Must" }, { id: 8, name: "Or this" }]);
-  assert.equal(matchButton("Match all").props["aria-pressed"], true);
-  await matchButton("Match any").props.onClick();
+  await matchButton("Any of these tags").props.onClick();
   assert.equal(state[0].moods[1].included_match, "any");
-  assert.equal(matchButton("Match any").props["aria-pressed"], true);
+  assert.equal(matchButton("Any of these tags").props["aria-pressed"], true);
+  // A taken name can't be added again, and says where the mood is.
+  settings().find((node) => node.props?.["aria-label"] === "New mood name").props.onChange({ target: { value: "relaxed " } });
+  assert.equal(settings().find((node) => node.type === "button" && node.children[0] === "Add mood").props.disabled, true);
+  assert.ok(settings().some((node) => node.props?.className === "curator-mood-note" && /already a mood called relaxed/.test(node.children[0])));
+  settings().find((node) => node.props?.["aria-label"] === "New mood name").props.onChange({ target: { value: "" } });
   assert.equal(state[0].moods[1].included_tags.length, 2);
   await settings().find((node) => node.props?.["aria-label"] === "Mood name").props.onBlur({ target: { value: "Lighthearted" } });
   assert.equal(state[0].moods[1].id, "created");
