@@ -43,7 +43,7 @@ assert.match(performerTakeStatus({ state: "requested", requested: true }), /next
 assert.match(performerTakeStatus({ state: "empty" }), /Nothing usable/);
 assert.match(performerTakeStatus({ state: "none" }), /top 50/);
 // With a place in the queue, it says where and how long.
-assert.equal(performerTakeStatus({ state: "requested", queue: { state: "writing", ahead: 0, seconds: 50 } }), "Curator is writing her notes now, about a minute left.");
+assert.equal(performerTakeStatus({ state: "requested", queue: { state: "writing", ahead: 0, seconds: 50 } }), "Curator is writing their notes now, about a minute left.");
 assert.equal(performerTakeStatus({ state: "requested", queue: { state: "batch", ahead: 3, seconds: 360 } }), "In this batch, after 3 others, about 6 minutes left.");
 assert.equal(performerTakeStatus({ state: "written", written_at_ms: Date.now() - 3 * day, queue: { state: "batch", ahead: 0 } }), "First in this batch. These: written 3 days ago.");
 assert.match(performerTakeStatus({ state: "requested", queue: { state: "waiting", low_memory: true } }), /free memory/);

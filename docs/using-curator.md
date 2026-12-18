@@ -885,9 +885,9 @@ anchored below the dismissed card, with the scene's performers, its studio if it
 local content tags. Each chip for a performer, studio, or tag in your library counts
 against it the same way a **Why these?** reason does; Tag sentiment answers are not
 changed. A performer who is only on StashDB is marked as one you're not into: Expand,
-StashDB Similar, and Performer Hunt rank every scene with her lower, including scenes
-found by later refreshes, and the card says so. If she later appears in your library
-under the same StashDB id, the next model update counts the dislike against her
+StashDB Similar, and Performer Hunt rank every scene with them lower, including scenes
+found by later refreshes, and the card says so. If they later appear in your library
+under the same StashDB id, the next model update counts the dislike against their
 local profile instead. **Manage → Feedback history** lists these performers with
 **Undo**. **Manage → Feedback history** also lists hidden StashDB scenes with
 **Undo**. Showing a scene again keeps any reasons you gave.

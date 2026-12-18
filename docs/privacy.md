@@ -70,12 +70,12 @@ removed with it.
 **Performer notes** (off by default, needs Scene hooks) downloads a second model the
 same way: Qwen3 4B Instruct 2507 (about 2.5 GB, Apache 2.0, from Hugging Face,
 pinned checksum). It runs locally on the same terms and writes a plain
-three-sentence bio from her scenes in your library (co-stars, tags, studios) and
-her details in Stash. The career years come from your own Stash. Notes stay in
+three-sentence bio from their scenes in your library (co-stars, tags, studios) and
+their details in Stash. The career years come from your own Stash. Notes stay in
 Curator's database; this release never writes them to Stash.
 
 **Did you know** (off by default, needs Performer notes) asks ThePornDB for the
-biography of each performer Curator writes notes on, by her ThePornDB ID and with
+biography of each performer Curator writes notes on, by their ThePornDB ID and with
 the API key you set up in Stash. ThePornDB can therefore see which performers those
 are. Nothing about your scenes, plays or matchups is sent. The local model picks the
 facts; sentences about legal names, family, relationships or health are left out
