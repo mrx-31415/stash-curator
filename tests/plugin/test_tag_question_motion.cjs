@@ -30,3 +30,11 @@ const reduced = section.slice(section.indexOf("@media (prefers-reduced-motion: r
 for (const selector of [".curator-tag-question.is-leaving", ".curator-what-moved", ".curator-moved-chip", ".curator-sweep::after"]) {
   assert.ok(reduced.includes(selector), `${selector} respects reduced motion`);
 }
+
+// A clip starts hidden only over a still. Tag questions render a lone video
+// that never gets is-playing, so hiding it would leave a grey box.
+const hidesVideo = [...css.matchAll(/^([^{}\n]*curator-tag-question[^{}\n]*video)\s*\{[^}]*opacity:\s*0;/gm)].map((match) => match[1].trim());
+assert.deepEqual(hidesVideo, [".curator-tag-question-still ~ video"]);
+const media = source.slice(source.indexOf("  function TagQuestionMedia("), source.indexOf("  const TAG_QUESTION_GUESS_VALUE"));
+assert.match(media, /poster: tile\.poster/);
+assert.doesNotMatch(media, /curator-tag-question-still/);
