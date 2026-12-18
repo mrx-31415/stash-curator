@@ -274,8 +274,14 @@ class CuratorAPI:
         together_mode = bool(active_mood_id)
         if selected_mood:
             excluded |= self._scenes_with_tags(selected_mood["excluded_tags"])
-            for tag in selected_mood.get("included_tags", []):
-                wanted = self._scenes_with_tags([tag])
+            included = selected_mood.get("included_tags", [])
+            groups = (
+                [included]
+                if included and selected_mood.get("included_match") == "any"
+                else [[tag] for tag in included]
+            )
+            for tags in groups:
+                wanted = self._scenes_with_tags(tags)
                 excluded.update(
                     row[0]
                     for row in self.connection.execute("SELECT scene_id FROM source_scene")
@@ -1965,6 +1971,8 @@ class CuratorAPI:
                         "a mood's included_tags must be a list of at most 50 tags "
                         "with an id and a name"
                     )
+                if mood.get("included_match") not in (None, "all", "any"):
+                    raise ValueError('a mood\'s included_match must be "all" or "any"')
         lane_groups = values.get("lane_groups")
         if lane_groups is not None:
             if not isinstance(lane_groups, list) or len(lane_groups) > 20:

@@ -299,6 +299,9 @@ func validateConfig(values jVal) error {
 			if mood.has("included_tags") && !validMoodTags(mood.get("included_tags")) {
 				return fmt.Errorf("a mood's included_tags must be a list of at most 50 tags with an id and a name")
 			}
+			if match := mood.get("included_match"); match.kind != jNull && (match.kind != jStr || match.s != "all" && match.s != "any") {
+				return fmt.Errorf("a mood's included_match must be \"all\" or \"any\"")
+			}
 		}
 	}
 	if err := validateLaneGroups(values); err != nil {

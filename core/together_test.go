@@ -108,6 +108,11 @@ func TestMoodRequiresEveryIncludedTag(t *testing.T) {
 	mood := func(excluded, included jVal) jVal {
 		return jvObj(jvKey("id", jvStr("m")), jvKey("name", jvStr("M")), jvKey("excluded_tags", excluded), jvKey("included_tags", included))
 	}
+	anyOf := func(excluded, included jVal) jVal {
+		m := mood(excluded, included)
+		m.set("included_match", jvStr("any"))
+		return m
+	}
 	for name, test := range map[string]struct {
 		mood jVal
 		want string
@@ -117,6 +122,9 @@ func TestMoodRequiresEveryIncludedTag(t *testing.T) {
 		"all are required":     {mood(jvArr(), jvArr(tag("sport"), tag("night"))), "both golf-night"},
 		"exclusion still wins": {mood(jvArr(tag("golf")), jvArr(tag("sport"), tag("night"))), "both"},
 		"deleted tag":          {mood(jvArr(), jvArr(tag("gone"))), ""},
+		"any is enough":        {anyOf(jvArr(), jvArr(tag("sport"), tag("night"))), "both sport-only night-only golf-night"},
+		"any still excludes":   {anyOf(jvArr(tag("golf")), jvArr(tag("sport"), tag("night"))), "both sport-only night-only"},
+		"any of nothing":       {anyOf(jvArr(), jvArr()), "both sport-only night-only golf-night none"},
 	} {
 		keep, err := moodSceneFilter(db, test.mood)
 		if err != nil {
@@ -137,5 +145,12 @@ func TestMoodRequiresEveryIncludedTag(t *testing.T) {
 	}
 	if err := validateConfig(jvObj(jvKey("moods", jvArr(mood(jvArr(), jvArr(jvStr("sport"))))))); err == nil {
 		t.Error("invalid required tag accepted")
+	}
+	for _, match := range []jVal{jvStr("some"), jvInt(1)} {
+		m := mood(jvArr(), jvArr())
+		m.set("included_match", match)
+		if err := validateConfig(jvObj(jvKey("moods", jvArr(m)))); err == nil {
+			t.Errorf("included_match %s accepted", match.marshalCompact())
+		}
 	}
 }

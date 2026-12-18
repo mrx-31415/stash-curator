@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -16,8 +17,11 @@ const (
 	// A sync edits scenes in Stash, so the ones that follow model updates are
 	// spaced out. One asked for by hand always runs.
 	laneGroupsIntervalMs = 6 * 3_600_000
-	laneGroupsBatch      = 25
-	laneGroupSynopsis    = "Kept up to date by Stash Curator, which replaces changes made here. Rename the group to keep it as it is."
+	// Stash runs every plugin's scene hooks for each scene a write edits
+	// before it answers, so writes stay small and may take long.
+	laneGroupsBatch   = 10
+	laneGroupsPasses  = 3
+	laneGroupSynopsis = "Kept up to date by Stash Curator, which replaces changes made here. Rename the group to keep it as it is."
 )
 
 const findLaneGroupQuery = `query CuratorFindLaneGroup($id: ID!) { findGroup(id: $id) { id name } }`
@@ -33,6 +37,8 @@ const sceneGroupsQuery = `query CuratorSceneGroups($ids: [Int!]) {
 }`
 const removeLaneGroupScenesQuery = `mutation CuratorRemoveLaneGroupScenes($input: BulkSceneUpdateInput!) { bulkSceneUpdate(input: $input) { id } }`
 const setSceneGroupsQuery = `mutation CuratorSetSceneGroups($input: [SceneUpdateInput!]!) { scenesUpdate(input: $input) { id } }`
+
+var laneGroupWriteTimeout = 2 * time.Minute
 
 var laneLabels = map[string]string{
 	"for_you": "For You", "best_bets": "Best Bets", "new_arrivals": "New Arrivals", "revisit": "Revisit",
@@ -217,6 +223,7 @@ func syncLaneGroups(db dbx, base string, headers map[string]string, cfg jVal) (i
 		}
 	}
 	changed := 0
+	var slow error
 	size := pythonInt(cfg.get("lane_group_size"))
 	for i, group := range wanted {
 		progressLog(0.05 + 0.9*float64(i)/float64(len(wanted)))
@@ -248,11 +255,19 @@ func syncLaneGroups(db dbx, base string, headers map[string]string, cfg jVal) (i
 		}
 		count, err := fillLaneGroup(base, headers, groupID, sceneIDs)
 		changed += count
+		if isRequestTimeout(err) {
+			// The other groups may still fit in time.
+			warnLog(group.name + ": " + err.Error())
+			if slow == nil {
+				slow = fmt.Errorf("%s: %w", group.name, err)
+			}
+			continue
+		}
 		if err != nil {
 			return changed, err
 		}
 	}
-	return changed, nil
+	return changed, slow
 }
 
 // ownsLaneGroup reports whether the group is still in Stash under the name
@@ -304,44 +319,75 @@ ON CONFLICT(lane, mood_id) DO UPDATE SET group_id=excluded.group_id, name=exclud
 
 // fillLaneGroup makes the group hold exactly these scenes, numbered in order,
 // editing only scenes that are out of place and keeping their other groups.
+// A write that runs out of time may still finish in Stash, so the rest goes
+// on, and another pass reads what landed and writes what is still missing.
 func fillLaneGroup(base string, headers map[string]string, groupID string, sceneIDs []string) (int, error) {
+	changed := 0
+	for pass := 1; ; pass++ {
+		count, slow, err := fillLaneGroupPass(base, headers, groupID, sceneIDs)
+		changed += count
+		if err != nil || slow == nil {
+			return changed, err
+		}
+		if pass == laneGroupsPasses {
+			return changed, fmt.Errorf("Stash took longer than %s to change the scenes of the group; it runs the scene hooks of every plugin for each scene, so a plugin with slow hooks can cause this: %w", formatElapsed(laneGroupWriteTimeout), slow)
+		}
+		warnLog("Stash was slow to change the scenes of a group; checking what it changed")
+	}
+}
+
+// fillLaneGroupPass returns the scenes it edited and the last write that
+// timed out.
+func fillLaneGroupPass(base string, headers map[string]string, groupID string, sceneIDs []string) (int, error, error) {
+	changed := 0
+	var slow error
+	write := func(query string, input jVal, count int) error {
+		_, err := graphqlWrite(base, headers, query, jvObj(jvKey("input", input)), laneGroupWriteTimeout)
+		if isRequestTimeout(err) {
+			slow = err
+			return nil
+		}
+		if err == nil {
+			changed += count
+		}
+		return err
+	}
 	data, err := graphqlQuery(base, headers, laneGroupMembersQuery, jvObj(jvKey("groups", jvArr(jvStr(groupID)))))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	position := make(map[string]int64, len(sceneIDs))
 	for i, id := range sceneIDs {
 		position[id] = int64(i + 1)
 	}
-	leaving := jvArr()
+	var leaving []jVal
 	for _, scene := range data.get("findScenes").get("scenes").arr {
 		if id := scene.get("id").asString(); position[id] == 0 {
-			leaving.arr = append(leaving.arr, jvStr(id))
+			leaving = append(leaving, jvStr(id))
 		}
 	}
-	changed := 0
-	if len(leaving.arr) > 0 {
-		if _, err := graphqlQuery(base, headers, removeLaneGroupScenesQuery, jvObj(jvKey("input", jvObj(
-			jvKey("ids", leaving),
+	for start := 0; start < len(leaving); start += laneGroupsBatch {
+		ids := jvArr(leaving[start:min(start+laneGroupsBatch, len(leaving))]...)
+		if err := write(removeLaneGroupScenesQuery, jvObj(
+			jvKey("ids", ids),
 			jvKey("group_ids", jvObj(jvKey("ids", jvArr(jvStr(groupID))), jvKey("mode", jvStr("REMOVE")))),
-		)))); err != nil {
-			return changed, err
+		), len(ids.arr)); err != nil {
+			return changed, slow, err
 		}
-		changed += len(leaving.arr)
 	}
 	for start := 0; start < len(sceneIDs); start += laneGroupsBatch {
 		ids := jvArr()
 		for _, id := range sceneIDs[start:min(start+laneGroupsBatch, len(sceneIDs))] {
 			number, err := pythonIntErr(jvStr(id))
 			if err != nil {
-				return changed, err
+				return changed, slow, err
 			}
 			ids.arr = append(ids.arr, jvInt(number))
 		}
 		// Read right before writing: the write replaces a scene's whole list.
 		data, err := graphqlQuery(base, headers, sceneGroupsQuery, jvObj(jvKey("ids", ids)))
 		if err != nil {
-			return changed, err
+			return changed, slow, err
 		}
 		updates := jvArr()
 		for _, scene := range data.get("findScenes").get("scenes").arr {
@@ -364,10 +410,9 @@ func fillLaneGroup(base string, headers map[string]string, groupID string, scene
 		if len(updates.arr) == 0 {
 			continue
 		}
-		if _, err := graphqlQuery(base, headers, setSceneGroupsQuery, jvObj(jvKey("input", updates))); err != nil {
-			return changed, err
+		if err := write(setSceneGroupsQuery, updates, len(updates.arr)); err != nil {
+			return changed, slow, err
 		}
-		changed += len(updates.arr)
 	}
-	return changed, nil
+	return changed, slow, nil
 }

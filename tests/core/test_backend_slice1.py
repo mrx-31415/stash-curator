@@ -326,6 +326,22 @@ def test_together_mode_all_lanes(
         same_path=path,
         timing_fields=("timings_ms", "ranking_timings_ms"),
     )
+    moods[1]["included_tags"].append({"id": "unusual", "name": "Unusual"})
+    moods[1]["excluded_tags"] = []
+    moods[1]["included_match"] = "any"
+    save_moods()
+    either = json.loads(run_backend(binary, PLUGIN_DIR, named).stdout)["output"]
+    assert [item["scene_id"] for item in either["items"]] == [
+        item["scene_id"] for item in off["items"] if item["scene_id"] in hidden | {"unusual"}
+    ]
+    assert_slice1_identical(
+        binary,
+        PLUGIN_DIR,
+        named,
+        same_path=path,
+        timing_fields=("timings_ms", "ranking_timings_ms"),
+    )
+    del moods[1]["included_match"]
     moods[1]["included_tags"] = []
     moods[1]["name"] = "Relaxed"
     save_moods()
