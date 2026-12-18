@@ -1207,3 +1207,45 @@ func TestDaemonRunningStale(t *testing.T) {
 		t.Fatal("a replaced executable must be stale")
 	}
 }
+
+func TestDaemonSuperseded(t *testing.T) {
+	pluginDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(workerPidPath(pluginDir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	previousAlive := workerPidAliveFn
+	previousOwner := workerPidIsWorkerFn
+	alive, isWorker := true, true
+	workerPidAliveFn = func(int) bool { return alive }
+	workerPidIsWorkerFn = func(int, string) bool { return isWorker }
+	defer func() {
+		workerPidAliveFn = previousAlive
+		workerPidIsWorkerFn = previousOwner
+	}()
+	writePid := func(pid int) {
+		if err := os.WriteFile(workerPidPath(pluginDir), []byte(strconv.Itoa(pid)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if daemonSuperseded(pluginDir) {
+		t.Fatal("missing pid file treated as a lost worker")
+	}
+	writePid(os.Getpid())
+	if daemonSuperseded(pluginDir) {
+		t.Fatal("own pid treated as a lost worker")
+	}
+	other := os.Getpid() + 1
+	writePid(other)
+	if !daemonSuperseded(pluginDir) {
+		t.Fatal("pid file owned by another live daemon not detected")
+	}
+	isWorker = false
+	if daemonSuperseded(pluginDir) {
+		t.Fatal("pid file naming a non-worker process treated as a lost worker")
+	}
+	isWorker, alive = true, false
+	if daemonSuperseded(pluginDir) {
+		t.Fatal("pid file naming a dead process treated as a lost worker")
+	}
+}

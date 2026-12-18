@@ -52,6 +52,12 @@ var (
 	// daemon spawned by the next Curator invocation with the current binary,
 	// instead of spinning forever.
 	schedulerFailureLimit = 3
+	// claimFailureLimit is the number of consecutive failed queue claims
+	// before the daemon retires. Each failure already waited out the
+	// sidecar's busy timeout, so this is minutes of a sidecar this daemon
+	// cannot write. Retiring hands the queue to the next Curator invocation
+	// instead of polling a locked database forever.
+	claimFailureLimit = 10
 )
 
 // workerState is written by the enqueuer (which has the Stash payload) and
@@ -251,18 +257,10 @@ func selfExeIdentity() (string, error) {
 
 // listWorkerDaemons enumerates live worker daemons by argv, so reconciliation
 // can find every co-resident daemon even when the pid file points at a dead or
-// unrelated pid. Returns nil on Windows (no `/proc`).
+// unrelated pid. Returns nil on Windows (no process listing).
 func listWorkerDaemons(pluginDir string) []int {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
 	var pids []int
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
+	for _, pid := range processPids() {
 		if workerPidIsWorker(pid, pluginDir) && pidAlive(pid) {
 			pids = append(pids, pid)
 		}
@@ -324,6 +322,15 @@ func removeWorkerPidIfOwned(pluginDir string) {
 	if pid, ok := readWorkerPid(pluginDir); ok && pid == os.Getpid() {
 		_ = os.Remove(workerPidPath(pluginDir))
 	}
+}
+
+// daemonSuperseded reports whether the pid file names another live worker
+// daemon, i.e. this process lost ownership of the worker. A missing pid file
+// is not a loss of ownership: handover and restart remove it before their
+// successor writes its own.
+func daemonSuperseded(pluginDir string) bool {
+	pid, ok := readWorkerPid(pluginDir)
+	return ok && pid != os.Getpid() && workerPidAliveFn(pid) && workerPidIsWorkerFn(pid, pluginDir)
 }
 
 // handoverWorker hands the resident worker to the newly installed binary:
@@ -817,6 +824,7 @@ func runDaemon(pluginDir string) {
 	lastSweepTick := int64(0)
 	idleSince := nowMs()
 	schedulerFailures := 0
+	claimFailures := 0
 	for {
 		select {
 		case <-updateDetected:
@@ -829,6 +837,14 @@ func runDaemon(pluginDir string) {
 			infoLog("daemon stopped after plugin update")
 			return
 		default:
+		}
+		// Only the pid-file owner may run. A second daemon that slipped past
+		// the startup check (two spawns racing, or a platform where the
+		// ownership check could not see a live worker) retires here instead
+		// of competing for the sidecar lock for as long as it lives.
+		if daemonSuperseded(pluginDir) {
+			infoLog("another Curator daemon owns the worker; exiting")
+			return
 		}
 		// Re-read the worker state each pass so a databasePath change (or a
 		// per-sidecar test harness) takes effect without a daemon restart.
@@ -885,9 +901,15 @@ func runDaemon(pluginDir string) {
 		jobID, startedAtMs, payload, mode, err := claimQueuedJob(loop, pageActive)
 		if err != nil {
 			errorLog("daemon claim failed: " + err.Error())
+			claimFailures++
+			if claimFailures >= claimFailureLimit {
+				infoLog(fmt.Sprintf("daemon retiring after %d consecutive failed claims", claimFailures))
+				return
+			}
 			time.Sleep(claimPollMs * time.Millisecond)
 			continue
 		}
+		claimFailures = 0
 		if jobID != "" {
 			idleSince = nowMs()
 			if runWorkerJob(pluginDir, loop, jobID, startedAtMs, payload, mode) {
