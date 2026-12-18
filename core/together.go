@@ -20,19 +20,30 @@ func selectedMood(config jVal, id string) (jVal, string) {
 }
 
 // moodSceneFilter keeps scenes with none of the mood's excluded tags and all
-// of its included ones. A tag counts with its descendants either way.
+// of its included ones, or any of them when included_match is "any". A tag
+// counts with its descendants either way.
 func moodSceneFilter(db dbx, mood jVal) (func(string) bool, error) {
 	blocked, err := scenesWithTags(db, mood.get("excluded_tags").arr)
 	if err != nil {
 		return nil, err
 	}
 	var required []map[string]bool
-	for _, tag := range mood.get("included_tags").arr {
-		scenes, err := scenesWithTags(db, []jVal{tag})
+	included := mood.get("included_tags").arr
+	if mood.get("included_match").asString() == "any" && len(included) > 0 {
+		// Any one of the tags is enough: one set holding all their scenes.
+		scenes, err := scenesWithTags(db, included)
 		if err != nil {
 			return nil, err
 		}
 		required = append(required, scenes)
+	} else {
+		for _, tag := range included {
+			scenes, err := scenesWithTags(db, []jVal{tag})
+			if err != nil {
+				return nil, err
+			}
+			required = append(required, scenes)
+		}
 	}
 	return func(id string) bool {
 		if blocked[id] {

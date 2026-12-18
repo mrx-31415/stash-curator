@@ -221,8 +221,9 @@ and the mood; set another in Stash and Curator leaves it.
 
 The groups follow the model: after a model update Curator adds new picks, takes out
 scenes that left the lane, and renumbers the rest. Because each change edits a scene in
-Stash, this happens at most every 6 hours; **Sync now** does it at once. Edited scenes
-get a new "updated" date in Stash. Their other groups, tags and details stay as they are,
+Stash, this happens at most every 6 hours; **Sync now** does it at once. Stash runs
+every plugin's scene hooks for each edited scene, so a first sync of a large group can
+take a few minutes. Edited scenes get a new "updated" date in Stash. Their other groups, tags and details stay as they are,
 and Curator doesn't learn anything from groups.
 
 Curator replaces changes you make to these groups. To keep one as it is, rename it in
@@ -634,7 +635,8 @@ studio from it. Answered scenes are not asked again.
 
 **Moods** narrow every recommendation lane without changing your learned taste. A
 mood hides scenes with any of its **Excluded tags** and, when it has **Included
-tags**, shows only scenes with all of them. A tag's descendants count as the tag.
+tags**, shows only scenes with all of them, or with any of them when you choose
+**Match any**. A tag's descendants count as the tag.
 Create, rename, delete, and edit moods under
 **Manage → Settings → Recommendations → Moods**. Search and select tags as
 in Performer Hunt; changes save automatically. Choose one mood or **Off** in the

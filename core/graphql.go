@@ -252,6 +252,25 @@ func graphqlQuery(base string, headers map[string]string, query string, variable
 // graphqlQueryCat is graphqlQuery with an explicit span category; StashDB
 // queries record "stashdb" spans (GraphQLClient's profile_category).
 func graphqlQueryCat(base string, headers map[string]string, query string, variables jVal, category string) (jVal, error) {
+	return graphqlRequest(base, headers, query, variables, category, 0)
+}
+
+// graphqlWrite sends one Stash mutation with its own time limit, for writes
+// whose time Stash spends mostly in other plugins' hooks.
+func graphqlWrite(base string, headers map[string]string, query string, variables jVal, timeout time.Duration) (jVal, error) {
+	return graphqlRequest(base, headers, query, variables, "stash", timeout)
+}
+
+// isRequestTimeout reports whether a request gave up waiting for an answer.
+// The server may still have done the work.
+func isRequestTimeout(err error) bool {
+	var failed *requestError
+	return errors.As(err, &failed) && failed.cause != nil && classifyNetworkError(failed.cause) == "timeout"
+}
+
+// graphqlRequest is graphqlQueryCat with a time limit; zero picks the
+// category's default.
+func graphqlRequest(base string, headers map[string]string, query string, variables jVal, category string, limit time.Duration) (jVal, error) {
 	started := int64(0)
 	if t := currentTrace(); t != nil {
 		started = time.Now().UnixNano()
@@ -289,6 +308,9 @@ func graphqlQueryCat(base string, headers map[string]string, query string, varia
 		if category == "stashdb" {
 			// External discovery queries can take longer than local Stash requests.
 			timeout = 90 * time.Second
+		}
+		if limit > 0 {
+			timeout = limit
 		}
 		client := &http.Client{Timeout: timeout}
 		if category == "stash" {

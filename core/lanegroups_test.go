@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 type stubSceneGroup struct {
@@ -27,6 +29,12 @@ type groupStash struct {
 	scenes map[string][]stubSceneGroup
 	nextID int
 	edited []string
+	// The next slowWrites writes take effect but answer only after stall,
+	// like a Stash busy with other plugins' scene hooks.
+	mu         sync.Mutex
+	slowWrites int
+	stall      time.Duration
+	lost       bool // slow writes never land
 }
 
 func (s *groupStash) place(scene, group string, index int64) {
@@ -62,6 +70,13 @@ func (s *groupStash) drop(scene, group string) {
 }
 
 func (s *groupStash) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	locked, stall := true, false
+	defer func() {
+		if locked {
+			s.mu.Unlock()
+		}
+	}()
 	if r.Method == http.MethodGet {
 		cover := strings.TrimPrefix(s.covers[strings.Split(r.URL.Path, "/")[2]], "data:image/jpeg;base64,")
 		image, _ := base64.StdEncoding.DecodeString(cover)
@@ -137,6 +152,9 @@ func (s *groupStash) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return slices.ContainsFunc(request.Variables.IDs, func(n int64) bool { return fmt.Sprint(n) == id })
 		})
 	case strings.Contains(query, "bulkSceneUpdate"):
+		if stall = s.slowWrite(); stall && s.lost {
+			break
+		}
 		for _, id := range one.IDs {
 			s.drop(id, one.GroupIDs.IDs[0])
 			s.edited = append(s.edited, id)
@@ -150,6 +168,9 @@ func (s *groupStash) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		json.Unmarshal(request.Variables.Input, &updates)
+		if stall = s.slowWrite(); stall && s.lost {
+			break
+		}
 		for _, update := range updates {
 			s.scenes[update.ID] = nil
 			for _, group := range update.Groups {
@@ -161,7 +182,20 @@ func (s *groupStash) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected query: "+query, http.StatusBadRequest)
 		return
 	}
+	locked = false
+	s.mu.Unlock()
+	if stall {
+		time.Sleep(s.stall)
+	}
 	json.NewEncoder(w).Encode(map[string]any{"data": data})
+}
+
+func (s *groupStash) slowWrite() bool {
+	if s.slowWrites == 0 {
+		return false
+	}
+	s.slowWrites--
+	return true
 }
 
 func laneGroupConfig(size int64, moodName string, lanes ...jVal) jVal {
@@ -178,9 +212,12 @@ func laneGroupItem(lane, mood string) jVal {
 	return jvObj(jvKey("lane", jvStr(lane)), jvKey("mood_id", jvStr(mood)))
 }
 
-func TestSyncLaneGroups(t *testing.T) {
+// laneGroupFixture is a model whose For You lane holds the scenes in order,
+// with scenes 2 and 4 tagged Hockey, and a Stash with the user's group 1.
+func laneGroupFixture(t *testing.T, scenes int) (dbx, *groupStash) {
+	t.Helper()
 	db, _ := openTempDB(t)
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	if err := migrate(db, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +227,7 @@ func TestSyncLaneGroups(t *testing.T) {
 		`INSERT INTO source_tag(tag_id, name, source_hash) VALUES ('hockey', 'Hockey', 'h')`,
 	}
 	stash := &groupStash{names: map[string]string{"1": "Mine"}, covers: map[string]string{}, nextID: 1, scenes: map[string][]stubSceneGroup{}}
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= scenes; i++ {
 		statements = append(statements,
 			fmt.Sprintf(`INSERT INTO source_scene(scene_id, source_hash) VALUES ('%d', 'h')`, i),
 			fmt.Sprintf(`INSERT INTO source_file(file_id, scene_id, source_hash) VALUES ('f%d', '%d', 'h')`, i, i),
@@ -207,6 +244,11 @@ VALUES ('model', 'for_you', 'score_first', %d, '%d', 'stretch', %f)`, i, i, 1-fl
 			t.Fatalf("%v\n%s", err, query)
 		}
 	}
+	return db, stash
+}
+
+func TestSyncLaneGroups(t *testing.T) {
+	db, stash := laneGroupFixture(t, 4)
 	stash.place("1", "1", 9)
 	server := httptest.NewServer(stash)
 	defer server.Close()
@@ -337,5 +379,65 @@ func TestLaneGroupSettingsAndSchedule(t *testing.T) {
 	enqueueLaneGroups(db, jvObj())
 	if queued() != 1 {
 		t.Fatal("no sync was queued after a model update")
+	}
+}
+
+func TestSlowStashGroupWritesCarryOn(t *testing.T) {
+	db, stash := laneGroupFixture(t, 25)
+	server := httptest.NewServer(stash)
+	defer server.Close()
+	previous := laneGroupWriteTimeout
+	laneGroupWriteTimeout = 50 * time.Millisecond
+	defer func() { laneGroupWriteTimeout = previous }()
+	stash.stall = 200 * time.Millisecond
+	plain, moody := laneGroupItem("for_you", ""), laneGroupItem("for_you", "m")
+	want := func(n int) string {
+		var out []string
+		for i := 1; i <= n; i++ {
+			out = append(out, fmt.Sprintf("%d@%d", i, i))
+		}
+		return strings.Join(out, " ")
+	}
+
+	// Writes that time out still land; the sync goes on and checks.
+	stash.slowWrites = 2
+	if _, err := syncLaneGroups(db, server.URL, nil, laneGroupConfig(25, "Hockey", plain, moody)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stash.members("2"); got != want(25) {
+		t.Fatalf("group holds %q", got)
+	}
+	if got := stash.members("3"); got != "2@1 4@2" {
+		t.Fatalf("mood group holds %q", got)
+	}
+	// Small batches: 25 scenes take three writes.
+	stash.edited = nil
+	stash.slowWrites = 0
+	if _, err := db.Exec(`UPDATE source_file SET available=0 WHERE scene_id='1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncLaneGroups(db, server.URL, nil, laneGroupConfig(25, "Hockey", plain, moody)); err != nil {
+		t.Fatal(err)
+	}
+	if len(stash.edited) != 25 {
+		t.Fatalf("edited %d scenes, want 1 removed and 24 renumbered", len(stash.edited))
+	}
+
+	// A Stash that never gets the writes done fails the sync, but every
+	// group still gets its turn.
+	if _, err := db.Exec(`UPDATE source_file SET available=1 WHERE scene_id='1'`); err != nil {
+		t.Fatal(err)
+	}
+	stash.slowWrites, stash.lost = 1000, true
+	_, err := syncLaneGroups(db, server.URL, nil, laneGroupConfig(25, "Hockey", plain, moody))
+	if !isRequestTimeout(err) || !strings.HasPrefix(err.Error(), "Curator: For You: Stash took longer") {
+		t.Fatalf("got %v, want a timeout naming the group", err)
+	}
+	stash.slowWrites, stash.lost = 0, false
+	if _, err := syncLaneGroups(db, server.URL, nil, laneGroupConfig(25, "Hockey", plain, moody)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stash.members("2"); got != want(25) {
+		t.Fatalf("group holds %q", got)
 	}
 }

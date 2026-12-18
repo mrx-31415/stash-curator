@@ -16956,7 +16956,7 @@
         ),
         React.createElement("div", { className: "curator-settings-together" },
           React.createElement("span", { className: "curator-record-title" }, "Moods"),
-          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with all its included tags and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
+          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with all its included tags, or any of them with Match any, and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
           React.createElement("fieldset", { className: "curator-together-picker", disabled: togetherSaving, "aria-busy": togetherSaving },
             React.createElement("div", { className: "curator-mood-create" },
               React.createElement("input", { className: "form-control form-control-sm", "aria-label": "New mood name", placeholder: "New mood name…", maxLength: 80, value: newMoodName, onChange: (event) => setNewMoodName(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && newMoodName.trim()) { event.preventDefault(); addMood(); } } }),
@@ -16969,6 +16969,14 @@
                 React.createElement(Button, { size: "sm", variant: "outline-danger", onClick: () => saveMoods(moods.filter((mood) => mood.id !== editingMood.id)) }, "Delete mood")
               ),
               React.createElement(FilterTokens, { kind: "tag", label: "Included tags", values: editingMood.included_tags || [], onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
+              (editingMood.included_tags || []).length > 1 && React.createElement(
+                "div",
+                { className: "btn-group btn-group-sm curator-mood-match", role: "group", "aria-label": "Scenes need" },
+                [["all", "Match all"], ["any", "Match any"]].map(([value, text]) => {
+                  const active = (editingMood.included_match || "all") === value;
+                  return React.createElement(Button, { key: value, size: "sm", variant: active ? "primary" : "secondary", "aria-pressed": active, onClick: () => active ? undefined : saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, included_match: value } : mood)) }, text);
+                })
+              ),
               React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) })
             )
           ),
