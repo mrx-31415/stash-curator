@@ -4164,9 +4164,10 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   height: 100%;
   object-fit: cover;
 }
-/* The clip fades in over its screenshot once it plays (see MatchupClip). */
-.curator-tag-question-example video { opacity: 0; transition: opacity 260ms ease-out; }
-.curator-tag-question-example video.is-playing { opacity: 1; }
+/* A clip with a still beneath it fades in once it plays (see MatchupClip).
+   Tag questions have no still: their video shows its own poster. */
+.curator-tag-question-still ~ video { opacity: 0; transition: opacity 260ms ease-out; }
+.curator-tag-question-still ~ video.is-playing { opacity: 1; }
 
 /* A preview's speaker: shown on hover, on touch screens, and while on. */
 .curator-reason-scene { position: relative; }
