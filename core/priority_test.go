@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -52,9 +53,14 @@ func TestLowerWorkerPriorityLowersCPUPriority(t *testing.T) {
 	if !found {
 		t.Fatalf("child produced no result:\n%s", out)
 	}
-	// getpriority reports 20-nice, not the nice value, so a *lower* number is
-	// a *lower* priority. Asserting after > before would be backwards.
-	if after >= before {
-		t.Fatalf("priority not lowered: getpriority before=%d after=%d (lower is nicer)", before, after)
+	// The raw Linux getpriority syscall reports 20-nice, so a *lower* number
+	// is a *lower* priority there; macOS and the BSDs report the nice value
+	// itself. Compare nice values.
+	niceBefore, niceAfter := before, after
+	if runtime.GOOS == "linux" {
+		niceBefore, niceAfter = 20-before, 20-after
+	}
+	if niceAfter <= niceBefore {
+		t.Fatalf("priority not lowered: nice before=%d after=%d (getpriority %d -> %d)", niceBefore, niceAfter, before, after)
 	}
 }

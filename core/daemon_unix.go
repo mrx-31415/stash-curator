@@ -10,7 +10,7 @@ import (
 )
 
 func workerPidIsWorker(pid int, pluginDir string) bool {
-	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	cmdline, err := processCmdline(pid)
 	if err != nil || !bytes.Contains(cmdline, []byte(pluginDir)) {
 		return false
 	}
