@@ -1,5 +1,6 @@
 /* Shared surface and text tokens inherit Sticky, Stash UI or Bootstrap variables
-   when available, with Curator's existing palette as fallback. Lane hues and
+   when available. The fallback is a deeper shade of plain Stash's blue-grey
+   (Stash: page #202b33, cards #30404d), so the page reads as part of Stash. Lane hues and
    the explicit light theme remain Curator-specific.
    --curator-card-* backs Stash's native scene-card/performer-card
    internals and curator's own adjacent card-body content — its colors
@@ -8,21 +9,21 @@
    overrides instead of a token swap (see the .curator-card .card rules
    below the light-theme block). */
 :root {
-  --curator-bg: var(--bg-0, var(--st-ink, var(--bs-body-bg, #101216)));
-  --curator-surface: var(--surface-solid, var(--st-ink-2, var(--bs-tertiary-bg, var(--bs-secondary-bg, #182126))));
-  --curator-surface-raised: var(--control-bg-hover, var(--st-ink-3, var(--bs-secondary-bg, #252a30)));
+  --curator-bg: var(--bg-0, var(--st-ink, var(--bs-body-bg, #161e24)));
+  --curator-surface: var(--surface-solid, var(--st-ink-2, var(--bs-tertiary-bg, var(--bs-secondary-bg, #243039))));
+  --curator-surface-raised: var(--control-bg-hover, var(--st-ink-3, var(--bs-secondary-bg, #2e3c47)));
   --curator-card-surface: var(--card-bg, var(--curator-surface));
   --curator-card-border: var(--card-border, var(--st-ink-3, var(--bs-border-color, rgba(255, 255, 255, 0.12))));
   --curator-card-border-strong: var(--surface-border, var(--st-flush, var(--bs-border-color, rgba(255, 255, 255, 0.22))));
   --curator-card-shadow: 0 0.25rem 0.8rem rgba(0, 0, 0, 0.2);
   --curator-card-shadow-lg: 0 0.4rem 1rem rgba(0, 0, 0, 0.3);
-  --curator-card-text: var(--text, var(--st-paper, var(--bs-body-color, #f8f9fa)));
-  --curator-card-text-muted: var(--text-muted, var(--st-smudge, var(--bs-secondary-color, #adb5bd)));
+  --curator-card-text: var(--text, var(--st-paper, var(--bs-body-color, #f5f8fa)));
+  --curator-card-text-muted: var(--text-muted, var(--st-smudge, var(--bs-secondary-color, #bfccd6)));
   --curator-border: var(--border, var(--st-ink-3, var(--bs-border-color, rgba(255, 255, 255, 0.14))));
   --curator-border-strong: var(--surface-border, var(--st-flush, var(--bs-border-color, rgba(255, 255, 255, 0.22))));
-  --curator-text: var(--text, var(--st-paper, var(--bs-body-color, #f8f9fa)));
-  --curator-text-muted: var(--text-muted, var(--st-smudge, var(--bs-secondary-color, #adb5bd)));
-  --curator-overlay: rgba(16, 18, 22, 0.82);
+  --curator-text: var(--text, var(--st-paper, var(--bs-body-color, #f5f8fa)));
+  --curator-text-muted: var(--text-muted, var(--st-smudge, var(--bs-secondary-color, #bfccd6)));
+  --curator-overlay: rgba(22, 30, 36, 0.82);
   --curator-wash-raised: rgba(255, 255, 255, 0.04);
   --curator-wash-recessed: rgba(0, 0, 0, 0.18);
   --curator-shadow-color: rgba(0, 0, 0, 0.3);

@@ -325,6 +325,17 @@
   ];
   const EVENT_QUEUE_KEY = "stash-curator:event-queue:v1";
   const THEME_STORAGE_KEY = "stash-curator:theme";
+  // Curator follows Stash's look unless this browser chose the other one.
+  // Stash itself is dark, but a theme plugin can make its page light.
+  function stashTheme() {
+    try {
+      const [r, g, b, a = 1] = (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+      if (b === undefined || a === 0) return "dark";
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5 ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  }
   const WALL_STORAGE_KEY = "stash-curator:preview-wall:v1";
   const WALL_CAP = 20;
   const RECOMMENDATION_VIEW_KEY = "stash-curator:recommendation-view:v1";
@@ -9926,7 +9937,7 @@
           React.createElement("img", { alt: "", decoding: "async" }),
           React.createElement("video", { muted: true, loop: true, playsInline: true, preload: "none" })),
         React.createElement("span", { className: "curator-tastemap-tip-text" }),
-        React.createElement("span", { className: "curator-tastemap-tip-open" }, kind === TASTE_MAP_KINDS.performers ? "Tap to open her page" : "Tap to open the scene")),
+        React.createElement("span", { className: "curator-tastemap-tip-open" }, kind === TASTE_MAP_KINDS.performers ? "Tap to open their page" : "Tap to open the scene")),
       React.createElement(
         "div",
         { className: "curator-tastemap-legend" },
@@ -16633,8 +16644,8 @@
         { key: "minVideoHeight", configKey: "min_video_height", type: "SELECT", default: "0", options: [{ value: "0", label: "Any" }, { value: "480", label: "480p" }, { value: "720", label: "720p" }, { value: "1080", label: "1080p" }, { value: "2160", label: "4K (2160p)" }], label: "Minimum recommended resolution", description: "Leave scenes below this resolution out of recommendations, lanes and Similar. A scene counts when any of its files reaches it; scenes whose resolution Curator has not read yet are kept. Setting it starts a short Read video resolutions task. Any by default." },
         { key: "sceneHooks", configKey: "scene_hooks", type: "BOOLEAN", label: "Scene hooks", description: "Show a one-line hook on recommendation cards: the scene's premise, written from its title and description by a small language model that runs on this machine (Llama 3.2 3B, built with Llama). The first use downloads about 2 GB; hooks are then written in the background for scenes in your lanes, and each lane's top picks get Curator's take on why the scene is good (hover the corner chip). Nothing is sent anywhere. Slow on a Raspberry Pi. Off by default." },
         { key: "sceneHookThreads", configKey: "scene_hook_threads", type: "NUMBER", label: "Scene hook threads", description: "CPU threads the hook writer may use, 1 to 8. Default 2, which keeps Stash responsive while hooks are written." },
-        { key: "performerTakes", configKey: "performer_takes", type: "BOOLEAN", label: "Performer notes", description: "With scene hooks on: Curator's notes on performers, on their Stash page, the ladder and the performer map. A plain bio from your library, the scenes of hers you play most and one to try next. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open her page. Nothing is sent anywhere. Off by default." },
-        { key: "performerFacts", configKey: "performer_facts", type: "BOOLEAN", label: "Did you know", description: "With performer notes on: up to three facts about her, such as an earlier job or a story from a shoot, with their source. Curator looks up her biography on ThePornDB, with the connection set up in Stash, and the local model picks from it. This tells ThePornDB which performers Curator writes notes on. Off by default." },
+        { key: "performerTakes", configKey: "performer_takes", type: "BOOLEAN", label: "Performer notes", description: "With scene hooks on: Curator's notes on performers, on their Stash page, the ladder and the performer map. A plain bio from your library, the scenes of theirs you play most and one to try next. Written by a second local model (Qwen3 4B, about 2.5 GB to download, about 3 GB of memory while writing; skipped when less than 3.5 GB is free), for your ladder's top 50 and your favourites, and for anyone else when you open their page. Nothing is sent anywhere. Off by default." },
+        { key: "performerFacts", configKey: "performer_facts", type: "BOOLEAN", label: "Did you know", description: "With performer notes on: up to three facts about each, such as an earlier job or a story from a shoot, with their source. Curator looks up their biography on ThePornDB, with the connection set up in Stash, and the local model picks from it. This tells ThePornDB which performers Curator writes notes on. Off by default." },
         { key: "recommendationEndlessScroll", configKey: "recommendation_endless_scroll", type: "BOOLEAN", label: "Virtual endless scrolling", description: "Load more results while scrolling in Recommendations and Find, in Cards, Thumbnails, and Wall. Cards retain expanded panels while the browser skips offscreen rendering. Off by default." },
       ],
     },
@@ -18198,16 +18209,20 @@
     const [undo, setUndo] = React.useState(null);
     const [theme, setTheme] = React.useState(() => {
       try {
-        return window.localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+        const chosen = window.localStorage.getItem(THEME_STORAGE_KEY);
+        if (chosen === "light" || chosen === "dark") return chosen;
       } catch {
-        return "dark";
+        // Fall through to Stash's look.
       }
+      return stashTheme();
     });
     function toggleTheme() {
       setTheme((current) => {
         const next = current === "light" ? "dark" : "light";
         try {
-          window.localStorage.setItem(THEME_STORAGE_KEY, next);
+          // Back to Stash's look means following Stash again.
+          if (next === stashTheme()) window.localStorage.removeItem(THEME_STORAGE_KEY);
+          else window.localStorage.setItem(THEME_STORAGE_KEY, next);
         } catch {
           // localStorage can be unavailable (private browsing); the toggle
           // still works for the session, it just won't persist.
@@ -19999,7 +20014,7 @@
   // Where her take stands in the writer's queue (get_performer_take's queue).
   function performerTakeQueueText(queue) {
     const left = queue.seconds ? `, ${performerTakeMinutes(queue.seconds)} left` : "";
-    if (queue.state === "writing") return `Curator is writing her notes now${left}.`;
+    if (queue.state === "writing") return `Curator is writing their notes now${left}.`;
     if (queue.state === "batch") {
       return `${queue.ahead ? `In this batch, after ${queue.ahead} other${queue.ahead === 1 ? "" : "s"}` : "First in this batch"}${left}.`;
     }
@@ -20012,8 +20027,8 @@
     if (data.queue) return `${performerTakeQueueText(data.queue)}${old && ` These: ${old.charAt(0).toLowerCase()}${old.slice(1)}`}`;
     if (old) return old;
     if (data.state === "empty" && !data.requested) return "Nothing usable came out last time.";
-    if (data.state === "requested" || data.requested) return "Asked for: Curator writes her notes in its next batch.";
-    return "No notes yet: written for your ladder's top 50 and your favourites, or when you open her page.";
+    if (data.state === "requested" || data.requested) return "Asked for: Curator writes their notes in its next batch.";
+    return "No notes yet: written for your ladder's top 50 and your favourites, or when you open their page.";
   }
   // The same for all of them, on the Tasks page (get_performer_take_progress).
   function performerTakeProgressText(data, now = Date.now()) {
@@ -20106,7 +20121,7 @@
               React.createElement("button", { type: "button", className: "btn btn-link btn-sm", onClick: () => hide(fact) }, "Not interesting")),
             open === fact.fact_id && React.createElement("blockquote", { cite: fact.source_url }, fact.quote))))),
       React.createElement("small", { className: "curator-performer-facts-source" }, "Source: ",
-        React.createElement("cite", null, React.createElement("a", { href: facts[0].source_url, target: "_blank", rel: "noopener noreferrer" }, "her biography on ThePornDB")),
+        React.createElement("cite", null, React.createElement("a", { href: facts[0].source_url, target: "_blank", rel: "noopener noreferrer" }, "their biography on ThePornDB")),
         ". Promotional text, not checked."));
   }
   function PerformerTakeBody({ performerId, layout }) {
@@ -20118,14 +20133,14 @@
           React.createElement("small", null, `Try next · ${performerTakeSceneFacts(suggestion)}`),
           React.createElement("p", null, React.createElement(NavLink, { className: "curator-performer-take-title", to: `/scenes/${suggestion.scene_id}` }, suggestion.title)),
           React.createElement("p", null, suggestion.premise))),
-      scenes.length > 0 && React.createElement("ul", { className: "curator-performer-take-scenes", "aria-label": "Her scenes you play most" },
+      scenes.length > 0 && React.createElement("ul", { className: "curator-performer-take-scenes", "aria-label": "Their scenes you play most" },
         scenes.map((scene) => React.createElement("li", { key: scene.scene_id },
           React.createElement(PerformerTakeStill, { scene }),
           React.createElement("div", null,
             React.createElement(NavLink, { to: `/scenes/${scene.scene_id}`, title: scene.title }, scene.title),
             React.createElement("small", null, performerTakeSceneFacts(scene)))))),
-      themes.length > 0 && React.createElement("nav", { className: "curator-performer-take-themes", "aria-label": "What her scenes lean on" },
-        React.createElement("small", null, "More of her in"),
+      themes.length > 0 && React.createElement("nav", { className: "curator-performer-take-themes", "aria-label": "What their scenes lean on" },
+        React.createElement("small", null, "More of them in"),
         themes.map((theme) => React.createElement(NavLink, { key: theme.tag_id, className: "curator-performer-take-chip", to: performerTakeThemeHref(performerId, theme) }, theme.name))));
   }
   function PerformerTake({ performerId, page = false }) {
