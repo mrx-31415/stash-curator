@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.75.0](https://github.com/mrx-31415/stash-curator/compare/v0.74.2...v0.75.0) (2026-12-18)
+
+
+### Features
+
+* mood Match any option and patient Stash group syncs ([#578](https://github.com/mrx-31415/stash-curator/issues/578)) ([f19e82d](https://github.com/mrx-31415/stash-curator/commit/f19e82ddd916cf3cb8e70fff3c6d4148f96ed81b))
+* preview sound button and a clearer mood editor ([#581](https://github.com/mrx-31415/stash-curator/issues/581)) ([e987264](https://github.com/mrx-31415/stash-curator/commit/e9872649fff81a6128e20e9df0277a9ae6750447))
+
+
+### Bug Fixes
+
+* blend Curator's colours with Stash and say "their" for performers ([#580](https://github.com/mrx-31415/stash-curator/issues/580)) ([8bb9862](https://github.com/mrx-31415/stash-curator/commit/8bb98622858790bdf07dbe1e061bb73eb13d289a))
+
 ## [0.74.2](https://github.com/mrx-31415/stash-curator/compare/v0.74.1...v0.74.2) (2026-12-17)
 
 
