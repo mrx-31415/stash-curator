@@ -4149,6 +4149,34 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-tag-question-example video { opacity: 0; transition: opacity 260ms ease-out; }
 .curator-tag-question-example video.is-playing { opacity: 1; }
 
+/* A preview's speaker: shown on hover, on touch screens, and while on. */
+.curator-reason-scene { position: relative; }
+.curator-preview-sound {
+  align-items: center;
+  background: rgba(0, 0, 0, 0.6);
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 0.75rem;
+  height: 1.75rem;
+  justify-content: center;
+  opacity: 0;
+  padding: 0;
+  position: absolute;
+  right: 0.35rem;
+  top: 0.35rem;
+  transition: opacity 0.15s ease;
+  width: 1.75rem;
+  z-index: 3;
+}
+:hover > .curator-preview-sound,
+.curator-preview-sound:focus-visible,
+.curator-preview-sound.is-on { opacity: 1; }
+.curator-preview-sound.is-on { background: var(--curator-accent); }
+@media (hover: none) { .curator-preview-sound { opacity: 0.85; } }
+
 /* Outside card-section, so it stays readable while the SFW Switch blurs the clip. */
 .curator-tag-question-marker {
   position: absolute;

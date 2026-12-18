@@ -10,7 +10,7 @@
   const { Button, ButtonGroup, Nav } = libraries.Bootstrap;
   const { NavLink, useHistory, useLocation } = libraries.ReactRouterDOM;
   const { FontAwesomeIcon } = libraries.ReactFontAwesome;
-  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faWrench } = libraries.FontAwesomeSolid;
+  const { faArrowTrendDown, faArrowTrendUp, faBalanceScale, faBed, faBell, faBellSlash, faBroom, faBullseye, faChartLine, faCheckCircle, faCircleQuestion, faClock, faClone, faCog, faCompass, faCopy, faCrosshairs, faBan, faDatabase, faDice, faDownload, faExpandArrowsAlt, faExternalLinkAlt, faEyeSlash, faFilm, faFilter, faForward, faGlobe, faHeart, faHistory, faInbox, faLightbulb, faList, faMoon, faPause, faPlay, faPlayCircle, faRotateLeft, faSearch, faSortAmountDown, faStar, faSun, faSync, faTag, faThLarge, faThumbsDown, faThumbsUp, faTrash, faUser, faVenus, faVolumeHigh, faVolumeXmark, faWrench } = libraries.FontAwesomeSolid;
   const componentTransforms = window.StashCuratorComponentTransforms ||= {};
 
   function transformComponentProps(name, props) {
@@ -2371,20 +2371,75 @@
     return tiles;
   }
 
-  // Preview clips (the wall, tag questions) never get sound; several play at
-  // once. Mute synchronously at attach (mobile requires muted *before* the
-  // autoplay check) so playback starts silently, and mute again on every play
-  // and volume change, because Stash's SFW switch unmutes and restarts media
-  // outside React. Use as the video's ref.
+  // Preview clips (the wall, matchups, tag questions) start silent; several
+  // play at once. Mute synchronously at attach (mobile requires muted
+  // *before* the autoplay check) so playback starts silently, and mute again
+  // on every play and volume change, because Stash's SFW switch unmutes and
+  // restarts media outside React. The one clip given sound with its speaker
+  // button is left alone. Use as the video's ref.
   function keepPreviewMuted(node) {
     if (!node) return;
-    node.muted = true;
-    node.defaultMuted = true;
+    if (previewSound.node !== node) {
+      node.muted = true;
+      node.defaultMuted = true;
+    }
     if (node.curatorKeepsMuted) return;
     node.curatorKeepsMuted = true;
-    const forceMuted = () => { node.muted = true; node.defaultMuted = true; };
+    const forceMuted = () => {
+      if (previewSound.node === node) return;
+      node.muted = true;
+      node.defaultMuted = true;
+    };
     node.addEventListener("play", forceMuted);
     node.addEventListener("volumechange", forceMuted);
+  }
+  // At most one preview has sound: giving it to one clip mutes the last.
+  const previewSound = {
+    node: null,
+    listeners: new Set(),
+    give(node) {
+      const previous = this.node;
+      this.node = node;
+      if (previous && previous !== node) { previous.muted = true; previous.defaultMuted = true; }
+      if (node) {
+        node.muted = false;
+        node.play?.().catch(() => {});
+      }
+      this.listeners.forEach((listener) => listener());
+    },
+  };
+  // A speaker button for the clip beside it (the first video in its parent).
+  // It sits inside the clip's link, so it keeps the click to itself.
+  function PreviewSoundButton() {
+    const button = React.useRef(null);
+    const [, rerender] = React.useState(0);
+    const last = React.useRef(null);
+    const video = () => button.current?.parentElement?.querySelector("video") || last.current;
+    React.useEffect(() => { last.current = video(); });
+    React.useEffect(() => {
+      const listener = () => rerender((value) => value + 1);
+      previewSound.listeners.add(listener);
+      return () => {
+        previewSound.listeners.delete(listener);
+        // A clip that leaves takes its sound with it.
+        if (last.current && previewSound.node === last.current) previewSound.give(null);
+      };
+    }, []);
+    const on = Boolean(previewSound.node) && previewSound.node === video();
+    const label = on ? "Mute preview" : "Play preview with sound";
+    return React.createElement("button", {
+      ref: button,
+      type: "button",
+      className: `curator-preview-sound${on ? " is-on" : ""}`,
+      title: label,
+      "aria-label": label,
+      "aria-pressed": on,
+      onClick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        previewSound.give(on ? null : video());
+      },
+    }, React.createElement(FontAwesomeIcon, { icon: on ? faVolumeHigh : faVolumeXmark }));
   }
 
   // Example clip size, remembered per browser. Small is the old 640px strip;
@@ -2452,7 +2507,8 @@
             autoPlay: true,
             preload: "metadata",
           }),
-          tile.marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
+          tile.marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker"),
+          React.createElement(PreviewSoundButton)
         ))
       )
     );
@@ -4168,7 +4224,8 @@
           if (Number.isFinite(node.duration) && node.duration > 4) node.currentTime = node.duration * (0.15 + Math.random() * 0.3);
         },
       }),
-      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker")
+      marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker"),
+      React.createElement(PreviewSoundButton)
     );
   }
 
@@ -8425,7 +8482,8 @@
             ref: keepPreviewMuted, className: "scene-card-image card-section",
             src: scene.paths.preview, poster: scene.paths.screenshot,
             muted: true, loop: true, playsInline: true, autoPlay: true, preload: "metadata",
-          })
+          }),
+          React.createElement(PreviewSoundButton)
         ),
         React.createElement("p", { className: "curator-reason-title" },
           scene.title || scene.files?.[0]?.basename || `Scene ${scene.id}`,
@@ -13458,6 +13516,7 @@
           React.createElement("video", { ref: keepPreviewMuted, className: "curator-preview-video", src: `/scene/${scene_id}/preview`, poster: `/scene/${scene_id}/screenshot`, muted: true, defaultMuted: true, loop: true, playsInline: true, autoPlay: index < WALL_CAP, preload: index < WALL_CAP ? "auto" : "none" })
         )
       ),
+      React.createElement(PreviewSoundButton),
       React.createElement("span", { className: "curator-preview-lane", style: { color: laneColor }, title: laneLabel, "aria-label": laneLabel }, React.createElement(FontAwesomeIcon, { icon: wallLaneIcon(lane) })),
       hovered && React.createElement("div", { className: "curator-preview-hover", onMouseEnter: onEnter, onMouseLeave: onLeave, onFocus: onEnter, onBlur: onLeave },
         hasAffinity && React.createElement("span", { className: "curator-preview-affinity", title: `Curator affinity ${label}`, "aria-label": `Curator affinity ${label}` }, React.createElement(FontAwesomeIcon, { icon: faCompass }), React.createElement("span", null, label)),
