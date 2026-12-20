@@ -23,6 +23,9 @@ from pathlib import Path
 ROOT = Path(sys.argv[1])
 CURATOR_ZIP = Path(sys.argv[2])
 SCENES = int(sys.argv[3]) if len(sys.argv) > 3 else 1000
+# A space in the plugin folder's path, as in "C:\\Users\\Jane Doe\\...", once split
+# the launcher's arguments on Windows.
+PLUGINS = ROOT / "plugin folder"
 PORT = 9999
 PAGE_SECONDS = 60
 # New TCP connections accepted on this machine. Measured on windows-latest:
@@ -140,7 +143,7 @@ def main() -> None:
     (ROOT / "config.yml").write_text(
         f"generated: {ROOT / 'generated'}\ncache: {ROOT / 'cache'}\n"
         f"blobs_path: {ROOT / 'blobs'}\nblobs_storage: FILESYSTEM\n"
-        f"database: {ROOT / 'stash-go.sqlite'}\nplugins_path: {ROOT / 'plugins'}\n"
+        f"database: {ROOT / 'stash-go.sqlite'}\nplugins_path: {PLUGINS}\n"
         f"logfile: {ROOT / 'stash.log'}\nloglevel: Debug\n"
     )
     stash = subprocess.Popen(
@@ -153,7 +156,7 @@ def main() -> None:
         wait_for_stash()
         seed()
         with zipfile.ZipFile(CURATOR_ZIP) as archive:
-            archive.extractall(ROOT / "plugins" / "stash-curator")
+            archive.extractall(PLUGINS / "stash-curator")
         gql("mutation{reloadPlugins}")
         plugins = {
             plugin["id"]: plugin for plugin in gql("{plugins{id enabled version}}")["plugins"]
@@ -219,7 +222,7 @@ def main() -> None:
     check(not curator_errors, f"no Curator errors in Stash's log: {curator_errors[:5]}")
     warnings = [line for line in log if re.search(r"level=warn|\bWARN\b", line, re.IGNORECASE)]
     print(f"{len(warnings)} Curator warnings in Stash's log: {warnings[:5]}", flush=True)
-    daemon_log = ROOT / "plugins" / "stash-curator" / "data" / "curator-daemon.log"
+    daemon_log = PLUGINS / "stash-curator" / "data" / "curator-daemon.log"
     daemon_failures = [
         line
         for line in (

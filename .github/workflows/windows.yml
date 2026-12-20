@@ -106,6 +106,6 @@ jobs:
           path: |
             ${{ runner.temp }}/stash/stash.log
             ${{ runner.temp }}/stash/curator-page.png
-            ${{ runner.temp }}/stash/plugins/stash-curator/data/*.log
-            ${{ runner.temp }}/stash/plugins/stash-curator/data/*.jsonl
+            ${{ runner.temp }}/stash/plugin folder/stash-curator/data/*.log
+            ${{ runner.temp }}/stash/plugin folder/stash-curator/data/*.jsonl
           if-no-files-found: warn
