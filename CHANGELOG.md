@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.75.3](https://github.com/mrx-31415/stash-curator/compare/v0.75.2...v0.75.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* keep Windows plugin folders with spaces in one argument ([#587](https://github.com/mrx-31415/stash-curator/issues/587)) ([2e58e87](https://github.com/mrx-31415/stash-curator/commit/2e58e87bc590b838012ae665b8d3df1ede06049d))
+
 ## [0.75.2](https://github.com/mrx-31415/stash-curator/compare/v0.75.1...v0.75.2) (2026-12-18)
 
 
