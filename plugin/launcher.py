@@ -14,6 +14,10 @@ module alone used to cost more than the rest of the shim). If the binary is
 absent for this platform (never in the shipped zip, but possible for
 hand-installed plugins), the shim fails with a clear reinstall message
 instead of half-running.
+
+On Windows, os.execv hands the arguments to the C runtime, which joins them
+with spaces without quoting, so a plugin folder with a space in its path
+reached the binary as two arguments. The shim quotes them itself there.
 """
 
 import os
@@ -41,11 +45,38 @@ def _binary_name() -> str:
     return f"curator-core-{system}-{arch}{suffix}"
 
 
+def _quote_windows_arg(arg: str) -> str:
+    """Quote one argument for a Windows command line exactly as
+    subprocess.list2cmdline does (the shim doesn't import subprocess, to keep
+    startup cheap)."""
+    needs_quotes = not arg or " " in arg or "\t" in arg
+    out = []
+    backslashes = 0
+    for char in arg:
+        if char == "\\":
+            backslashes += 1
+            continue
+        if char == '"':
+            out.append("\\" * (backslashes * 2 + 1) + '"')
+        else:
+            out.append("\\" * backslashes + char)
+        backslashes = 0
+    if needs_quotes:
+        return '"' + "".join(out) + "\\" * (backslashes * 2) + '"'
+    return "".join(out) + "\\" * backslashes
+
+
+def _exec_args(binary: str) -> list[str]:
+    args = [binary, PLUGIN_DIR, *sys.argv[2:]]
+    if sys.platform == "win32":
+        return [_quote_windows_arg(arg) for arg in args]
+    return args
+
+
 def main() -> None:
     binary = os.path.join(PLUGIN_DIR, _binary_name())
-    args = [binary, PLUGIN_DIR, *sys.argv[2:]]
     if os.path.isfile(binary) and os.access(binary, os.X_OK):
-        os.execv(binary, args)
+        os.execv(binary, _exec_args(binary))
     sys.stderr.write(
         f"stash-curator: no curator-core binary for this platform ({_binary_name()}); "
         "reinstall the plugin from the index\n"
