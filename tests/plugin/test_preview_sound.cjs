@@ -13,7 +13,9 @@ const React = {
   useState: (value) => { states.push(value); return [value, () => {}]; },
   useEffect: (effect) => { effects.push(effect); },
 };
-const context = { React, FontAwesomeIcon: "icon", faVolumeHigh: "on", faVolumeXmark: "off", Boolean, Set };
+let saved;
+const localStorage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+const context = { React, localStorage, FontAwesomeIcon: "icon", faVolumeHigh: "on", faVolumeXmark: "off", Boolean, Set };
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf("  function keepPreviewMuted("), source.indexOf("  // Example clip size")), context);
 const { keepPreviewMuted, PreviewSoundButton } = context;
@@ -24,14 +26,15 @@ function video() {
   return {
     muted: false, defaultMuted: false, plays: 0,
     addEventListener(name, listener) { (listeners[name] ||= []).push(listener); },
-    fire(name) { (listeners[name] || []).forEach((listener) => listener()); },
+    removeEventListener(name, listener) { listeners[name] = (listeners[name] || []).filter((fn) => fn !== listener); },
+    fire(name, pointerType = "mouse") { (listeners[name] || []).forEach((listener) => listener({ pointerType })); },
     play() { this.plays++; return Promise.resolve(); },
   };
 }
-function render(clip) {
+function render(clip, slot) {
   refs = []; states = []; effects = [];
-  mounted = { parentElement: { querySelector: () => clip } };
-  const element = PreviewSoundButton();
+  mounted = { parentElement: { ...video(), querySelector: () => clip } };
+  const element = PreviewSoundButton({ slot });
   cleanups = effects.map((effect) => effect()).filter(Boolean);
   return element;
 }
@@ -50,7 +53,7 @@ assert.equal(first.muted, true);
 let button = render(first);
 assert.equal(button.props["aria-pressed"], false);
 click(button);
-assert.equal(previewSound.node, first);
+assert.deepEqual([...previewSound.active.keys()], [first]);
 assert.equal(first.muted, false);
 assert.equal(first.plays, 1, "a paused clip starts playing");
 first.fire("play");
@@ -61,7 +64,7 @@ assert.equal(render(first).props.className, "curator-preview-sound is-on");
 
 // Sound on another clip mutes the first.
 click(render(second));
-assert.equal(previewSound.node, second);
+assert.deepEqual([...previewSound.active.keys()], [second]);
 assert.equal(first.muted, true);
 assert.equal(second.muted, false);
 first.fire("volumechange");
@@ -69,17 +72,94 @@ assert.equal(first.muted, true);
 
 // Clicking again mutes it; a clip that leaves takes its sound with it.
 click(render(second));
-assert.equal(previewSound.node, null);
+assert.equal(previewSound.active.size, 0);
 assert.equal(second.muted, true);
 click(render(first));
 cleanups.forEach((cleanup) => cleanup());
-assert.equal(previewSound.node, null);
+assert.equal(previewSound.active.size, 0);
 assert.equal(first.muted, true);
+
+// Remember follows the next round until the user mutes a clip.
+context.SettingsField = "field";
+vm.runInContext(source.slice(source.indexOf("  function PreviewAudioSetting("), source.indexOf("  function RouletteAnimationSetting(")), context);
+const choose = context.PreviewAudioSetting().props.onSave;
+choose("remember");
+click(render(first));
+assert.equal(saved, "remember,preview");
+cleanups.forEach((cleanup) => cleanup());
+second.paused = true;
+render(second);
+assert.equal(second.muted, true);
+second.paused = false;
+second.fire("playing");
+assert.deepEqual([...previewSound.active.keys()], [second]);
+render(first);
+assert.equal(first.muted, true);
+click(render(second));
+assert.equal(saved, "remember");
+render(first);
+assert.equal(previewSound.active.size, 0);
+
+// Each lane restores independently, even if the right clip loads first.
+click(render(first, "left"));
+const removeFirst = cleanups;
+click(render(second, "right"));
+assert.equal(saved, "remember,left,right");
+first.fire("volumechange");
+assert.equal(first.muted, false);
+assert.equal(second.muted, false);
+removeFirst.forEach((cleanup) => cleanup());
+assert.equal(second.muted, false);
+cleanups.forEach((cleanup) => cleanup());
+let intersect;
+context.IntersectionObserver = class {
+  constructor(callback) { intersect = callback; }
+  observe() {}
+};
+React.useCallback = (fn) => fn;
+vm.runInContext(source.slice(source.indexOf("  const matchupClipVisibility"), source.indexOf("  // Stash answers a marker preview")), context);
+const next = [video(), video(), video()];
+next.forEach((clip, index) => {
+  const slot = index === 2 ? "right" : "left";
+  render(clip, slot);
+  const card = context.MatchupClip({ example: index, slot });
+  card.children.find((child) => child.type === "video").props.ref(clip);
+});
+const visible = (index, intersectionRatio) => ({ target: next[index], intersectionRatio, isIntersecting: true });
+intersect([visible(2, 1), visible(0, 1), visible(1, 0.1)]);
+assert.deepEqual(next.map((clip) => clip.muted), [false, true, false]);
+intersect([visible(1, 0.8), visible(0, 0.2)]);
+assert.deepEqual(next.map((clip) => clip.muted), [true, false, false]);
+intersect([visible(0, 1), visible(1, 0)]);
+assert.deepEqual(next.map((clip) => clip.muted), [false, true, false]);
+click(render(next[0], "left"));
+assert.equal(saved, "remember,right");
+intersect([visible(0, 0), visible(1, 1)]);
+assert.deepEqual(next.map((clip) => clip.muted), [true, true, false]);
+
+choose("hover");
+assert.equal(next[2].muted, true);
+render(first, "left");
+const left = mounted.parentElement;
+left.fire("pointerenter", "touch");
+assert.equal(first.muted, true);
+left.fire("pointerenter");
+assert.equal(first.muted, false);
+render(second, "right");
+const right = mounted.parentElement;
+right.fire("pointerenter");
+left.fire("pointerleave");
+assert.deepEqual([...previewSound.active.keys()], [second]);
+right.fire("pointerleave");
+assert.equal(second.muted, true);
+cleanups.forEach((cleanup) => cleanup());
+right.fire("pointerenter");
+assert.equal(previewSound.active.size, 0);
 
 // Every clip area offers the speaker.
 for (const anchor of ["function MatchupClip(", "function TagQuestionMedia(", "function SceneReasons(", "function PreviewTile("]) {
   const start = source.indexOf(anchor);
   const body = source.slice(start, source.indexOf("\n  }\n", start));
-  assert.match(body, /React\.createElement\(PreviewSoundButton\)/, anchor);
+  assert.match(body, anchor.includes("MatchupClip") ? /PreviewSoundButton, \{ slot \}/ : /React\.createElement\(PreviewSoundButton\)/, anchor);
 }
 console.log("PASS: preview sound");
