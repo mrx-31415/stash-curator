@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.76.0](https://github.com/mrx-31415/stash-curator/compare/v0.75.3...v0.76.0) (2026-12-22)
+
+
+### Features
+
+* remember preview audio by matchup lane and play sound on hover ([#589](https://github.com/mrx-31415/stash-curator/issues/589)) ([04acac5](https://github.com/mrx-31415/stash-curator/commit/04acac5df2ea10fa4b38b54785f2af470c90d77e))
+
 ## [0.75.3](https://github.com/mrx-31415/stash-curator/compare/v0.75.2...v0.75.3) (2026-12-20)
 
 
