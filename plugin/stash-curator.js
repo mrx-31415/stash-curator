@@ -2375,57 +2375,99 @@
   // play at once. Mute synchronously at attach (mobile requires muted
   // *before* the autoplay check) so playback starts silently, and mute again
   // on every play and volume change, because Stash's SFW switch unmutes and
-  // restarts media outside React. The one clip given sound with its speaker
-  // button is left alone. Use as the video's ref.
+  // restarts media outside React. Only selected clips may play aloud.
   function keepPreviewMuted(node) {
     if (!node) return;
-    if (previewSound.node !== node) {
+    if (!previewSound.active.has(node)) {
       node.muted = true;
       node.defaultMuted = true;
     }
     if (node.curatorKeepsMuted) return;
     node.curatorKeepsMuted = true;
     const forceMuted = () => {
-      if (previewSound.node === node) return;
+      if (previewSound.active.has(node)) return;
       node.muted = true;
       node.defaultMuted = true;
     };
     node.addEventListener("play", forceMuted);
     node.addEventListener("volumechange", forceMuted);
   }
-  // At most one preview has sound: giving it to one clip mutes the last.
+  // Matchup speakers are independent. Other previews share one speaker.
   const previewSound = {
-    node: null,
+    active: new Map(),
+    mode: "muted",
+    remembered: new Set(),
+    save() {
+      const value = this.mode === "remember" ? ["remember", ...this.remembered].join(",") : this.mode;
+      try { localStorage.setItem("curator-preview-audio", value); } catch (_) {}
+    },
     listeners: new Set(),
-    give(node) {
-      const previous = this.node;
-      this.node = node;
-      if (previous && previous !== node) { previous.muted = true; previous.defaultMuted = true; }
+    mute(node) {
+      if (!this.active.delete(node)) return;
+      node.muted = true;
+      node.defaultMuted = true;
+      this.listeners.forEach((listener) => listener());
+    },
+    give(node, slot = "preview") {
+      for (const [previous, speaker] of this.active) {
+        if (slot === "preview" || speaker === slot || this.mode === "hover") this.mute(previous);
+      }
       if (node) {
+        this.active.set(node, slot);
         node.muted = false;
-        node.play?.().catch(() => {});
+        node.play?.().catch(() => {
+          if (!this.active.has(node) || !node.paused) return;
+          this.mute(node);
+          node.play().catch(() => {});
+        });
       }
       this.listeners.forEach((listener) => listener());
     },
   };
+  try {
+    const [mode, ...slots] = (localStorage.getItem("curator-preview-audio") || "").split(",");
+    if (mode === "remember" || mode === "remember-on") {
+      previewSound.mode = "remember";
+      previewSound.remembered = new Set(mode === "remember-on" ? ["preview"] : slots.map((slot) => slot.replace(/^(left|right)-\d+$/, "$1")));
+    }
+    if (mode === "hover") previewSound.mode = "hover";
+  } catch (_) {}
   // A speaker button for the clip beside it (the first video in its parent).
   // It sits inside the clip's link, so it keeps the click to itself.
-  function PreviewSoundButton() {
+  function PreviewSoundButton({ slot = "preview" }) {
     const button = React.useRef(null);
     const [, rerender] = React.useState(0);
-    const last = React.useRef(null);
-    const video = () => button.current?.parentElement?.querySelector("video") || last.current;
-    React.useEffect(() => { last.current = video(); });
+    const video = () => button.current?.parentElement?.querySelector("video");
     React.useEffect(() => {
+      const parent = button.current.parentElement;
+      const clip = video();
+      const resume = () => {
+        if (slot === "preview" && previewSound.remembered.has(slot) && !clip.paused && !previewSound.active.size) {
+          previewSound.give(clip, slot);
+        }
+      };
+      const enter = (event) => {
+        if (previewSound.mode === "hover" && event.pointerType !== "touch") previewSound.give(clip);
+      };
+      const leave = (event) => {
+        if (previewSound.mode === "hover" && event.pointerType !== "touch") previewSound.mute(clip);
+      };
       const listener = () => rerender((value) => value + 1);
       previewSound.listeners.add(listener);
+      // Only try once per clip. Browsers may require a tap before audible playback.
+      if (clip.paused) clip.addEventListener("playing", resume, { once: true });
+      parent.addEventListener("pointerenter", enter);
+      parent.addEventListener("pointerleave", leave);
+      if (!clip.paused) resume();
       return () => {
         previewSound.listeners.delete(listener);
-        // A clip that leaves takes its sound with it.
-        if (last.current && previewSound.node === last.current) previewSound.give(null);
+        clip.removeEventListener("playing", resume);
+        parent.removeEventListener("pointerenter", enter);
+        parent.removeEventListener("pointerleave", leave);
+        previewSound.mute(clip);
       };
-    }, []);
-    const on = Boolean(previewSound.node) && previewSound.node === video();
+    }, [slot]);
+    const on = previewSound.active.has(video());
     const label = on ? "Mute preview" : "Play preview with sound";
     return React.createElement("button", {
       ref: button,
@@ -2437,7 +2479,13 @@
       onClick: (event) => {
         event.preventDefault();
         event.stopPropagation();
-        previewSound.give(on ? null : video());
+        if (previewSound.mode === "remember") {
+          if (on) previewSound.remembered.delete(slot);
+          else previewSound.remembered.add(slot);
+          previewSound.save();
+        }
+        if (on) previewSound.mute(video());
+        else previewSound.give(video(), slot);
       },
     }, React.createElement(FontAwesomeIcon, { icon: on ? faVolumeHigh : faVolumeXmark }));
   }
@@ -4124,7 +4172,9 @@
       register(node, onChange) {
         if (!observer && typeof IntersectionObserver === "function") {
           observer = new IntersectionObserver((entries) => {
-            for (const entry of entries) clips.get(entry.target)?.(entry.isIntersecting);
+            // Release the outgoing speaker before the next clip claims it.
+            for (const entry of entries) if (entry.intersectionRatio < 0.5) clips.get(entry.target)?.(false);
+            for (const entry of entries) if (entry.intersectionRatio >= 0.5) clips.get(entry.target)?.(true);
           }, { threshold: 0.5 });
         }
         clips.set(node, onChange);
@@ -4165,7 +4215,7 @@
     const marker = typeof example === "object" && example.marker_id ? example : null;
     return marker ? `/scene/${sceneId}/scene_marker/${marker.marker_id}/screenshot` : `/scene/${sceneId}/screenshot`;
   }
-  function MatchupClip({ example, onPick, disabled }) {
+  function MatchupClip({ example, onPick, disabled, slot }) {
     const sceneId = typeof example === "object" ? example.scene_id : example;
     const marker = typeof example === "object" && example.marker_id ? example : null;
     // The screenshot shows until the clip plays from where it starts (past
@@ -4183,12 +4233,17 @@
       release.current = matchupClipVisibility.register(node, (visible) => {
         if (visible) {
           node.preload = "auto";
-          node.play?.().catch(() => {});
+          if (previewSound.remembered.has(slot) && ![...previewSound.active.values()].includes(slot)) {
+            previewSound.give(node, slot);
+          } else {
+            node.play?.().catch(() => {});
+          }
         } else {
+          previewSound.mute(node);
           node.pause?.();
         }
       });
-    }, []);
+    }, [slot]);
     React.useEffect(() => () => release.current?.(), []);
     return React.createElement(
       "a",
@@ -4225,7 +4280,7 @@
         },
       }),
       marker && React.createElement("span", { className: "curator-tag-question-marker" }, "Marker"),
-      React.createElement(PreviewSoundButton)
+      React.createElement(PreviewSoundButton, { slot })
     );
   }
 
@@ -4307,7 +4362,10 @@
         React.createElement(
           "div",
           { className: `curator-matchup-examples curator-tag-clips-${clipSize}` },
-          examples.map((example) => React.createElement(MatchupClip, { key: typeof example === "object" ? `${example.scene_id}-${example.marker_id || ""}` : example, example, onPick, disabled }))
+          examples.map((example) => React.createElement(MatchupClip, {
+            key: typeof example === "object" ? `${example.scene_id}-${example.marker_id || ""}` : example,
+            slot: keyHint === "←" ? "left" : "right", example, onPick, disabled,
+          }))
         ),
         // On a phone the button carries who it is (portrait, name, rank) over
         // its clip's corner on its own side; the name above it is hidden
@@ -16853,6 +16911,21 @@
     );
   }
 
+  function PreviewAudioSetting() {
+    const [mode, setMode] = React.useState(previewSound.mode);
+    return React.createElement(SettingsField, {
+      field: { key: "previewAudio", type: "SELECT", label: "Preview audio",
+        options: [{ value: "muted", label: "Muted (default)" }, { value: "remember", label: "Remember" }, { value: "hover", label: "On hover" }],
+        description: "Remember keeps sound on or off for each matchup lane as you swipe and change rounds. On hover plays only the clip under the pointer. On touch screens, tap the speaker. Saved in this browser." },
+      value: mode, onSave(value) {
+        previewSound.mode = value;
+        previewSound.remembered.clear();
+        previewSound.give(null);
+        previewSound.save();
+        setMode(value);
+      },
+    });
+  }
   function RouletteAnimationSetting({ compact = false }) {
     const [enabled, change] = useRouletteAnimation();
     return React.createElement(SettingsField, {
@@ -17066,7 +17139,7 @@
       ),
       React.createElement(LaneGroupsSetting, { config, onConfig: setConfig }),
       React.createElement("div", { className: "curator-settings-group" },
-        React.createElement("h3", null, "Playback"), React.createElement(RouletteAnimationSetting)),
+        React.createElement("h3", null, "Playback"), React.createElement(PreviewAudioSetting), React.createElement(RouletteAnimationSetting)),
       SETTINGS_FIELD_GROUPS.map((group) => React.createElement(
         "div",
         { key: group.title, className: "curator-settings-group" },

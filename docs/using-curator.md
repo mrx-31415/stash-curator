@@ -361,9 +361,14 @@ Curate brings together Performer matchups (with its Ladder tab), Tag matchups, T
 been retired; answers you gave earlier stay in **Manage → Feedback history** but no
 longer change recommendations.
 
-Clips in matchups, Tag questions, Why these?, and the preview wall play without
-sound. Point at a clip (or look at its corner on a touch screen) and click the
-speaker to hear it; giving sound to another clip mutes the first. Clips only have
+Clips in matchups, Tag questions, Why these?, and the preview wall start muted.
+Click or tap a clip's speaker to hear it. In matchups you can listen to both
+lanes at once, one clip per lane. Elsewhere, only one clip plays aloud.
+Under **Manage → Settings → Playback → Preview audio**, choose **Remember** to
+keep your choices in this browser. Sound follows each lane as you swipe through
+a performer's clips and move to the next round. **On hover** plays only
+the clip under the pointer. On touch screens, use the speaker.
+If your browser blocks sound, click the speaker to start it. Clips only have
 sound when Stash generated its previews with audio (**Settings → System →
 Preview generation**).
 
