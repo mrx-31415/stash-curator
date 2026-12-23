@@ -3630,13 +3630,15 @@
   // a neighbour, each win shows on the ladder at once, and a performer
   // already in the right place is done in two picks. Someone not on the
   // ladder yet starts in the middle.
-  function placementRun(performer, ladder, queue = []) {
+  // `within`: the Who filter's ids (null for everyone); the rest of the ladder
+  // keeps its places but is never asked about.
+  function placementRun(performer, ladder, queue = [], within = null) {
     const order = ladder.map((rung) => rung.performer_id).filter((id) => id !== performer.id);
     const start = ladder.findIndex((rung) => rung.performer_id === performer.id);
     const names = {};
     for (const rung of ladder) names[rung.performer_id] = rung.name;
     const mode = start < 0 ? "halve" : start === 0 ? "down" : "up";
-    return { id: performer.id, name: performer.name, order, names, lo: 0, hi: order.length, picks: 0, streak: 0, skipped: [], start, mode, step: 0, queue };
+    return { id: performer.id, name: performer.name, order, names, lo: 0, hi: order.length, picks: 0, streak: 0, skipped: within ? order.filter((id) => !within.has(id)) : [], start, mode, step: 0, queue };
   }
   // The index to ask about next, or -1 when the place is found.
   function placementTarget(run) {
@@ -3763,6 +3765,8 @@
   function storedMatchupPool() {
     try { return { ...MATCHUP_POOL_ALL, ...JSON.parse(localStorage.getItem(MATCHUP_POOL_KEY) || "{}") }; } catch (_) { return MATCHUP_POOL_ALL; }
   }
+  // Whether the filter leaves anyone out, so who matches has to be looked up.
+  function matchupPoolFiltered(filter) { return filter.base !== "all" || matchupPoolNarrowed(filter); }
   function matchupPoolNarrowed(filter) { return !!(filter.gender || filter.performerTag || filter.sceneTag || filter.studio); }
   // Short words for the filter: "Favourites · tagged Blonde · in Brazzers".
   function matchupPoolLabel(filter) {
@@ -3791,11 +3795,13 @@
     }
     return within ? new Set([...known].filter((id) => within.has(id))) : known;
   }
-  // The performers a filter's tags and studio match in Stash (all must).
+  // Every performer in Stash the filter lets in, on the ladder yet or not.
   async function matchupPoolExtra(filter) {
     const sets = [];
     const performers = (criterion) => stashQuery(`query ($f: PerformerFilterType) { findPerformers(performer_filter: $f, filter: { per_page: -1 }) { performers { id } } }`, { f: criterion })
       .then((data) => new Set(data.findPerformers.performers.map((performer) => String(performer.id))));
+    if (filter.base === "favourites" || filter.base === "others") sets.push(performers({ filter_favorites: filter.base === "favourites" }));
+    if (filter.base === "rated") sets.push(performers({ rating100: { value: 0, modifier: "NOT_NULL" } }));
     if (filter.gender) sets.push(performers({ gender: { value: filter.gender, modifier: "EQUALS" } }));
     if (filter.performerTag) sets.push(performers({ tags: { value: [filter.performerTag.id], modifier: "INCLUDES", depth: 0 } }));
     if (filter.studio) sets.push(performers({ studios: { value: [filter.studio.id], modifier: "INCLUDES", depth: 0 } }));
@@ -4035,7 +4041,7 @@
       }
       return alive;
     }
-    return run.type === "crown" ? new Set([run.id, ...run.challengers]) : new Set(run.order.slice(run.lo, run.hi));
+    return run.type === "crown" ? new Set([run.id, ...run.challengers]) : new Set(run.order.slice(run.lo, run.hi).filter((id) => !run.skipped.includes(id)));
   }
   // New faces: performers on the ladder you haven't answered about yet,
   // most scenes in your library first.
@@ -6417,9 +6423,9 @@
     // The "Who" filter: every mode, and Curator's own pairs, ask only about
     // these performers. Remembered per browser.
     const [pool, setPoolState] = React.useState(() => (kind.who ? storedMatchupPool() : MATCHUP_POOL_ALL));
-    // The Stash side of the filter (tags, studio), once looked up; null
-    // while there is none, "loading" meanwhile.
-    const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolNarrowed(pool) ? "loading" : null));
+    // Everyone in Stash the filter lets in, once looked up; null while there
+    // is no filter, "loading" meanwhile.
+    const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolFiltered(pool) ? "loading" : null));
     const poolSet = React.useMemo(() => (poolExtra === "loading" ? null : matchupPool(ladder, pool.base, poolExtra)), [ladder, pool, poolExtra]);
     // Fill the ladder: its settings and the roster it works through.
     const [rankSetup, setRankSetup] = React.useState(storedRankPrefs);
@@ -6611,7 +6617,7 @@
         setRunNote(done.type === "crown"
           ? `No challenger could be matched with ${done.name} right now: they need scenes of their own.`
           : `No matchup for ${done.name} right now: they need scenes without the ${N.many} on your ladder.`);
-        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest), { queueTotal: next.queueTotal, queueIndex: next.queueIndex, queueLabel: next.queueLabel }) : null);
+        setRun(next ? Object.assign(placementRun(next.performer, ladderNow, next.rest, poolWithin()), { queueTotal: next.queueTotal, queueIndex: next.queueIndex, queueLabel: next.queueLabel }) : null);
         return;
       }
       const summary = placementSummary(done, ladderNow);
@@ -6688,11 +6694,18 @@
         for (const item of kept) { exclude.add(item.left.performer_id); exclude.add(item.right.performer_id); }
         if (matchupFocus) exclude.delete(matchupFocus); // asked for: may come up again
         const quickNow = kind.place && quickRef.current?.active();
-        const only = quickNow ? familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current) : poolRef.current;
         // A quick round past Curator's own pairs asks for none of those again.
         const dry = kind.place && quickRef.current?.active() && quickDryRef.current;
         const fillNow = kind.place && fillRef.current && !quickNow;
-        const result = dry || fillNow ? { items: [] } : await kind.get([...exclude], only ? [...only] : null, tagPairingArgs(tagModeRef.current));
+        // Who matches the filter is looked up first, and pairs asked for under
+        // a filter that changed meanwhile are asked for again.
+        let result, within;
+        do {
+          while (poolExtraRef.current === "loading") await new Promise((resolve) => setTimeout(resolve, 50));
+          within = poolExtraRef.current;
+          const only = quickNow ? familiarPerformers(ladderRef.current, targetsRef.current, within) : within;
+          result = dry || fillNow ? { items: [] } : await kind.get([...exclude], only ? [...only] : null, tagPairingArgs(tagModeRef.current));
+        } while (poolExtraRef.current !== within);
         let added = (result.items || []).filter((item) => !exclude.has(item.left.performer_id) && !exclude.has(item.right.performer_id));
         if (fillNow) {
           const queued = new Set(kept.map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
@@ -7116,7 +7129,8 @@
     // pair on screen once it has settled. `queue` places more after it.
     async function startPlacement(performer, queue = [], counts = null) {
       await settled();
-      const next = placementRun(performer, ladderRef.current, queue);
+      const next = placementRun(performer, ladderRef.current, queue, poolWithin());
+      if (next.order.length && !placementOpponents(next).length) return `Nobody else on your ladder fits ${matchupPoolLabel(poolStateRef.current)}. Widen Who to place ${performer.name}.`;
       if (!next.order.length) return `Nobody is on your ladder yet to place ${performer.name} against. Answer a few matchups first.`;
       if (counts) Object.assign(next, counts);
       else if (queue.length) Object.assign(next, { queueTotal: queue.length + 1, queueIndex: 1 });
@@ -7125,10 +7139,12 @@
     // A run has started but its first pair isn't up yet: the pair on screen
     // is from before, so it takes no answers.
     function startingRun() { return !!runRef.current && !itemsRef.current?.[indexRef.current]?.placement; }
+    // The filter's ids, or null for everyone (or while they are looked up).
+    function poolWithin() { return poolExtraRef.current === "loading" ? null : poolExtraRef.current; }
     // Wait for the pair on screen to settle (no fetch, no answer underway).
-    async function settled() {
+    async function settled(tries = 50) {
       const wait = () => new Promise((resolve) => setTimeout(resolve, 100));
-      for (let i = 0; i < 50 && (fetching.current || phaseRef.current !== "ask"); i += 1) await wait();
+      for (let i = 0; i < tries && (fetching.current || poolExtraRef.current === "loading" || phaseRef.current !== "ask"); i += 1) await wait();
     }
     // Who has met whom, so crown challengers are new to the champion.
     // Also: who won each pair last time (for a bracket), newest answer first.
@@ -7370,22 +7386,32 @@
     React.useEffect(() => {
       if (!kind.who) return undefined;
       let current = true;
+      let retry = null;
       const refetch = async (extra) => {
+        poolExtraRef.current = extra;
         poolRef.current = matchupPool(ladderRef.current, pool.base, extra);
         // The first filter is the page's own start: nothing to redo.
         if (!poolStarted.current) { poolStarted.current = true; if (itemsRef.current === null) return; }
         if (runRef.current) return;
-        await settled();
+        await settled(Infinity);
         if (current && !runRef.current) topUp("replace");
       };
-      if (!matchupPoolNarrowed(pool)) { setPoolExtra(null); refetch(null); return () => { current = false; }; }
+      if (!matchupPoolFiltered(pool)) { setPoolExtra(null); refetch(null); return () => { current = false; }; }
+      poolExtraRef.current = "loading";
       setPoolExtra("loading");
-      matchupPoolExtra(pool).then((extra) => {
+      // A failed lookup is tried again: going on without it would ask about
+      // people the filter leaves out.
+      const lookUp = () => matchupPoolExtra(pool).then((extra) => {
         if (!current) return;
         setPoolExtra(extra);
         refetch(extra);
-      }, (failure) => { if (current) { setPoolExtra(null); setError(failure.message); } });
-      return () => { current = false; };
+      }, (failure) => {
+        if (!current) return;
+        setError(failure.message);
+        retry = setTimeout(lookUp, 5000);
+      });
+      lookUp();
+      return () => { current = false; clearTimeout(retry); poolExtraRef.current = null; };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [poolKey]);
     function checkDisagreements() {
