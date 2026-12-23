@@ -156,6 +156,45 @@ cleanups.forEach((cleanup) => cleanup());
 right.fire("pointerenter");
 assert.equal(previewSound.active.size, 0);
 
+// A sideways swipe picks the lane sound follows; a page scroll doesn't.
+vm.runInContext(source.slice(source.indexOf("  function matchupSwipe("), source.indexOf("  function MatchupSide(")), context);
+const lanes = { left: context.matchupSwipe("left"), right: context.matchupSwipe("right") };
+function swipe(slot, clip, dx, dy) {
+  const at = (x, y) => ({
+    touches: [{ clientX: x, clientY: y }],
+    target: { closest: () => ({ querySelector: () => clip }) },
+    currentTarget: { querySelectorAll: () => [clip] },
+  });
+  lanes[slot].onTouchStart(at(100, 100));
+  lanes[slot].onTouchMove(at(100 + dx, 100 + dy));
+}
+const aloud = () => next.map((clip) => !clip.muted);
+intersect([visible(0, 1), visible(1, 0), visible(2, 1)]);
+swipe("left", next[0], 5, 60);
+assert.deepEqual(aloud(), [false, false, false]);
+swipe("left", next[0], -60, 5);
+assert.deepEqual(aloud(), [true, false, false]);
+intersect([visible(1, 1), visible(0, 0)]);
+assert.deepEqual(aloud(), [false, true, false], "sound follows the swipe");
+swipe("right", next[2], -60, 5);
+assert.deepEqual(aloud(), [false, false, true], "the other lane takes over");
+intersect([visible(0, 1), visible(1, 0)]);
+assert.deepEqual(aloud(), [false, false, true]);
+// A silenced lane stays silent until its speaker or the other lane is used.
+click(render(next[2], "right"));
+swipe("right", next[2], -60, 5);
+assert.deepEqual(aloud(), [false, false, false]);
+click(render(next[2], "right"));
+assert.deepEqual(aloud(), [false, false, true]);
+click(render(next[0], "left"));
+assert.deepEqual(aloud(), [true, false, false], "one speaker at a time");
+// The other modes ignore swipes.
+for (const mode of ["muted", "remember"]) {
+  choose(mode);
+  swipe("left", next[0], -60, 5);
+  assert.deepEqual(aloud(), [false, false, false]);
+}
+
 // Every clip area offers the speaker.
 for (const anchor of ["function MatchupClip(", "function TagQuestionMedia(", "function SceneReasons(", "function PreviewTile("]) {
   const start = source.indexOf(anchor);
