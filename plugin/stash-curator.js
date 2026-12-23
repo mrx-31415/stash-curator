@@ -4097,6 +4097,16 @@
     const both = new Set(ids.map(String));
     return roster.map((entry) => (both.has(entry.id) ? { ...entry, answers: (Number(entry.answers) || 0) + 1, last_answered_ms: at } : entry));
   }
+  // The roster with the answers and results of a ladder the server just sent
+  // (it holds everyone answered about): after a pick, an undo or a removal.
+  function rosterWithLadder(roster, ladder) {
+    if (!ladder) return roster;
+    const rungs = new Map(ladder.map((rung) => [String(rung.performer_id), rung]));
+    return roster.map((entry) => {
+      const rung = rungs.get(entry.id);
+      return { ...entry, answers: Number(rung?.answers) || 0, results: rung?.results || "" };
+    });
+  }
   // Everyone's estimated spot, best first: who is on your ladder keeps their
   // place, the rest go in by what Curator has learned (then most scenes).
   function estimatedOrder(ladder, entries) {
@@ -4347,13 +4357,19 @@
   // Fill the ladder: how close a performer is to ranked, one pip per
   // matchup; the pip an answer fills pops, and the last one says so.
   const RANK_PIPS_MAX = 10;
-  function RankPips({ have, need }) {
+  // With `results` the pips are the latest results, oldest first, with empty
+  // ones for the matchups still to go.
+  const RANK_PIP_RESULTS = { W: ["is-won", "won"], L: ["is-lost", "lost"], T: ["is-tied", "about the same"] };
+  function RankPips({ have, need, results = "" }) {
     const before = React.useRef(have);
     const fresh = have > before.current ? have : 0;
     React.useEffect(() => { before.current = have; }, [have]);
     const done = have >= need;
-    return React.createElement("span", { className: `curator-rank-pips${done ? " is-done" : ""}${done && fresh ? " is-just-done" : ""}`, title: done ? `Ranked: ${have} matchups` : `${have} of ${need} matchups to be ranked` },
-      need > RANK_PIPS_MAX
+    return React.createElement("span", { className: `curator-rank-pips${done ? " is-done" : ""}${done && fresh ? " is-just-done" : ""}`, title: `${done ? `Ranked: ${have} matchups` : `${have} of ${need} matchups to be ranked`}${results ? `. ${have > results.length ? `Latest ${results.length}` : "Results"}, oldest first: ${[...results].map((result) => RANK_PIP_RESULTS[result][1]).join(", ")}` : ""}` },
+      results ? [
+        ...[...results].map((result, i) => React.createElement("i", { key: i, className: `${RANK_PIP_RESULTS[result][0]}${fresh && i === results.length - 1 ? " is-fresh" : ""}` })),
+        ...Array.from({ length: Math.max(0, Math.min(need, RANK_PIPS_MAX) - results.length) }, (_, i) => React.createElement("i", { key: `to-go-${i}` })),
+      ] : need > RANK_PIPS_MAX
         // Too many to count as dots on a card: a short bar fills instead.
         ? React.createElement("b", { className: `curator-rank-pips-bar${fresh ? " is-fresh" : ""}`, "aria-hidden": "true" },
           React.createElement("span", { style: { width: `${Math.min(100, (have / need) * 100)}%` } }))
@@ -5958,7 +5974,7 @@
           React.createElement("span", { className: "curator-ladder-list-name" },
             React.createElement("a", { href: `/performers/${rung.performer_id}` }, rung.name),
             React.createElement("small", null,
-              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked, results: rung.results }),
               React.createElement(LadderRecordButton, { rung, open: openRecord === rung.performer_id, onToggle: () => setOpenRecord((current) => (current === rung.performer_id ? null : rung.performer_id)) }),
               ` · ${Number(rung.library_scenes) || 0} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
@@ -6163,7 +6179,7 @@
           React.createElement("span", { className: "curator-ladder-list-name" },
             React.createElement("strong", null, rung.name),
             React.createElement("small", null,
-              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked }),
+              React.createElement(RankPips, { have: Number(rung.answers) || 0, need: ranked, results: rung.results }),
               React.createElement(LadderRecordButton, { rung, open: openRecord === rung.performer_id, onToggle: () => setOpenRecord((current) => (current === rung.performer_id ? null : rung.performer_id)) }),
               ` · ${(Number(rung.library_scenes) || 0).toLocaleString()} scenes`)),
           React.createElement("span", { className: "curator-ladder-list-marks" },
@@ -6609,7 +6625,7 @@
       }
       let checkedText = done.queueTotal ? `${done.queueIndex} of ${done.queueTotal} checked` : "";
       if (done.queueLabel === "Ranking" && rosterRef.current) {
-        const after = rosterAfterRun(rosterRef.current, done.id, done.picks);
+        const after = rosterWithLadder(rosterAfterRun(rosterRef.current, done.id, done.picks), ladderNow);
         setRoster(after);
         rosterRef.current = after;
         const progress = rankProgress(after.filter((entry) => rosterInPool(entry, pool.base, poolExtraRef.current)), matchupRankedAnswers());
@@ -6944,8 +6960,8 @@
       clearSlateCache();
       forgetMatchupAnswers();
       quickRef.current.answer({ decisive: choice !== "tie" });
-      if (fillRef.current && rosterRef.current) {
-        const after = rosterAfterAnswer(rosterRef.current, [item.left.performer_id, item.right.performer_id]);
+      if (rosterRef.current) {
+        const after = rosterWithLadder(rosterAfterAnswer(rosterRef.current, [item.left.performer_id, item.right.performer_id]), result.ladder);
         rosterRef.current = after;
         setRoster(after);
       }
@@ -7464,6 +7480,12 @@
       sendHome(item, shownLadder, () => advance(item));
     }
 
+    // An answer taken back also comes off the cards while filling.
+    function syncRoster(ladderNow) {
+      if (!rosterRef.current) return;
+      rosterRef.current = rosterWithLadder(rosterRef.current, ladderNow);
+      setRoster(rosterRef.current);
+    }
     async function undo() {
       if (!history.length || phase !== "ask") return;
       let result;
@@ -7492,6 +7514,7 @@
       unapplied.current = Math.max(0, unapplied.current - 1);
       setAnswersKey((key) => key + 1);
       if (result.ladder) setLadder(result.ladder);
+      syncRoster(result.ladder);
       if (result.confidence) setConfidence(result.confidence);
       if (previous.placement && runHistory.current.length) {
         setCelebration(null);
@@ -7507,6 +7530,7 @@
     function removedFromList(result) {
       forgetMatchupAnswers();
       if (result && result.ladder) setLadder(result.ladder);
+      syncRoster(result?.ladder);
       if (result && result.confidence) setConfidence(result.confidence);
       unapplied.current += 1;
     }
@@ -7901,7 +7925,7 @@
     const rankPipsFor = (id) => {
       if (activeMode !== "rank" || setup || !roster) return null;
       const entry = roster.find((item) => item.id === String(id));
-      return entry ? { have: Number(entry.answers) || 0, need: ranked } : null;
+      return entry ? { have: Number(entry.answers) || 0, need: ranked, results: entry.results } : null;
     };
     const rankLabel = (side) => {
       const id = pair[side].performer_id;

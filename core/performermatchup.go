@@ -134,9 +134,36 @@ FROM performer_matchup ORDER BY matchup_id`)
 	return answers, rows.Err()
 }
 
-// matchupAnswerCounts is how many answers each performer took part in.
+// matchupRecentResults is how many of their latest results a rung carries:
+// the most dots a ladder row draws (RANK_PIPS_MAX in the plugin).
+const matchupRecentResults = 10
+
 // matchupRecord: a performer's (or studio's) results over every answer.
 type matchupRecord struct{ wins, losses, ties int64 }
+
+// matchupResults spells each id's latest results, oldest first: W won, L lost,
+// T about the same. The answers come in the order they were given.
+func matchupResults(answers []matchupAnswer) map[string]string {
+	out := map[string]string{}
+	add := func(id, result string) {
+		results := out[id] + result
+		out[id] = results[max(0, len(results)-matchupRecentResults):]
+	}
+	for _, a := range answers {
+		switch {
+		case a.leftScore > 0.5:
+			add(a.left, "W")
+			add(a.right, "L")
+		case a.leftScore < 0.5:
+			add(a.left, "L")
+			add(a.right, "W")
+		default:
+			add(a.left, "T")
+			add(a.right, "T")
+		}
+	}
+	return out
+}
 
 // matchupRecords counts wins, losses and ties ("about the same") per id;
 // every answer counts, a pair asked again included.
@@ -160,6 +187,7 @@ func matchupRecords(answers []matchupAnswer) map[string]matchupRecord {
 	return out
 }
 
+// matchupAnswerCounts is how many answers each performer took part in.
 func matchupAnswerCounts(answers []matchupAnswer) map[string]float64 {
 	counts := map[string]float64{}
 	for _, a := range answers {
@@ -1165,6 +1193,7 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 	}
 	gaps := ladderStashGaps(order, marks)
 	record := matchupRecords(answers)
+	results := matchupResults(answers)
 	out := jvArr()
 	for _, r := range rungs {
 		rec := record[r.id]
@@ -1176,6 +1205,7 @@ func matchupLadder(answers []matchupAnswer, affinities jVal, names map[string]st
 			jvKey("wins", jvInt(rec.wins)),
 			jvKey("losses", jvInt(rec.losses)),
 			jvKey("ties", jvInt(rec.ties)),
+			jvKey("results", jvStr(results[r.id])),
 			jvKey("library_scenes", jvInt(library[r.id])),
 		)
 		if mark, ok := marks[r.id]; ok {

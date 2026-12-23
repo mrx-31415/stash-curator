@@ -456,7 +456,8 @@ cards, showing who it would ask about, with a **Start** button:
   learned taste puts them), and about one pick in five matches one against
   someone 10 to 40 places above or below; every pick counts for both, so it
   covers the library in about half the picks. Pairs keeps one performer until
-  they're ranked, so their dots fill (**🎯 One at a time**); **🔀 Mix it up**
+  they're ranked, so their dots fill, green for a win, red for a loss and yellow for
+  about the same (**🎯 One at a time**); **🔀 Mix it up**
   puts two new faces up every pick instead, still the least answered first.
   **Climb each** gives one performer
   at a time a Climb run against their neighbours, 25 at a time, and the end card
@@ -514,7 +515,9 @@ sort it (also by win rate); **Climb** goes back to the matchups and starts a cli
 for that performer. Each row shows the performer's record, wins–losses(–about the
 same) and the share won, and 🏆 for tournaments won; tap the record for the
 head-to-head: how they did against each opponent, most met first, and the
-tournament finals they reached. Studios have the same.
+tournament finals they reached. The dots before it are their latest 10 results,
+oldest first: green won, red lost, yellow about the same, and empty for matchups
+still to go before they are ranked. Studios have the same.
 A run you left half way waits on the Matchups tab. Keys: **/** searches, **W**
 opens Write, **Esc** or **M** goes back.
 

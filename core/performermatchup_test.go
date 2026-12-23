@@ -218,6 +218,22 @@ func TestLadderUsesTheNewestAnswerForAPair(t *testing.T) {
 	}
 }
 
+func TestLadderCarriesTheLatestResultsInOrder(t *testing.T) {
+	answers := []matchupAnswer{{"a", "b", 0}, {"b", "a", 0.5}, {"a", "c", 1}}
+	for i := 0; i < matchupRecentResults; i++ {
+		answers = append(answers, matchupAnswer{"d", "c", 1})
+	}
+	got := map[string]string{}
+	for _, rung := range matchupLadder(answers, jvObj(), map[string]string{}, nil, map[string]int64{}, []string{"new"}, 5).arr {
+		got[rung.get("performer_id").asString()] = rung.get("results").asString()
+	}
+	// c's first loss has dropped off the front.
+	want := map[string]string{"a": "LTW", "b": "WT", "c": "LLLLLLLLLL", "d": "WWWWWWWWWW", "new": ""}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("results: %v, want %v", got, want)
+	}
+}
+
 func TestPlacedPerformersAreNoLongerFlagged(t *testing.T) {
 	rated := func(r int64) stashMark { return stashMark{rating100: r, hasRating: true} }
 	marks := map[string]stashMark{"low": rated(10), "a": rated(100), "b": rated(90), "c": rated(80), "d": rated(70), "e": rated(60)}

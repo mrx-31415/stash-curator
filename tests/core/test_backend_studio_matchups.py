@@ -266,6 +266,7 @@ def test_records_tournaments_and_head_to_head(binary: Path, stub_stash: str, sid
     rungs = {r["studio_id"]: r for r in ladder}
     assert rungs[a]["titles"] == 1 and "titles" not in rungs[b]
     assert (rungs[b]["wins"], rungs[b]["losses"], rungs[b]["ties"]) == (1, 1, 1)
+    assert (rungs[a]["results"], rungs[b]["results"]) == ("WTL", "LTW")
     runner_up = _run(
         binary, payload("get_matchup_record", sidecar, stub_stash, kind="studio", id=b)
     )["output"]

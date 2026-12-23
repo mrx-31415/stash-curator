@@ -179,6 +179,11 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, null, new Set(["n2"])).id, "c");
   same(fillPairPlan(entries, order, 3, new Set(), new Set(), near, null, new Set(entries.map((e) => e.id))).id, "n2");
   same(rosterAfterAnswer(entries, ["n1", "a"], 5).filter((e) => e.last_answered_ms === 5).map((e) => [e.id, e.answers]), [["a", 7], ["n1", 1]]);
+  // The server's ladder sets answers and results; who left it has none.
+  const { rosterWithLadder } = context;
+  same(rosterWithLadder([{ id: "a", answers: 7, results: "W" }, { id: "b", answers: 1, results: "L", name: "B" }], [{ performer_id: "a", answers: 6, results: "WLT" }]),
+    [{ id: "a", answers: 6, results: "WLT" }, { id: "b", answers: 0, results: "", name: "B" }]);
+  assert.equal(rosterWithLadder(entries, null), entries);
 }
 
 // Placement runs climb from where the performer is.
