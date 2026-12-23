@@ -325,6 +325,21 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same(newFaces(rungs, matchupPool(rungs, "others")).map((rung) => rung.performer_id), ["c10"]);
 }
 
+// A climb asks only about who the filter lets in; places stay the ladder's own.
+{
+  const { placementRun, placementOpponents, placementAfter, runOpenIds } = context;
+  const rungs = ["w0", "m1", "w2", "m3", "w4"].map((id) => ({ performer_id: id, name: id }));
+  const women = new Set(["w0", "w2", "w4"]);
+  let run = placementRun({ id: "w4", name: "w4" }, rungs, [], women);
+  assert.equal(run.start, 4);
+  same(placementOpponents(run), ["w2", "w0"]);
+  same([...runOpenIds(run)], ["w0", "w2"]);
+  run = placementAfter(run, "w2", "won");
+  same(placementOpponents(run), ["w0"]);
+  same(placementOpponents(placementRun({ id: "w4", name: "w4" }, rungs, [], new Set(["w4"]))), []);
+  same(placementRun({ id: "w4", name: "w4" }, rungs).skipped, []);
+}
+
 // The Who filter: a base plus Stash-side ids (tags, studio), all must match.
 {
   const { matchupPool, matchupPoolLabel, crownRun } = context;
@@ -445,6 +460,14 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   same([...await matchupPoolExtra({ base: "all", gender: "FEMALE", performerTag: null, sceneTag: null, studio: null })], ["w1", "w2", "w3"]);
   same(asked[0], { gender: { value: "FEMALE", modifier: "EQUALS" } });
   same([...await matchupPoolExtra({ base: "all", gender: "FEMALE", performerTag: { id: "7", name: "Blonde" }, sceneTag: null, studio: null })], ["w2"]);
+  // Favourites and rated are looked up too, so people not on the ladder count.
+  const { matchupPoolFiltered } = context;
+  assert.equal(matchupPoolFiltered({ base: "favourites" }), true);
+  assert.equal(matchupPoolFiltered({ base: "all", gender: "FEMALE" }), true);
+  assert.equal(matchupPoolFiltered({ base: "all", gender: null }), false);
+  asked.length = 0;
+  for (const base of ["favourites", "others", "rated"]) await matchupPoolExtra({ base });
+  same(asked, [{ filter_favorites: true }, { filter_favorites: false }, { rating100: { value: 0, modifier: "NOT_NULL" } }]);
 })().catch((failure) => { console.error(failure); process.exit(1); });
 
 // Settings → Sync ladder to Stash ratings: off writes nothing;
