@@ -10248,7 +10248,8 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-ladder-page-head small { color: var(--curator-text-muted); }
 .curator-ladder-page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .curator-ladder-page-tools > input { width: 16rem; max-width: 100%; }
-.curator-ladder-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* The list is its own size container: the narrow rules below ask for one. */
+.curator-ladder-list { container-type: inline-size; display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .curator-ladder-list > li {
   display: grid;
   grid-template-columns: 3.2rem 2.6rem minmax(0, 1fr) auto auto;
@@ -10267,6 +10268,7 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-ladder-list-name { display: grid; min-width: 0; }
 .curator-ladder-list-name a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: var(--curator-text); }
 .curator-ladder-list-name small { color: var(--curator-text-muted); }
+.curator-ladder-list-name .curator-rank-pips { flex-wrap: wrap; }
 .curator-ladder-list-marks { display: flex; gap: 0.5rem; font-size: 0.85rem; color: var(--curator-text-muted); white-space: nowrap; }
 .curator-ladder-list-marks .is-curator { color: #48aff0; }
 .curator-rating-plan { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-width: 32rem; font-size: 0.88rem; }
@@ -10274,9 +10276,17 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
 .curator-rating-plan li small { color: var(--curator-text-muted); font-variant-numeric: tabular-nums; }
 .curator-rating-plan li.is-more { color: var(--curator-text-muted); }
 @container (max-width: 760px) {
-  .curator-ladder-list > li { grid-template-columns: 2.4rem 2.2rem minmax(0, 1fr) auto; }
-  .curator-ladder-list.has-takes > li { grid-template-columns: 2.4rem 2.2rem minmax(0, 1fr) auto auto; }
-  .curator-ladder-list-marks { display: none; }
+  /* Marks go under the name and the buttons stack, so ten result pips fit. */
+  .curator-ladder-list > li,
+  .curator-ladder-list.has-takes > li { grid-template-columns: 2.4rem 2.2rem minmax(0, 1fr) auto; gap: 0.2rem 0.5rem; }
+  .curator-ladder-list .curator-ladder-portrait { width: 2.2rem; height: 2.2rem; }
+  .curator-ladder-list-rank, .curator-ladder-list > li > .curator-ladder-portrait { grid-row: 1 / 3; }
+  .curator-ladder-list-name { grid-area: 1 / 3; }
+  .curator-ladder-list-marks { grid-area: 2 / 3; flex-wrap: wrap; }
+  .curator-ladder-list > li > .btn, .curator-tag-ladder-actions { grid-column: 4; grid-row: 1 / 3; }
+  .curator-ladder-list.has-takes > li > .btn { grid-row: 1; }
+  .curator-ladder-list.has-takes > li > .btn ~ .btn { grid-row: 2; }
+  .curator-tag-ladder-actions { display: grid; }
 }
 .curator-placement-done > .curator-bracket { margin-top: 1rem; }
 

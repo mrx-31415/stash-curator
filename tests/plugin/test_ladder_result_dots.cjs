@@ -38,3 +38,10 @@ assert.equal(draw({ have: 2, need: 20 }).children[0].type, "b");
 assert.match(source, /need: ranked, results: entry\.results/);
 assert.equal(source.split("need: ranked, results: rung.results").length - 1, 2);
 console.log("PASS: ladder result dots");
+
+// Phones: the narrow ladder rows are container rules, which only apply when
+// the list is a size container itself, and must keep the rating marks.
+const css = fs.readFileSync(path.join(__dirname, "../../plugin/stash-curator.css"), "utf8");
+assert.match(css, /\.curator-ladder-list \{[^}]*container-type: inline-size/);
+assert.match(css, /\.curator-ladder-list-name \.curator-rank-pips \{[^}]*flex-wrap: wrap/);
+assert.doesNotMatch(css, /\.curator-ladder-list-marks \{[^}]*display: none/);
