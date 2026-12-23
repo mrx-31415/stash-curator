@@ -368,8 +368,9 @@ Under **Manage → Settings → Playback → Preview audio**, choose **Remember*
 keep your choices in this browser. Sound follows each lane as you swipe through
 a performer's clips and move to the next round. **Follow pointer or
 swipe** plays only the clip under the pointer. On touch screens, swipe sideways
-through a matchup lane to hear it and mute the other lane; sound stays with that
-lane as you keep swiping and move to the next round. Tap its speaker to silence it.
+through a matchup lane to hear it; sound stays with that lane as you keep swiping
+and move to the next round. Tap its speaker to silence it. In every mode, turn on
+**One matchup lane at a time** to have one lane's sound mute the other.
 If your browser blocks sound, click the speaker to start it. Clips only have
 sound when Stash generated its previews with audio (**Settings → System →
 Preview generation**).

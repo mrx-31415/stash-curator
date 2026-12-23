@@ -14,7 +14,11 @@ const React = {
   useEffect: (effect) => { effects.push(effect); },
 };
 let saved;
-const localStorage = { getItem: () => saved, setItem: (_, value) => { saved = value; } };
+let savedOneLane;
+const localStorage = {
+  getItem: (key) => (key === "curator-preview-audio" ? saved : savedOneLane),
+  setItem(key, value) { if (key === "curator-preview-audio") saved = value; else savedOneLane = value; },
+};
 const context = { React, localStorage, FontAwesomeIcon: "icon", faVolumeHigh: "on", faVolumeXmark: "off", Boolean, Set };
 vm.createContext(context);
 vm.runInContext(source.slice(source.indexOf("  function keepPreviewMuted("), source.indexOf("  // Example clip size")), context);
@@ -83,6 +87,7 @@ assert.equal(first.muted, true);
 context.SettingsField = "field";
 vm.runInContext(source.slice(source.indexOf("  function PreviewAudioSetting("), source.indexOf("  function RouletteAnimationSetting(")), context);
 const choose = context.PreviewAudioSetting().props.onSave;
+const oneLane = context.PreviewLanesSetting().props.onSave;
 choose("remember");
 click(render(first));
 assert.equal(saved, "remember,preview");
@@ -169,6 +174,8 @@ function swipe(slot, clip, dx, dy) {
   lanes[slot].onTouchMove(at(100 + dx, 100 + dy));
 }
 const aloud = () => next.map((clip) => !clip.muted);
+oneLane(true);
+assert.equal(savedOneLane, "true");
 intersect([visible(0, 1), visible(1, 0), visible(2, 1)]);
 swipe("left", next[0], 5, 60);
 assert.deepEqual(aloud(), [false, false, false]);
@@ -188,6 +195,39 @@ click(render(next[2], "right"));
 assert.deepEqual(aloud(), [false, false, true]);
 click(render(next[0], "left"));
 assert.deepEqual(aloud(), [true, false, false], "one speaker at a time");
+// With independent lanes, swiping one leaves the other playing.
+oneLane(false);
+assert.deepEqual(aloud(), [false, false, false]);
+swipe("left", next[0], -60, 5);
+swipe("right", next[2], -60, 5);
+assert.deepEqual(aloud(), [true, false, true]);
+click(render(next[0], "left"));
+swipe("left", next[0], -60, 5);
+swipe("right", next[2], -60, 5);
+assert.deepEqual(aloud(), [false, false, true], "a silenced lane stays silent on its own");
+
+// The setting covers the speakers in the other modes too.
+choose("muted");
+click(render(next[0], "left"));
+click(render(next[2], "right"));
+assert.deepEqual(aloud(), [true, false, true]);
+oneLane(true);
+click(render(next[0], "left"));
+click(render(next[2], "right"));
+assert.deepEqual(aloud(), [false, false, true]);
+oneLane(false);
+choose("remember");
+click(render(next[0], "left"));
+click(render(next[2], "right"));
+assert.equal(saved, "remember,left,right");
+oneLane(true);
+assert.equal(saved, "remember", "neither lane is favoured");
+click(render(next[0], "left"));
+click(render(next[2], "right"));
+assert.equal(saved, "remember,right");
+assert.deepEqual(aloud(), [false, false, true]);
+oneLane(false);
+
 // The other modes ignore swipes.
 for (const mode of ["muted", "remember"]) {
   choose(mode);
