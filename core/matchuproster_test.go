@@ -46,7 +46,7 @@ func TestMatchupRosterCoversTheLibraryLeastAnsweredFirst(t *testing.T) {
 	if got, want := order, []string{"d", "c", "b", "a"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] || got[3] != want[3] {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
-	if a := roster[3]; a.answers != 3 || a.lastMs != 300 || !a.favorite || a.library != 3 {
+	if a := roster[3]; a.answers != 3 || a.results != "WTL" || a.lastMs != 300 || !a.favorite || a.library != 3 {
 		t.Fatalf("a = %+v", a)
 	}
 	all, err := performerRoster(db, 1)

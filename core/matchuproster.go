@@ -18,6 +18,7 @@ type matchupRosterEntry struct {
 	id, name  string
 	library   int64
 	answers   int64
+	results   string // latest results, oldest first (matchupResults)
 	lastMs    int64
 	favorite  bool
 	value     float64 // learned liking (performers)
@@ -56,6 +57,11 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	answers, err := readMatchupAnswers(db)
+	if err != nil {
+		return nil, err
+	}
+	results := matchupResults(answers)
 	marks, err := performerStashMarks(db)
 	if err != nil {
 		return nil, err
@@ -87,7 +93,7 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 			continue
 		}
 		mark := marks[id]
-		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], lastMs: last[id],
+		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], results: results[id], lastMs: last[id],
 			favorite: mark.favorite, value: values[id], place: -1, rating: mark.rating100, hasRating: mark.hasRating})
 	}
 	if err := rows.Err(); err != nil {
@@ -126,6 +132,11 @@ func studioRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	answers, err := readStudioMatchupAnswers(db)
+	if err != nil {
+		return nil, err
+	}
+	results := matchupResults(answers)
 	rows, err := db.Query(`SELECT studio_id, coalesce(name, ''), favorite, rating100 FROM source_studio`)
 	if err != nil {
 		return nil, err
@@ -142,7 +153,7 @@ func studioRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 		if library[id] < minScenes {
 			continue
 		}
-		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], lastMs: last[id],
+		out = append(out, matchupRosterEntry{id: id, name: name, library: library[id], answers: counts[id], results: results[id], lastMs: last[id],
 			favorite: favorite != 0, place: -1, rating: rating.Int64, hasRating: rating.Valid})
 	}
 	return out, rows.Err()
@@ -200,6 +211,7 @@ func opGetMatchupRoster(pluginDir string, payload jVal) (jVal, error) {
 					jvKey("name", jvStr(e.name)),
 					jvKey("library_scenes", jvInt(e.library)),
 					jvKey("answers", jvInt(e.answers)),
+					jvKey("results", jvStr(e.results)),
 					jvKey("last_answered_ms", jvInt(e.lastMs)),
 					jvKey("favorite", jvBool(e.favorite)),
 					jvKey("value", jvFloat(e.value)),
