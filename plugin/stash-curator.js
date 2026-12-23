@@ -16991,8 +16991,8 @@
   function PreviewLanesSetting() {
     const [oneLane, setOneLane] = React.useState(previewSound.oneLane);
     return React.createElement(SettingsField, {
-      field: { key: "previewAudioOneLane", type: "BOOLEAN", label: "One matchup lane at a time",
-        description: "On: giving one matchup lane sound mutes the other. Off: each lane has its own sound, so both can play. Saved in this browser." },
+      field: { key: "previewAudioOneLane", type: "BOOLEAN", label: "Play audio from one matchup lane at a time",
+        description: "On: turning on audio in one lane mutes the other. Off: each lane has its own audio, so both can play. Saved in this browser." },
       value: oneLane, onSave(value) {
         previewSound.oneLane = value;
         // With both lanes remembered there is no telling which to keep.
