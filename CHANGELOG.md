@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.78.0](https://github.com/mrx-31415/stash-curator/compare/v0.77.0...v0.78.0) (2026-12-23)
+
+
+### Features
+
+* color the ladder's dots by matchup result ([#593](https://github.com/mrx-31415/stash-curator/issues/593)) ([9f457da](https://github.com/mrx-31415/stash-curator/commit/9f457dad9ace644ad7c5869e4f4e4d8c602dd6c8))
+
+
+### Bug Fixes
+
+* keep ladder rows in bounds on phones ([#595](https://github.com/mrx-31415/stash-curator/issues/595)) ([48b98c2](https://github.com/mrx-31415/stash-curator/commit/48b98c21b6974e11a9eebf2d9b19ef67d1c5c6a1))
+
 ## [0.77.0](https://github.com/mrx-31415/stash-curator/compare/v0.76.0...v0.77.0) (2026-12-23)
 
 
