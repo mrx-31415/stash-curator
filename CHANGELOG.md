@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.78.1](https://github.com/mrx-31415/stash-curator/compare/v0.78.0...v0.78.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* keep performer matchups within the Who filter ([#596](https://github.com/mrx-31415/stash-curator/issues/596)) ([42c4e45](https://github.com/mrx-31415/stash-curator/commit/42c4e459f9fe478f677ca835d96c8e2d4350adf5))
+
 ## [0.78.0](https://github.com/mrx-31415/stash-curator/compare/v0.77.0...v0.78.0) (2026-12-23)
 
 
