@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.77.0](https://github.com/mrx-31415/stash-curator/compare/v0.76.0...v0.77.0) (2026-12-23)
+
+
+### Features
+
+* let preview sound follow the matchup lane you swipe ([#591](https://github.com/mrx-31415/stash-curator/issues/591)) ([6217c3a](https://github.com/mrx-31415/stash-curator/commit/6217c3a28bbe1f604fbef01e306ce71ce8d9fa43))
+
 ## [0.76.0](https://github.com/mrx-31415/stash-curator/compare/v0.75.3...v0.76.0) (2026-12-22)
 
 
