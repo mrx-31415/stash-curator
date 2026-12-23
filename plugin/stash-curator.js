@@ -2397,6 +2397,29 @@
     active: new Map(),
     mode: "muted",
     remembered: new Set(),
+    // Whether giving one matchup lane sound mutes the other.
+    oneLane: false,
+    // In hover mode a sideways swipe (or a tapped speaker) adds a lane that
+    // sound follows. A lane silenced with its speaker ignores further swipes.
+    lanes: new Set(),
+    silenced: new Set(),
+    follows(slot) {
+      return this.remembered.has(slot) || (this.mode === "hover" && this.lanes.has(slot));
+    },
+    follow(slot) {
+      if (this.oneLane) { this.lanes.clear(); this.silenced.clear(); }
+      this.silenced.delete(slot);
+      this.lanes.add(slot);
+    },
+    remember(slot) {
+      if (this.oneLane && slot !== "preview") { this.remembered.delete("left"); this.remembered.delete("right"); }
+      this.remembered.add(slot);
+    },
+    swipe(slot, clip) {
+      if (this.mode !== "hover" || this.silenced.has(slot)) return;
+      this.follow(slot);
+      if (clip && ![...this.active.values()].includes(slot)) this.give(clip, slot);
+    },
     save() {
       const value = this.mode === "remember" ? ["remember", ...this.remembered].join(",") : this.mode;
       try { localStorage.setItem("curator-preview-audio", value); } catch (_) {}
@@ -2410,7 +2433,7 @@
     },
     give(node, slot = "preview") {
       for (const [previous, speaker] of this.active) {
-        if (slot === "preview" || speaker === slot || this.mode === "hover") this.mute(previous);
+        if (this.oneLane || slot === "preview" || speaker === "preview" || speaker === slot) this.mute(previous);
       }
       if (node) {
         this.active.set(node, slot);
@@ -2425,6 +2448,7 @@
     },
   };
   try {
+    previewSound.oneLane = localStorage.getItem("curator-preview-audio-one-lane") === "true";
     const [mode, ...slots] = (localStorage.getItem("curator-preview-audio") || "").split(",");
     if (mode === "remember" || mode === "remember-on") {
       previewSound.mode = "remember";
@@ -2447,10 +2471,14 @@
         }
       };
       const enter = (event) => {
-        if (previewSound.mode === "hover" && event.pointerType !== "touch") previewSound.give(clip);
+        if (previewSound.mode !== "hover" || event.pointerType === "touch") return;
+        previewSound.lanes.clear();
+        previewSound.give(clip);
       };
       const leave = (event) => {
-        if (previewSound.mode === "hover" && event.pointerType !== "touch") previewSound.mute(clip);
+        if (previewSound.mode !== "hover" || event.pointerType === "touch") return;
+        previewSound.lanes.clear();
+        previewSound.mute(clip);
       };
       const listener = () => rerender((value) => value + 1);
       previewSound.listeners.add(listener);
@@ -2481,8 +2509,17 @@
         event.stopPropagation();
         if (previewSound.mode === "remember") {
           if (on) previewSound.remembered.delete(slot);
-          else previewSound.remembered.add(slot);
+          else previewSound.remember(slot);
           previewSound.save();
+        } else if (previewSound.mode === "hover") {
+          if (on) {
+            previewSound.lanes.delete(slot);
+            previewSound.silenced.add(slot);
+          } else {
+            previewSound.follow(slot);
+            // A mouse click must not keep sound going once the pointer leaves.
+            if (event.nativeEvent?.pointerType === "mouse") previewSound.lanes.clear();
+          }
         }
         if (on) previewSound.mute(video());
         else previewSound.give(video(), slot);
@@ -4233,7 +4270,7 @@
       release.current = matchupClipVisibility.register(node, (visible) => {
         if (visible) {
           node.preload = "auto";
-          if (previewSound.remembered.has(slot) && ![...previewSound.active.values()].includes(slot)) {
+          if (previewSound.follows(slot) && ![...previewSound.active.values()].includes(slot)) {
             previewSound.give(node, slot);
           } else {
             node.play?.().catch(() => {});
@@ -4323,12 +4360,35 @@
         : Array.from({ length: need }, (_, i) => React.createElement("i", { key: i, className: `${i < have ? "is-on" : ""}${fresh && i === Math.min(have, need) - 1 ? " is-fresh" : ""}` })),
       React.createElement("small", null, done ? (fresh && have === need ? "Ranked!" : "ranked") : `${have}/${need}`));
   }
+  // Tells a sideways swipe over a lane's clips from a page scroll, once per
+  // touch. Touch events, because pointer events stop when scrolling starts.
+  function matchupSwipe(slot) {
+    let start = null;
+    return {
+      onTouchStart(event) {
+        const touch = event.touches[0];
+        start = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
+      },
+      onTouchMove(event) {
+        if (!start) return;
+        const x = Math.abs(event.touches[0].clientX - start.x), y = Math.abs(event.touches[0].clientY - start.y);
+        if (Math.max(x, y) < 10) return;
+        start = null;
+        if (x <= y) return;
+        const touched = event.target.closest?.(".curator-tag-question-example")?.querySelector("video");
+        const playing = [...event.currentTarget.querySelectorAll("video")].filter((clip) => !clip.paused);
+        previewSound.swipe(slot, playing.includes(touched) ? touched : playing[0]);
+      },
+    };
+  }
   function MatchupSide({ heat = 0, steady = false, side, other, costar, state, chip, portraitRef, showPortrait, rankText, rankTone, lineText, lineAction, clipSize, keyHint, disabled, onPick, onIgnore, pips = null }) {
     const kind = React.useContext(MatchupKindContext);
     const examples = side.examples || [];
+    const slot = keyHint === "←" ? "left" : "right";
+    const swipe = React.useMemo(() => matchupSwipe(slot), [slot]);
     return React.createElement(
       "div",
-      { className: `curator-matchup-slot is-${keyHint === "←" ? "left" : "right"}${heat ? ` is-heat-${heat}` : ""}${steady ? " is-steady" : ""}` },
+      { className: `curator-matchup-slot is-${slot}${heat ? ` is-heat-${heat}` : ""}${steady ? " is-steady" : ""}` },
       chip && React.createElement("div", { className: `curator-matchup-chip is-${chip.tone}`, role: "status" }, chip.text),
       React.createElement(
         "div",
@@ -4361,10 +4421,10 @@
         ),
         React.createElement(
           "div",
-          { className: `curator-matchup-examples curator-tag-clips-${clipSize}` },
+          { className: `curator-matchup-examples curator-tag-clips-${clipSize}`, ...swipe },
           examples.map((example) => React.createElement(MatchupClip, {
             key: typeof example === "object" ? `${example.scene_id}-${example.marker_id || ""}` : example,
-            slot: keyHint === "←" ? "left" : "right", example, onPick, disabled,
+            slot, example, onPick, disabled,
           }))
         ),
         // On a phone the button carries who it is (portrait, name, rank) over
@@ -16915,14 +16975,37 @@
     const [mode, setMode] = React.useState(previewSound.mode);
     return React.createElement(SettingsField, {
       field: { key: "previewAudio", type: "SELECT", label: "Preview audio",
-        options: [{ value: "muted", label: "Muted (default)" }, { value: "remember", label: "Remember" }, { value: "hover", label: "On hover" }],
-        description: "Remember keeps sound on or off for each matchup lane as you swipe and change rounds. On hover plays only the clip under the pointer. On touch screens, tap the speaker. Saved in this browser." },
+        options: [{ value: "muted", label: "Muted (default)" }, { value: "remember", label: "Remember" }, { value: "hover", label: "Follow pointer or swipe" }],
+        description: "Remember keeps sound on or off for each matchup lane as you swipe and change rounds. Follow pointer or swipe plays only the clip under the pointer; on touch screens, swipe sideways through a matchup lane to hear it. Saved in this browser." },
       value: mode, onSave(value) {
         previewSound.mode = value;
         previewSound.remembered.clear();
+        previewSound.lanes.clear();
+        previewSound.silenced.clear();
         previewSound.give(null);
         previewSound.save();
         setMode(value);
+      },
+    });
+  }
+  function PreviewLanesSetting() {
+    const [oneLane, setOneLane] = React.useState(previewSound.oneLane);
+    return React.createElement(SettingsField, {
+      field: { key: "previewAudioOneLane", type: "BOOLEAN", label: "Play audio from one matchup lane at a time",
+        description: "On: turning on audio in one lane mutes the other. Off: each lane has its own audio, so both can play. Saved in this browser." },
+      value: oneLane, onSave(value) {
+        previewSound.oneLane = value;
+        // With both lanes remembered there is no telling which to keep.
+        if (value && previewSound.remembered.has("left") && previewSound.remembered.has("right")) {
+          previewSound.remembered.delete("left");
+          previewSound.remembered.delete("right");
+          previewSound.save();
+        }
+        previewSound.lanes.clear();
+        previewSound.silenced.clear();
+        previewSound.give(null);
+        try { localStorage.setItem("curator-preview-audio-one-lane", String(value)); } catch (_) {}
+        setOneLane(value);
       },
     });
   }
@@ -17139,7 +17222,7 @@
       ),
       React.createElement(LaneGroupsSetting, { config, onConfig: setConfig }),
       React.createElement("div", { className: "curator-settings-group" },
-        React.createElement("h3", null, "Playback"), React.createElement(PreviewAudioSetting), React.createElement(RouletteAnimationSetting)),
+        React.createElement("h3", null, "Playback"), React.createElement(PreviewAudioSetting), React.createElement(PreviewLanesSetting), React.createElement(RouletteAnimationSetting)),
       SETTINGS_FIELD_GROUPS.map((group) => React.createElement(
         "div",
         { key: group.title, className: "curator-settings-group" },
