@@ -1,0 +1,17 @@
+manifest = 1
+id = "curator"
+name = "Curator"
+version = "0" # filled in by scripts/build_plugin.py
+protocol = 1
+command = "curator-alcova"
+adds = ["recommendations"]
+reads = ["person.library"]
+store = "4 GB"
+
+[settings]
+memory_mb = 2048
+threads = 0
+
+[help]
+memory_mb = "What it aims to stay below while it makes lists"
+threads = "Processor threads. 0 is all of them, at low priority"

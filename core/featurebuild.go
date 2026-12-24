@@ -1365,7 +1365,7 @@ func featureID(featureVersion, entityType, family, name string) string {
 // never blocks the build.
 func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
 	version, reused, err := featureBuildArtifacts(db, nowMs, ignoredTags, rec, progress)
-	if err != nil {
+	if err != nil || !buildMaps {
 		return version, reused, err
 	}
 	// Both maps read the same library input; load it once.
