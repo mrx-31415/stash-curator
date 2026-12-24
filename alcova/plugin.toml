@@ -4,7 +4,7 @@ name = "Curator"
 version = "0" # filled in by scripts/build_plugin.py
 protocol = 1
 command = "curator-alcova"
-adds = ["recommendations"]
+adds = ["recommendations", "pages"]
 reads = ["person.library"]
 store = "4 GB"
 

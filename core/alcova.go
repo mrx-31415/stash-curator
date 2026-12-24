@@ -2,7 +2,7 @@
 //
 // Alcova starts the program named curator-alcova with an empty environment and
 // talks JSON lines with it, one job at a time (its docs/v1/plugin-media.md and
-// plugin-recommendations.md). A job names a small SQLite copy of what one
+// plugin-recommendations.md and plugin-pages.md). A job names a small SQLite copy of what one
 // person sees and did, a folder to keep this person's sidecar in, and a folder
 // for the result. The build runs in a child process: its memory is gone when it
 // ends, and a cancel ends it at once.
@@ -269,7 +269,14 @@ func alcovaBuild(input alcovaInput, tell func(float64)) error {
 	if err != nil {
 		return fmt.Errorf("making the lists: %v", err)
 	}
-	text, err := json.Marshal(edition)
+	result := alcovaMap{"lanes": edition["lanes"]}
+	// The lists are what matters most, so they come even when this doesn't.
+	if page, err := alcovaInsights(db); err == nil {
+		result["pages"] = []alcovaMap{page}
+	} else {
+		fmt.Fprintln(os.Stderr, "Insights couldn't be made:", err)
+	}
+	text, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}

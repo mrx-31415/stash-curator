@@ -259,3 +259,70 @@ func TestAlcovaIsKnownByItsName(t *testing.T) {
 		}
 	}
 }
+
+func TestAlcovaInsightsAreBlocks(t *testing.T) {
+	store, out := t.TempDir(), t.TempDir()
+	// Bicycles are watched a lot, and one scene again after a year.
+	library := alcovaLibrary(t, 240, `INSERT INTO history SELECT id, 'play', 1690000000-id*3600 FROM scenes WHERE id%3=0 AND id%4<>0`,
+		`INSERT INTO history VALUES(4, 'play', 1650000000)`)
+	if err := alcovaBuild(alcovaInput{Library: library, Store: store, Out: out, At: alcovaNow}, func(float64) {}); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(filepath.Join(out, "lists.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made struct {
+		Pages []struct {
+			ID, Name, About string
+			Sections        []struct {
+				Title, About string
+				Blocks       []map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal(text, &made); err != nil {
+		t.Fatal(err)
+	}
+	if len(made.Pages) != 1 || made.Pages[0].ID != "insights" {
+		t.Fatalf("pages: %s", text)
+	}
+	kinds := map[string]map[string]any{}
+	for _, section := range made.Pages[0].Sections {
+		if len(section.Title) > 60 || len(section.About) > 300 || len(section.Blocks) == 0 || len(section.Blocks) > 10 {
+			t.Fatalf("section: %+v", section)
+		}
+		for _, block := range section.Blocks {
+			kinds[block["block"].(string)] = block
+		}
+	}
+	first := func(block, rows string) map[string]any {
+		t.Helper()
+		if kinds[block] == nil {
+			t.Fatalf("no %s in %s", block, text)
+		}
+		return kinds[block][rows].([]any)[0].(map[string]any)
+	}
+	if n := first("numbers", "numbers"); n["label"] != "Plays" || n["value"].(float64) != 121 {
+		t.Fatalf("numbers: %v", n)
+	}
+	bar := first("bars", "rows")
+	if thing := bar["thing"].(map[string]any); thing["kind"] != "tag" || thing["id"].(float64) < 1 || thing["name"] != nil {
+		t.Fatalf("bars: %v", bar)
+	}
+	for _, value := range bar["values"].([]any) {
+		if v := value.(float64); v < 0 || v > 1 {
+			t.Fatalf("bars: %v", bar)
+		}
+	}
+	if again := first("scenes", "scenes"); again["id"].(float64) != 4 || !strings.HasPrefix(again["note"].(string), "Came back after 15") {
+		t.Fatalf("scenes: %v", again)
+	}
+	// Names are Alcova's to show or hide.
+	pages := text[bytes.Index(text, []byte(`"pages"`)):]
+	for _, name := range []string{"Bicycle", "Picnic", "Outdoors", "Person ", "North"} {
+		if bytes.Contains(pages, []byte(name)) {
+			t.Fatalf("%s is named", name)
+		}
+	}
+}

@@ -12,4 +12,7 @@ The same recommendation model as Curator for Stash, as a plugin that fills the l
 What a favourite or a rating means here: a favourite scene without a rating counts as one rated highest. A favourite tag
 is "like" on Curator's seven steps, and a rated tag takes the step nearest its rating.
 
-Not here yet: matchups, moods, Expand, Insights and the taste and performer maps.
+`core/alcova_insights.go` turns the summary of Insights into blocks that Alcova draws, as the page *Insights* (Alcova's
+`docs/v1/plugin-pages.md`).
+
+Not here yet: matchups, moods, Expand and the taste and performer maps.
