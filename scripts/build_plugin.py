@@ -395,7 +395,7 @@ def build_alcova(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest = re.sub(
-        r'(?m)^version = .*$',
+        r"(?m)^version = .*$",
         f'version = "{plugin_version or version()}"',
         (ROOT / "alcova" / "plugin.toml").read_text(encoding="utf-8"),
         count=1,
