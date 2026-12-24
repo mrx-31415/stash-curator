@@ -383,6 +383,34 @@ def build(
     return output
 
 
+def build_alcova(
+    output_dir: Path = OUTPUT.parent,
+    plugin_version: str | None = None,
+    platforms: tuple[tuple[str, str], ...] = SHIPPED_PLATFORMS,
+) -> list[Path]:
+    """Package the same core as a plugin for Alcova, one archive per platform.
+
+    Each holds a ``curator`` folder for Alcova's plugins folder: the manifest
+    and the binary, whose name tells it whom it speaks to (core/alcova.go).
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    manifest = re.sub(
+        r"(?m)^version = .*$",
+        f'version = "{plugin_version or version()}"',
+        (ROOT / "alcova" / "plugin.toml").read_text(encoding="utf-8"),
+        count=1,
+    )
+    archives = []
+    for (goos, goarch), binary in zip(platforms, core_binaries(platforms), strict=True):
+        target = output_dir / f"curator-alcova-{goos}-{goarch}.zip"
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("curator/plugin.toml", manifest)
+            archive.write(ROOT / "LICENSE", "curator/LICENSE")
+            archive.write(binary, "curator/curator-alcova" + (".exe" if goos == "windows" else ""))
+        archives.append(target)
+    return archives
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -406,3 +434,5 @@ if __name__ == "__main__":
         print(build(DEV_OUTPUT, dev_version(), selected))
     else:
         print(build(platforms=selected))
+        for path in build_alcova(platforms=selected):
+            print(path)
