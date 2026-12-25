@@ -280,6 +280,94 @@ func sqlNullable(value string, has bool) any {
 	return value
 }
 
+// correctFeedbackEntry replaces one feedback entry with another type, or
+// reverses it when feedbackType is null.
+func correctFeedbackEntry(conn *sql.Conn, feedbackID, correctionID string, feedbackType jVal, now int64) error {
+	ctx := context.Background()
+	var sceneID, originalType string
+	var originalAtMs int64
+	var reversedBy sql.NullString
+	err := conn.QueryRowContext(ctx, `
+SELECT scene_id, feedback_type, occurred_at_ms, reversed_by_id
+FROM feedback WHERE feedback_id=?`, feedbackID).
+		Scan(&sceneID, &originalType, &originalAtMs, &reversedBy)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("unknown feedback")
+	}
+	if err != nil {
+		return err
+	}
+	if reversedBy.Valid {
+		return fmt.Errorf("feedback was already corrected")
+	}
+	if now < originalAtMs {
+		return fmt.Errorf("correction cannot predate feedback")
+	}
+	correctionType := "reversal"
+	if feedbackType.kind == jStr {
+		correctionType = feedbackType.s
+	}
+	correction := feedbackEntry{
+		feedbackID:   correctionID,
+		sceneID:      sceneID,
+		feedbackType: correctionType,
+		occurredAtMs: now,
+		payload:      jvObj(jvKey("replaces_feedback_id", jvStr(feedbackID))),
+	}
+	payloadJSON := correction.payload.marshalCompact()
+	if _, err := conn.ExecContext(ctx, `
+INSERT INTO feedback(
+    feedback_id, scene_id, feedback_type, value, occurred_at_ms,
+    impression_id, payload_json
+) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		correctionID, sceneID, correctionType, nil, now, nil, payloadJSON); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx,
+		`UPDATE feedback SET reversed_by_id=? WHERE feedback_id=?`,
+		correctionID, feedbackID); err != nil {
+		return err
+	}
+	if feedbackType.kind == jStr {
+		if err := applyFeedback(conn, correction); err != nil {
+			return err
+		}
+	}
+	var activeNeverShow int
+	err = conn.QueryRowContext(ctx, `
+SELECT 1 FROM feedback
+WHERE scene_id=? AND feedback_type='never_show' AND reversed_by_id IS NULL
+LIMIT 1`, sceneID).Scan(&activeNeverShow)
+	if err == sql.ErrNoRows {
+		if _, err := conn.ExecContext(ctx, `
+UPDATE exclusion SET reversed_at_ms=?
+WHERE entity_type='scene' AND entity_id=? AND exclusion_type='never_show'
+AND reversed_at_ms IS NULL`, now, sceneID); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if originalType == "thumb_down" || originalType == "never_show" || originalType == "prune" {
+		var activeNegative int
+		err = conn.QueryRowContext(ctx, `
+SELECT 1 FROM feedback
+WHERE scene_id=? AND feedback_type IN ('thumb_down', 'never_show', 'prune')
+AND reversed_by_id IS NULL
+LIMIT 1`, sceneID).Scan(&activeNegative)
+		if err == sql.ErrNoRows {
+			if _, err := conn.ExecContext(ctx,
+				`DELETE FROM pruning_candidate WHERE scene_id=? AND state='review'`,
+				sceneID); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func opCorrectFeedback(pluginDir string, payload jVal) (jVal, error) {
 	return profiledOperation(pluginDir, payload, "correct_feedback",
 		func(settings jVal) (jVal, error) { return correctFeedbackBody(pluginDir, payload, settings) })
@@ -307,87 +395,8 @@ func correctFeedbackBody(pluginDir string, payload, settings jVal) (jVal, error)
 	defer db.Close()
 	ensureAutoWorker(pluginDir, payload, settings, db)
 	err = withTxn(db, func(conn *sql.Conn) error {
-		ctx := context.Background()
-		var sceneID, originalType string
-		var originalAtMs int64
-		var reversedBy sql.NullString
-		err := conn.QueryRowContext(ctx, `
-SELECT scene_id, feedback_type, occurred_at_ms, reversed_by_id
-FROM feedback WHERE feedback_id=?`, feedbackID).
-			Scan(&sceneID, &originalType, &originalAtMs, &reversedBy)
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("unknown feedback")
-		}
-		if err != nil {
+		if err := correctFeedbackEntry(conn, feedbackID, correctionID, feedbackType, now); err != nil {
 			return err
-		}
-		if reversedBy.Valid {
-			return fmt.Errorf("feedback was already corrected")
-		}
-		if now < originalAtMs {
-			return fmt.Errorf("correction cannot predate feedback")
-		}
-		correctionType := "reversal"
-		if feedbackType.kind == jStr {
-			correctionType = feedbackType.s
-		}
-		correction := feedbackEntry{
-			feedbackID:   correctionID,
-			sceneID:      sceneID,
-			feedbackType: correctionType,
-			occurredAtMs: now,
-			payload:      jvObj(jvKey("replaces_feedback_id", jvStr(feedbackID))),
-		}
-		payloadJSON := correction.payload.marshalCompact()
-		if _, err := conn.ExecContext(ctx, `
-INSERT INTO feedback(
-    feedback_id, scene_id, feedback_type, value, occurred_at_ms,
-    impression_id, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			correctionID, sceneID, correctionType, nil, now, nil, payloadJSON); err != nil {
-			return err
-		}
-		if _, err := conn.ExecContext(ctx,
-			`UPDATE feedback SET reversed_by_id=? WHERE feedback_id=?`,
-			correctionID, feedbackID); err != nil {
-			return err
-		}
-		if feedbackType.kind == jStr {
-			if err := applyFeedback(conn, correction); err != nil {
-				return err
-			}
-		}
-		var activeNeverShow int
-		err = conn.QueryRowContext(ctx, `
-SELECT 1 FROM feedback
-WHERE scene_id=? AND feedback_type='never_show' AND reversed_by_id IS NULL
-LIMIT 1`, sceneID).Scan(&activeNeverShow)
-		if err == sql.ErrNoRows {
-			if _, err := conn.ExecContext(ctx, `
-UPDATE exclusion SET reversed_at_ms=?
-WHERE entity_type='scene' AND entity_id=? AND exclusion_type='never_show'
-AND reversed_at_ms IS NULL`, now, sceneID); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		}
-		if originalType == "thumb_down" || originalType == "never_show" || originalType == "prune" {
-			var activeNegative int
-			err = conn.QueryRowContext(ctx, `
-SELECT 1 FROM feedback
-WHERE scene_id=? AND feedback_type IN ('thumb_down', 'never_show', 'prune')
-AND reversed_by_id IS NULL
-LIMIT 1`, sceneID).Scan(&activeNegative)
-			if err == sql.ErrNoRows {
-				if _, err := conn.ExecContext(ctx,
-					`DELETE FROM pruning_candidate WHERE scene_id=? AND state='review'`,
-					sceneID); err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			}
 		}
 		return coordinatorRequest(conn, "feedback_correction", now)
 	})

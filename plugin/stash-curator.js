@@ -12129,6 +12129,59 @@
     return feedbackId;
   }
 
+  // The thumb each of these scenes has now, and a way to change it, for
+  // places outside the lanes. null until known; the buttons stay away then.
+  function useSceneThumbs(sceneIds) {
+    const [thumbs, setThumbs] = React.useState(null);
+    const key = sceneIds.join(",");
+    React.useEffect(() => {
+      if (!key) return undefined;
+      let live = true;
+      operation({ operation: "get_scene_thumbs", scene_ids: key.split(",") })
+        .then((result) => { if (live) setThumbs(result.thumbs); })
+        .catch(() => { if (live) setThumbs(null); });
+      return () => { live = false; };
+    }, [key]);
+    async function setThumb(sceneId, thumb) {
+      await operation({ operation: "set_scene_thumb", scene_id: String(sceneId), thumb, feedback_id: uuid() });
+      setThumbs((current) => ({ ...current, [sceneId]: thumb }));
+      scheduleModelUpdate();
+    }
+    return [thumbs, setThumb];
+  }
+  const SCENE_THUMBS = [
+    { type: "thumb_up", icon: faThumbsUp, label: "Thumbs up", title: "I liked this: more like it" },
+    { type: "thumb_down", icon: faThumbsDown, label: "Thumbs down", title: "Not for me: fewer like it" },
+  ];
+  // Press a thumb to give it, press it again to take it back.
+  function SceneThumbs({ thumb, onSet }) {
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    async function press(event, type) {
+      // On the scene page the buttons sit in a summary, which would toggle.
+      event.preventDefault();
+      event.stopPropagation();
+      setBusy(true);
+      setError("");
+      try { await onSet(thumb === type ? null : type); }
+      catch (failure) { setError(failure.message); }
+      finally { setBusy(false); }
+    }
+    return React.createElement("span", { className: "curator-scene-thumbs", role: "group", "aria-label": "Curator thumbs" },
+      SCENE_THUMBS.map((option) => React.createElement(Button, {
+        key: option.type, variant: "link", size: "sm", disabled: busy,
+        className: `curator-scene-thumb is-${option.type === "thumb_up" ? "up" : "down"}${thumb === option.type ? " is-on" : ""}`,
+        title: thumb === option.type ? "Take this back" : option.title,
+        "aria-label": option.label, "aria-pressed": thumb === option.type,
+        onClick: (event) => press(event, option.type),
+      }, React.createElement(FontAwesomeIcon, { icon: option.icon }))),
+      error && React.createElement("small", { className: "text-danger", role: "alert" }, error));
+  }
+  function ScenePageThumbs({ sceneId }) {
+    const [thumbs, setThumb] = useSceneThumbs([String(sceneId)]);
+    return thumbs && React.createElement(SceneThumbs, { thumb: thumbs[sceneId], onSet: (thumb) => setThumb(sceneId, thumb) });
+  }
+
   // Welcome back: what is new since the last visit and the week with
   // Curator, on one line at the top of For You (get_home_recap), and a pick
   // for tonight as the first cell of the card grid.
@@ -12267,7 +12320,7 @@
           "This week: ",
           React.createElement("strong", null, recap.picks_watched),
           recap.picks_watched === 1 ? " pick" : " picks",
-          recap.picks_watched > 0 && [", ", React.createElement("strong", { key: "rated" }, recap.rated_well), " rated well"],
+          recap.picks_watched > 0 && [", ", React.createElement("strong", { key: "rated" }, recap.rated_well), " liked"],
           React.createElement("span", { className: "curator-welcome-spark", "aria-hidden": "true" }, days.map((day) => React.createElement("i", { key: day.start, className: day.minutes === tallest && day.minutes > 0 ? "is-top" : undefined, style: { "--h": `${Math.max(12, Math.round((day.minutes / tallest) * 100))}%` } }))),
           React.createElement("span", { className: "curator-welcome-caret", "aria-hidden": "true" }, recapOpen ? "▴" : "▾")
         ),
@@ -12429,7 +12482,7 @@
       return React.createElement(React.Fragment, null,
         rise("curator-rewind-kicker", "Your studio of the month"),
         rise("curator-rewind-head curator-rewind-big", first.name),
-        rise("", `${first.scenes} ${first.scenes === 1 ? "scene" : "scenes"}${first.rated_well ? `, ${first.rated_well} rated well` : ""}.`),
+        rise("", `${first.scenes} ${first.scenes === 1 ? "scene" : "scenes"}${first.rated_well ? `, ${first.rated_well} liked` : ""}.`),
         rise("curator-rewind-bars", card.top.map((studio) => React.createElement("div", { key: studio.studio_id },
           React.createElement("span", null, studio.name, React.createElement("small", null, studio.scenes)),
           React.createElement("i", null, React.createElement("b", { style: { width: `${Math.round((studio.scenes / first.scenes) * 100 * ease)}%` } }))))));
@@ -12451,9 +12504,9 @@
       const shown = card.before === null ? card.rate : Math.round(card.before + (card.rate - card.before) * ease);
       return React.createElement(React.Fragment, null,
         rise("curator-rewind-kicker", "Curator's hit rate"),
-        rise("curator-rewind-head", "Picks you rated well"),
+        rise("curator-rewind-head", "Picks you liked"),
         rise("curator-rewind-ring",
-          React.createElement("svg", { width: 200, height: 200, viewBox: "0 0 200 200", role: "img", "aria-label": `${card.rate}% of picks rated well${card.before === null ? "" : `, ${card.before}% the month before`}` },
+          React.createElement("svg", { width: 200, height: 200, viewBox: "0 0 200 200", role: "img", "aria-label": `${card.rate}% of picks liked${card.before === null ? "" : `, ${card.before}% the month before`}` },
             React.createElement("circle", { cx: 100, cy: 100, r: 84, fill: "none", strokeWidth: 15, className: "curator-rewind-ring-track" }),
             React.createElement("circle", { cx: 100, cy: 100, r: 84, fill: "none", strokeWidth: 15, strokeLinecap: "round", pathLength: 100, strokeDasharray: 100, strokeDashoffset: 100 - shown, transform: "rotate(-90 100 100)", className: "curator-rewind-ring-arc" })),
           React.createElement("span", null, React.createElement("strong", null, `${shown}%`), card.before !== null && React.createElement("small", null, `${card.rate >= card.before ? "up" : "down"} from ${card.before}%`))),
@@ -13202,7 +13255,8 @@
       React.createElement(Button, { className: "curator-recap-hide", size: "sm", variant: "link", "aria-label": "Hide until next week", title: "Hide until next week", onClick: onHide }, "×"),
       React.createElement("div", { className: "curator-recap-main" },
         React.createElement("small", null, "Your week with Curator"),
-        React.createElement("p", { className: "curator-recap-headline" }, "You watched ", React.createElement("strong", null, React.createElement(CountUp, { value: recap.picks_watched })), recap.picks_watched === 1 ? " Curator pick" : " Curator picks", recap.picks_watched > 0 ? [" and rated ", React.createElement("strong", { key: "rated" }, React.createElement(CountUp, { value: recap.rated_well })), " of them well."] : "."),
+        React.createElement("p", { className: "curator-recap-headline" }, "You watched ", React.createElement("strong", null, React.createElement(CountUp, { value: recap.picks_watched })), recap.picks_watched === 1 ? " Curator pick" : " Curator picks", recap.rated_well > 0 ? [" and liked ", React.createElement("strong", { key: "liked" }, React.createElement(CountUp, { value: recap.rated_well })), "."] : "."),
+        recap.picks_watched > 0 && React.createElement("p", { className: "curator-recap-find" }, "Liked one? Give it a thumbs up on its scene page, or rate it 3.5 stars (7 out of 10) or more."),
         recap.best_find && React.createElement("p", { className: "curator-recap-find" }, "Best find: ", React.createElement("a", { href: `/scenes/${recap.best_find.scene_id}` }, recap.best_find.title || "a new scene"), ` from ${recap.best_find.studio}, a studio you hadn't watched before.`)),
       React.createElement("div", { className: "curator-recap-chart", role: "img", "aria-label": `Minutes watched from Curator picks: ${days.map((day) => `${day.label} ${day.minutes}`).join(", ")}` },
         days.map((day, index) => React.createElement("span", { key: day.start, className: "curator-recap-day" },
@@ -17396,7 +17450,7 @@
     );
   }
 
-  function ViewingRow({ watch, scene, missing, selected, busy, onSelect, onChoose }) {
+  function ViewingRow({ watch, scene, missing, selected, busy, thumbs, onSelect, onChoose, onThumb }) {
     const badge = viewingBadge(watch);
     const duration = scene?.files?.[0]?.duration;
     const title = scene ? scene.title || `Scene ${watch.scene_id}` : `Scene ${watch.scene_id}`;
@@ -17431,6 +17485,7 @@
           React.createElement("span", { className: "curator-viewing-source" }, viewingSource(watch))
         )
       ),
+      thumbs && !missing && React.createElement(SceneThumbs, { thumb: thumbs[watch.scene_id], onSet: onThumb }),
       React.createElement("span", { className: `curator-viewing-badge is-${badge.tone}` }, badge.label),
       React.createElement(
         Button,
@@ -17464,6 +17519,7 @@
       return () => { active = false; };
     }, [version, pages]);
     const ids = [...new Set(items.map((item) => item.scene_id))];
+    const [thumbs, setThumb] = useSceneThumbs(ids);
     const scenesQuery = GQL.useFindScenesQuery({
       variables: { filter: { per_page: Math.max(1, ids.length) }, scene_ids: ids.map(Number) },
       skip: ids.length === 0,
@@ -17629,7 +17685,8 @@
           }
           const key = row.key;
           return React.createElement(ViewingRow, {
-            key, watch: row.watch, scene: scenes.get(String(row.watch.scene_id)), missing: Boolean(scenesQuery.data) && !scenes.has(String(row.watch.scene_id)), selected: selected.has(key), busy,
+            key, watch: row.watch, scene: scenes.get(String(row.watch.scene_id)), missing: Boolean(scenesQuery.data) && !scenes.has(String(row.watch.scene_id)), selected: selected.has(key), busy, thumbs,
+            onThumb: (thumb) => setThumb(row.watch.scene_id, thumb),
             onSelect: () => toggleSelected(key),
             onChoose: () => chooseWatches([row.watch], row.watch.counted ? "exclude" : "include"),
           });
@@ -20569,6 +20626,7 @@
     return React.createElement("details", { className: "curator-entity-panel", "aria-label": "Curator affinity details" },
       React.createElement("summary", { className: "curator-entity-summary" },
         React.createElement(CuratorContextControls, { type, id, label, details, className: "curator-entity-actions" }),
+        type === "scene" && React.createElement(ScenePageThumbs, { sceneId: id }),
         (error || !details) && React.createElement("small", null, error ? "Unavailable" : "Loading…")
       ),
       error ? React.createElement("p", { role: "alert" }, "Curator details could not be loaded. Check that a recommendation model is available, then reload this page.")

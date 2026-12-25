@@ -112,8 +112,8 @@ gone a couple of hours or more, it counts what is new since your last visit in t
 browser: scenes added to your library, how many of them arrived from Whisparr, and
 model updates to your picks. Each count opens the matching page.
 
-The same line shows **This week**: Curator picks you watched and how many you rated
-70 or higher (or gave a thumbs up). Click it for **Your week with Curator**: the
+The same line shows **This week**: Curator picks you watched and how many you liked:
+a thumbs up, or a Stash rating of 70 or higher (3.5 stars). Click it for **Your week with Curator**: the
 minutes you watched from Curator each day, your best find (a pick from a studio you
 had not played before), and what you taught Curator through feedback and tag
 answers. Hide the line with **×**; the weekly summary stays hidden until next week.
@@ -125,7 +125,7 @@ is read from Curator's own data and never leaves your machine.
 In the first ten days of a month, **Your <month>, rewound** offers a short story
 about the month before: picks watched and time spent, your studio of the month, your
 best discovery, how your taste moved (from Insights), Curator's hit rate (picks you
-rated well, against the month before), how much of your watching was new to you, and
+liked, against the month before), how much of your watching was new to you, and
 a first pick for the new month. Cards move on by themselves (use the arrows or
 **Pause**; with reduced motion they wait for you). It shows once per month until
 you watch or dismiss it.
@@ -341,6 +341,10 @@ Under **Manage → Settings → Page settings → Detail page controls**, choose
 **Large** (default) for the full-width bar, **Small** for compact icons and a score
 inside the existing toolbar, or **Off** to hide these page controls. In Small mode,
 expanding moves the details below the toolbar; collapsing returns the icons to it.
+
+On a scene page the bar also has Curator's **thumbs up** and **thumbs down**, so you can
+say what you thought after watching. The lit one is your answer; press it again to take
+it back, or press the other to change it.
 
 Performer details separate scene evidence, favorite/rating, and similar-performer
 inference. They name the similar performers used by the published model and link
@@ -1159,6 +1163,8 @@ row per watch. A row joins Curator's player sessions with the play Stash recorde
 same time; a play Stash recorded elsewhere (another device or app) shows as *Stash
 history*. Each row says whether it counts and why not: *paused* or *your choice*.
 
+- **Thumbs up** / **thumbs down** on a row say what you thought of that scene, also
+  long after watching. They are the same thumbs as on the scene's own page.
 - **Don't count** / **Count** on a row changes that play; select rows to change several.
 - **Don't count [the last hour / today / the last 7 days] → Apply** covers a period.
 - **Pause learning** at the top switches the *Pause learning from viewing* setting.

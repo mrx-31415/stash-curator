@@ -60,7 +60,7 @@ assert.equal(context.welcomePrevious(), now - 3 * 86400000, "a remount keeps the
 // The recap reads as a sentence, charts the week and lists what was learned.
 const recap = { picks_watched: 6, rated_well: 4, sessions: [], best_find: { scene_id: "9", title: "New find", studio: "Studio C" }, learned: { feedback: 3, answers: 9, tags: [{ tag_id: "1", name: "Outdoor", value: 1 }, { tag_id: "2", name: "Long take", value: -0.5 }] } };
 const view = expand(context.WeeklyRecap({ recap, now, onHide: () => {} }));
-assert.match(text(view), /You watched 6 Curator picks and rated 4 of them well\./);
+assert.match(text(view), /You watched 6 Curator picks and liked 4\./);
 assert.match(text(view), /Best find: New find from Studio C/);
 assert.match(text(view), /Curator learned 12 things/);
 const chips = all(view).filter((node) => /curator-recap-chip /.test(node.props?.className || ""));
@@ -124,7 +124,7 @@ assert.ok(strip, "one welcome line");
 assert.match(text(strip), /Welcome back\. Since 3 days ago:/);
 assert.match(text(strip), /38 new scenes/);
 assert.match(text(strip), /4 from Whisparr/);
-assert.match(text(strip), /This week: 6 picks, 4 rated well/);
+assert.match(text(strip), /This week: 6 picks, 4 liked/);
 assert.ok(!all(cardsView).some((node) => /curator-recap /.test(`${node.props?.className} `)), "the full recap waits for a click");
 assert.ok(!/First/.test(text(cardsView)), "the card grid carries the pick");
 assert.match(text(line({ pick: true })), /pick: First/);
