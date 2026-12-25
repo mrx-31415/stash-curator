@@ -658,6 +658,10 @@ studio from it. Answered scenes are not asked again.
 mood hides scenes with any of its **Excluded tags** and, when it has **Included
 tags**, shows only scenes with all of them, or with any of them when you choose
 **Match any**. A tag's descendants count as the tag.
+A mood can also set a range for **Performer age**, **Length** and **Resolution**. Age is
+how old a performer was when the scene was made; one performer in the range is enough,
+and you can choose whose age counts. Scenes missing a birthdate, scene date or file
+details are kept, and the line under the ranges says how many there are.
 Create, rename, delete, and edit moods under
 **Manage → Settings → Recommendations → Moods**. Search and select tags as
 in Performer Hunt; changes save automatically. Choose one mood or **Off** in the

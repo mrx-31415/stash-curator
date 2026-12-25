@@ -97,7 +97,33 @@ for (const id of ["", "together", "light"]) {
 assert.deepEqual(choices, ["", "settings", "together", "settings", "light", "settings"]);
 assert.equal(focusCount, 9);
 
+vm.runInContext(source.slice(source.indexOf("  function MoodRanges("), source.indexOf("  function MoodMenu(")), context);
+assert.equal(context.moodCountsText({ scenes: 1200, matching: 1, unknown: { age: 1, length: 0, resolution: 0 } }).replace(/\D(?=\d{3} scenes)/, ""),
+  "Fits 1 of 1200 scenes in your library. That includes 1 scene without a known age.");
+
 (async () => {
+  // A row saves its changed boxes together once focus leaves it, and puts
+  // them back if the save is refused.
+  context.MATCHUP_GENDERS = [{ value: null, label: "Any" }, { value: "FEMALE", label: "Women" }];
+  const changes = [];
+  let accept = true;
+  const ranges = nodes(context.MoodRanges({ mood: { id: "m", min_age: 20 }, onChange: async (change) => { changes.push(change); return accept; } }));
+  const part = (label) => ranges.find((node) => node.props?.["aria-label"] === label).props;
+  const boxes = [{ name: "min_age", value: "20" }, { name: "max_age", value: "" }];
+  const ageRow = { querySelectorAll: () => boxes, contains: (node) => boxes.includes(node) };
+  const leave = (relatedTarget) => part("Performer age").onBlur({ currentTarget: ageRow, relatedTarget });
+  leave(null);
+  boxes[0].value = "25"; boxes[1].value = "40";
+  leave(boxes[1]);
+  assert.equal(changes.length, 0, "nothing changed, then still inside the row");
+  leave(null);
+  boxes[0].value = "";
+  part("Whose age").onChange({ target: { value: "FEMALE", closest: () => ageRow } });
+  assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ min_age: 25, max_age: 40 }, { age_gender: "FEMALE", min_age: null, max_age: 40 }]);
+  accept = false;
+  leave(null);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(boxes.map((box) => box.value), [20, ""]);
   const originalOperation = context.operation;
   let finishSave;
   let storedMoods = [{ id: "together", name: "Together", excluded_tags: [] }];
@@ -143,7 +169,7 @@ assert.equal(focusCount, 9);
   context.React.useState = () => { const index = hook++; return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }]; };
   context.React.useRef = () => context.togetherSaveInFlight;
   context.React.Fragment = "fragment";
-  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", uuid: () => "created", useCuratorActivity() {} });
+  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", MoodRanges: "mood-ranges", uuid: () => "created", useCuratorActivity() {} });
   context.operation = async (args) => ({ config: { moods: args.values.moods } });
   vm.runInContext(settingsSource.slice(0, settingsSource.indexOf("  // Manage shell")), context);
   function settings() { hook = 0; return nodes(context.SettingsPanel({ diversityEnabled: null })); }
@@ -168,6 +194,10 @@ assert.equal(focusCount, 9);
   await matchButton("Any of these tags").props.onClick();
   assert.equal(state[0].moods[1].included_match, "any");
   assert.equal(matchButton("Any of these tags").props["aria-pressed"], true);
+  await settings().find((node) => node.type === "mood-ranges").props.onChange({ min_age: 20 });
+  assert.equal(state[0].moods[1].min_age, 20);
+  assert.equal(state[0].moods[1].included_match, "any", "the rest of the mood stays");
+  assert.equal(state[0].moods[0].min_age, undefined);
   // A taken name can't be added again, and says where the mood is.
   settings().find((node) => node.props?.["aria-label"] === "New mood name").props.onChange({ target: { value: "relaxed " } });
   assert.equal(settings().find((node) => node.type === "button" && node.children[0] === "Add mood").props.disabled, true);

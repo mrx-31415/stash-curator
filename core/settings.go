@@ -302,6 +302,9 @@ func validateConfig(values jVal) error {
 			if match := mood.get("included_match"); match.kind != jNull && (match.kind != jStr || match.s != "all" && match.s != "any") {
 				return fmt.Errorf("a mood's included_match must be \"all\" or \"any\"")
 			}
+			if _, err := readMoodRanges(mood); err != nil {
+				return err
+			}
 		}
 	}
 	if err := validateLaneGroups(values); err != nil {

@@ -70,13 +70,30 @@ func minVideoHeight(db dbx) (int64, error) {
 	return pythonInt(value), nil
 }
 
+// fileQualityWanted: a quality floor is set, for everything or in a mood.
+func fileQualityWanted(db dbx) (bool, error) {
+	minHeight, err := minVideoHeight(db)
+	if err != nil || minHeight > 0 {
+		return err == nil, err
+	}
+	config, err := sidecarConfig(db)
+	if err != nil {
+		return false, err
+	}
+	for _, mood := range config.get("config").get("moods").arr {
+		if ranges, err := readMoodRanges(mood); err == nil && ranges.minHeight > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // ensureFileQuality queues fileQualityTask once a quality floor is set and
 // resolutions have not been read yet, so changing the setting is enough:
 // without it nothing is hidden until the next Sync and build. A job started
 // in the last six hours (queued, running, done or failed) is not repeated.
 func ensureFileQuality(pluginDir string, payload, settings jVal, db dbx) {
-	minHeight, err := minVideoHeight(db)
-	if err != nil || minHeight <= 0 {
+	if wanted, err := fileQualityWanted(db); err != nil || !wanted {
 		return
 	}
 	if ready, err := scanExists(db, `SELECT 1 FROM application_meta WHERE key=?`, fileQualityReadyKey); err != nil || ready {
@@ -96,8 +113,8 @@ func ensureFileQuality(pluginDir string, payload, settings jVal, db dbx) {
 // sync, so without this an existing library would stay unknown. Runs once,
 // and only after a quality floor is set: nobody else needs the data.
 func backfillFileQuality(db dbx, base string, headers map[string]string, progress func(processed, total int)) error {
-	minHeight, err := minVideoHeight(db)
-	if err != nil || minHeight <= 0 {
+	wanted, err := fileQualityWanted(db)
+	if err != nil || !wanted {
 		return err
 	}
 	ready, err := scanExists(db, `SELECT 1 FROM application_meta WHERE key=?`, fileQualityReadyKey)

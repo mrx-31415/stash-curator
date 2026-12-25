@@ -13584,6 +13584,65 @@
     const map = { score_review: faBalanceScale, similar: faClone, prune: faBroom, curate: faBullseye, expand: faGlobe, hunt: faCrosshairs };
     return map[lane] || faCompass;
   }
+  // A mood's ranges. An empty box is no limit. A row saves once you leave it,
+  // not between its two boxes: saving locks the form, and half a range may
+  // not make sense yet.
+  function MoodRanges({ mood, onChange }) {
+    async function save(row, picked = {}) {
+      const boxes = [...row.querySelectorAll("input")];
+      const change = { ...picked };
+      for (const box of boxes) {
+        const value = box.value === "" ? null : Math.round(Number(box.value));
+        if (value !== (mood[box.name] || null)) change[box.name] = value;
+      }
+      if (!Object.keys(change).length || await onChange(change)) return;
+      for (const box of boxes) box.value = mood[box.name] || "";
+    }
+    const row = (label, ...fields) => React.createElement("div", {
+      role: "group", "aria-label": label,
+      onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) save(event.currentTarget); },
+      onKeyDown: (event) => { if (event.key === "Enter") save(event.currentTarget); },
+    }, React.createElement("span", null, label), React.createElement("div", null, ...fields));
+    const number = (name, label, placeholder, min, max) => React.createElement("input", {
+      key: `${mood.id}-${name}-${mood[name] || ""}`, name, type: "number", inputMode: "numeric", min, max,
+      className: "form-control form-control-sm", "aria-label": label, placeholder, defaultValue: mood[name] || "",
+    });
+    const pick = (name, label, options, read) => React.createElement("select", {
+      className: "form-control form-control-sm curator-select", "aria-label": label, value: String(mood[name] || ""),
+      onChange: (event) => save(event.target.closest("[role=group]"), { [name]: read(event.target.value) }),
+    }, options.map(([value, text]) => React.createElement("option", { key: value, value }, text)));
+    return React.createElement("div", { className: "curator-mood-ranges" },
+      row("Performer age",
+        number("min_age", "Lowest age", "from", 18, 100), React.createElement("i", null, "–"), number("max_age", "Highest age", "to", 18, 100),
+        pick("age_gender", "Whose age", MATCHUP_GENDERS.map((option) => [option.value || "", option.value ? option.label : "Anyone"]), (value) => value || null)),
+      row("Length, minutes",
+        number("min_minutes", "Shortest length in minutes", "from", 1, 1440), React.createElement("i", null, "–"), number("max_minutes", "Longest length in minutes", "to", 1, 1440)),
+      row("Resolution",
+        pick("min_height", "Lowest resolution", [["", "Any"], ["480", "480p or better"], ["720", "720p or better"], ["1080", "1080p or better"], ["2160", "4K"]], (value) => Number(value) || null)),
+      React.createElement(MoodCounts, { mood }));
+  }
+  // How many scenes the mood leaves, and which it keeps for lack of details.
+  function moodCountsText({ scenes, matching, unknown }) {
+    const some = (count) => `${count.toLocaleString()} ${count === 1 ? "scene" : "scenes"}`;
+    const missing = [
+      unknown.age > 0 && `${some(unknown.age)} without a known age`,
+      unknown.length > 0 && `${some(unknown.length)} without a known length`,
+      unknown.resolution > 0 && `${some(unknown.resolution)} without a known resolution`,
+    ].filter(Boolean);
+    return `Fits ${matching.toLocaleString()} of ${some(scenes)} in your library.${missing.length ? ` That includes ${missing.join(", ")}.` : ""}`;
+  }
+  function MoodCounts({ mood }) {
+    const [counts, setCounts] = React.useState(null);
+    const key = JSON.stringify(mood);
+    React.useEffect(() => {
+      let live = true;
+      operation({ operation: "get_mood_counts", mood_id: mood.id })
+        .then((data) => { if (live) setCounts(data); })
+        .catch(() => { if (live) setCounts(null); });
+      return () => { live = false; };
+    }, [key]);
+    return counts && React.createElement("small", { className: "curator-mood-note", role: "status" }, moodCountsText(counts));
+  }
   function MoodMenu({ moods, moodID, disabled, onSelect, onManage }) {
     const menu = React.useRef(null);
     const active = moods.find((mood) => mood.id === moodID);
@@ -17299,7 +17358,7 @@
         ),
         React.createElement("div", { className: "curator-settings-together" },
           React.createElement("span", { className: "curator-record-title" }, "Moods"),
-          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with its included tags (all of them, or any one) and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
+          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with its included tags (all of them, or any one) and hides scenes with any excluded tag. Child tags count too. It can also set performer age when the scene was made, length and resolution. Changes save automatically."),
           React.createElement("fieldset", { className: "curator-together-picker", disabled: togetherSaving, "aria-busy": togetherSaving },
             React.createElement("div", { className: "curator-mood-create" },
               React.createElement("input", { className: "form-control form-control-sm", "aria-label": "New mood name", placeholder: "New mood name…", maxLength: 80, value: newMoodName, onChange: (event) => setNewMoodName(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && newMoodName.trim()) { event.preventDefault(); addMood(); } } }),
@@ -17327,7 +17386,8 @@
                   )
                 )
               ),
-              React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) })
+              React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
+              React.createElement(MoodRanges, { mood: editingMood, onChange: (change) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, ...change } : mood)) })
             )
           ),
           togetherSaving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…")
