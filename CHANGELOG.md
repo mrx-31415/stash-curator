@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.79.1](https://github.com/mrx-31415/stash-curator/compare/v0.79.0...v0.79.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep matchup sound on when swiping to the next clip ([#604](https://github.com/mrx-31415/stash-curator/issues/604)) ([ab74c28](https://github.com/mrx-31415/stash-curator/commit/ab74c28d32d755860c4dd094b319a5e209560e1b))
+
 ## [0.79.0](https://github.com/mrx-31415/stash-curator/compare/v0.78.2...v0.79.0) (2026-12-25)
 
 
