@@ -381,6 +381,13 @@ Preview generation**).
 On a phone, tap anywhere on the page once before the first swipe: browsers
 keep pages silent until you do.
 
+Some previews say little about who or what you're comparing, such as a
+compilation's. Under **Manage → Settings → Matchup clips**, pick the tags whose
+scenes performer, studio and tag matchups leave out of their clips. Child tags
+count too. It only changes the clips: the same performers, studios and tags come
+up, and your ladders and recommendations stay as they are. When every scene has one
+of these tags, their clips are shown anyway.
+
 ### Performer matchups
 
 Performer matchups ranks the performers in your recommendations by asking which

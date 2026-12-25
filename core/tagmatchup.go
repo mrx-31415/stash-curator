@@ -324,7 +324,7 @@ SELECT tag_id, scene_id FROM ranked WHERE n = 1`, ids)
 // opponent: marker moments first, then For You picks, then scenes you
 // watched, then the rest of the library. It also returns how many available
 // scenes have the tag without the opponent.
-func tagMatchupSide(db dbx, t *tagMatchupTag, opponent *tagMatchupTag, picks, watched map[string]bool, still string) (jVal, int64, error) {
+func tagMatchupSide(db dbx, t *tagMatchupTag, opponent *tagMatchupTag, picks, watched, hidden map[string]bool, still string) (jVal, int64, error) {
 	without := `NOT EXISTS(SELECT 1 FROM scene_tag o WHERE o.scene_id = %s AND o.tag_id IN (SELECT value FROM json_each(?2)) AND o.provenance = 'scene')
   AND EXISTS(SELECT 1 FROM source_file f WHERE f.scene_id = %s AND f.available = 1)`
 	var own int64
@@ -360,6 +360,19 @@ ORDER BY CAST(sm.marker_id AS INTEGER), sm.marker_id`, jsonIDs(t.ids()), jsonIDs
 	if err := rows.Err(); err != nil {
 		return jvNull(), 0, err
 	}
+	scenes, err := stringColumnArgs(db, `SELECT DISTINCT st.scene_id FROM scene_tag st
+WHERE st.tag_id IN (SELECT value FROM json_each(?1)) AND st.provenance = 'scene' AND `+fmt.Sprintf(without, "st.scene_id", "st.scene_id")+`
+ORDER BY CAST(st.scene_id AS INTEGER), st.scene_id`, jsonIDs(t.ids()), jsonIDs(opponent.ids()))
+	if err != nil {
+		return jvNull(), 0, err
+	}
+	// Hidden scenes show only when the tag has nothing else, as when it is the
+	// tag you leave out.
+	shownMarkers := withoutHidden(markers, hidden, func(m marker) string { return m.scene })
+	shownScenes := withoutHidden(scenes, hidden, func(id string) string { return id })
+	if len(shownMarkers)+len(shownScenes) > 0 {
+		markers, scenes = shownMarkers, shownScenes
+	}
 	// Markers about the tag (their primary tag) first, then those in scenes
 	// you picked or watched.
 	sort.SliceStable(markers, func(i, j int) bool {
@@ -379,12 +392,6 @@ ORDER BY CAST(sm.marker_id AS INTEGER), sm.marker_id`, jsonIDs(t.ids()), jsonIDs
 		seen[m.scene] = true
 		examples.arr = append(examples.arr, jvObj(jvKey("scene_id", jvStr(m.scene)),
 			jvKey("marker_id", jvStr(m.id)), jvKey("seconds", jvFloat(m.seconds))))
-	}
-	scenes, err := stringColumnArgs(db, `SELECT DISTINCT st.scene_id FROM scene_tag st
-WHERE st.tag_id IN (SELECT value FROM json_each(?1)) AND st.provenance = 'scene' AND `+fmt.Sprintf(without, "st.scene_id", "st.scene_id")+`
-ORDER BY CAST(st.scene_id AS INTEGER), st.scene_id`, jsonIDs(t.ids()), jsonIDs(opponent.ids()))
-	if err != nil {
-		return jvNull(), 0, err
 	}
 	rank := func(id string) int {
 		switch {
@@ -719,6 +726,10 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 	bridgeWorthy := func(a, b *tagMatchupTag) bool {
 		return unsure(a) >= tagMatchupBridgeUnsure || unsure(b) >= tagMatchupBridgeUnsure || (lead(a) && lead(b))
 	}
+	hidden, err := matchupHiddenScenes(db)
+	if err != nil {
+		return jvNull(), err
+	}
 	used := map[string]bool{}
 	pairs := jvArr()
 	var shown []string
@@ -780,14 +791,14 @@ WHERE m.snapshot_id = (SELECT value FROM application_meta WHERE key = 'taxonomy_
 			if try >= tagMatchupOpponentTries {
 				break
 			}
-			left, leftOwn, err := tagMatchupSide(db, f, o.t, picks, watched, "")
+			left, leftOwn, err := tagMatchupSide(db, f, o.t, picks, watched, hidden, "")
 			if err != nil {
 				return jvNull(), err
 			}
 			if !tagMatchupOwnEnough(f, leftOwn) {
 				continue
 			}
-			right, rightOwn, err := tagMatchupSide(db, o.t, f, picks, watched, "")
+			right, rightOwn, err := tagMatchupSide(db, o.t, f, picks, watched, hidden, "")
 			if err != nil {
 				return jvNull(), err
 			}

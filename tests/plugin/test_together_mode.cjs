@@ -169,7 +169,7 @@ assert.equal(context.moodCountsText({ scenes: 1200, matching: 1, unknown: { age:
   context.React.useState = () => { const index = hook++; return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }]; };
   context.React.useRef = () => context.togetherSaveInFlight;
   context.React.Fragment = "fragment";
-  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", MoodRanges: "mood-ranges", uuid: () => "created", useCuratorActivity() {} });
+  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", MatchupClipTagsSetting: "matchup-clip-tags-setting", MoodRanges: "mood-ranges", uuid: () => "created", useCuratorActivity() {} });
   context.operation = async (args) => ({ config: { moods: args.values.moods } });
   vm.runInContext(settingsSource.slice(0, settingsSource.indexOf("  // Manage shell")), context);
   function settings() { hook = 0; return nodes(context.SettingsPanel({ diversityEnabled: null })); }
@@ -212,6 +212,16 @@ assert.equal(context.moodCountsText({ scenes: 1200, matching: 1, unknown: { age:
   await settings().find((node) => node.type === "button" && node.children[0] === "Delete mood").props.onClick();
   assert.equal(state[0].moods.length, 0);
   assert.equal(settings().some((node) => node.type === context.FilterTokens), false);
+  // The tags matchup clips leave out save as id and name only.
+  vm.runInContext(source.slice(source.indexOf("  function MatchupClipTagsSetting("), source.indexOf("  // Why this machine can't write scene hooks")), context);
+  let sent, config;
+  context.operation = async (args) => { sent = args; return { config: args.values }; };
+  context.React.useState = (initial) => [initial, () => {}];
+  const clipTags = nodes(context.MatchupClipTagsSetting({ config: {}, onConfig: (value) => { config = value; } })).find((node) => node.type === context.FilterTokens);
+  assert.equal(clipTags.props.values.length, 0, "nothing is left out by default");
+  await clipTags.props.onChange([{ id: 42, name: "Theme", extra: "discard" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), { operation: "update_config", values: { matchup_excluded_tags: [{ id: "42", name: "Theme" }] } });
+  assert.equal(config.matchup_excluded_tags.length, 1);
   context.React.useState = originalUseState;
 
   context.operation = originalOperation;
