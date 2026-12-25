@@ -10,7 +10,11 @@ let refs, states, effects, cleanups, mounted;
 const React = {
   createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
   useRef: (value) => { refs.push({ current: refs.length === 0 ? mounted : value }); return refs[refs.length - 1]; },
-  useState: (value) => { states.push(value); return [value, () => {}]; },
+  useState: (initial) => {
+    const value = typeof initial === "function" ? initial() : initial;
+    states.push(value);
+    return [value, () => {}];
+  },
   useEffect: (effect) => { effects.push(effect); },
 };
 let saved;
@@ -233,6 +237,42 @@ for (const mode of ["muted", "remember"]) {
   choose(mode);
   swipe("left", next[0], -60, 5);
   assert.deepEqual(aloud(), [false, false, false]);
+}
+
+// A copy prefetched while a clip is shown doesn't replace its source: that
+// restarts the clip and drops its sound. The next card does use the copy.
+{
+  let count = 0;
+  const shown = [], revoked = [];
+  context.URL = { createObjectURL: () => `blob:${count++}`, revokeObjectURL: (url) => revoked.push(url) };
+  context.document = { querySelectorAll: () => shown.map((src) => ({ getAttribute: () => src })) };
+  const plainState = React.useState;
+  const mount = () => {
+    const kept = [];
+    return () => {
+      let at = 0;
+      React.useState = (initial) => {
+        const slot = at++;
+        if (!(slot in kept)) kept[slot] = typeof initial === "function" ? initial() : initial;
+        return [kept[slot], () => {}];
+      };
+      const card = context.MatchupClip({ example: "7", slot: "left" });
+      React.useState = plainState;
+      return card.children.find((child) => child.type === "video").props.src;
+    };
+  };
+  const card = mount();
+  assert.equal(card(), "/scene/7/preview");
+  context.keepMatchupClip("/scene/7/preview", {});
+  assert.equal(card(), "/scene/7/preview", "the source stays while shown");
+  assert.equal(mount()(), "blob:0");
+
+  // Letting old copies go spares the ones a card still shows.
+  shown.push("blob:0");
+  for (let id = 100; id < 160; id++) context.keepMatchupClip(`/scene/${id}/preview`, {});
+  assert.ok(!revoked.includes("blob:0"));
+  assert.equal(mount()(), "blob:0");
+  assert.equal(count - revoked.length, 48);
 }
 
 // Every clip area offers the speaker.
