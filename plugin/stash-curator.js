@@ -4245,15 +4245,21 @@
   const MATCHUP_CLIP_PREFETCH = 3;
   // Prefetched clips, kept in memory: a card plays its clip from here with no
   // request at all (Stash sends previews as no-cache, so the browser would
-  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP.
+  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP, except
+  // those a card still shows.
   const MATCHUP_CLIP_KEEP = 48;
   const matchupClipBlobs = new Map();
   function keepMatchupClip(url, blob) {
     matchupClipBlobs.set(url, URL.createObjectURL(blob));
-    while (matchupClipBlobs.size > MATCHUP_CLIP_KEEP) {
-      const [oldest, objectUrl] = matchupClipBlobs.entries().next().value;
+    let extra = matchupClipBlobs.size - MATCHUP_CLIP_KEEP;
+    if (extra <= 0) return;
+    const shown = new Set([...document.querySelectorAll("video")].map((clip) => clip.getAttribute("src")));
+    for (const [oldest, objectUrl] of matchupClipBlobs) {
+      if (extra <= 0) break;
+      if (shown.has(objectUrl)) continue;
       matchupClipBlobs.delete(oldest);
       URL.revokeObjectURL(objectUrl);
+      extra -= 1;
     }
   }
   // A clip's video: its marker's stream, or the scene's preview.
@@ -4274,6 +4280,9 @@
     // The screenshot shows until the clip plays from where it starts (past
     // the intro), then the clip fades in over it: no jump in the picture.
     const [playing, setPlaying] = React.useState(false);
+    // Chosen once: a prefetched copy that lands while the clip is shown must
+    // not replace its source, which restarts the clip and drops its sound.
+    const [src] = React.useState(() => matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example));
     const showWhenReady = (event) => { if (!event.currentTarget.seeking) setPlaying(true); };
     const video = React.useRef(null);
     const release = React.useRef(null);
@@ -4318,7 +4327,7 @@
       React.createElement("video", {
         ref: attach,
         className: `scene-card-image card-section${playing ? " is-playing" : ""}`,
-        src: matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example),
+        src,
         onPlaying: showWhenReady,
         onSeeked: showWhenReady,
         muted: true,
