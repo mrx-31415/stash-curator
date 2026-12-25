@@ -37,6 +37,7 @@ function video() {
     removeEventListener(name, listener) { listeners[name] = (listeners[name] || []).filter((fn) => fn !== listener); },
     fire(name, pointerType = "mouse") { (listeners[name] || []).forEach((listener) => listener({ pointerType })); },
     play() { this.plays++; return Promise.resolve(); },
+    load() { this.loads = (this.loads || 0) + 1; },
   };
 }
 function render(clip, slot) {
@@ -120,6 +121,10 @@ assert.equal(second.muted, false);
 removeFirst.forEach((cleanup) => cleanup());
 assert.equal(second.muted, false);
 cleanups.forEach((cleanup) => cleanup());
+// Taps the clips hear about, and whether the browser still counts the last one.
+const taps = {};
+context.navigator = { userActivation: { isActive: false } };
+context.document = { addEventListener(name, listener) { taps[name] = listener; } };
 let intersect;
 context.IntersectionObserver = class {
   constructor(callback) { intersect = callback; }
@@ -273,6 +278,33 @@ for (const mode of ["muted", "remember"]) {
   assert.ok(!revoked.includes("blob:0"));
   assert.equal(mount()(), "blob:0");
   assert.equal(count - revoked.length, 48);
+}
+
+// Some phones only let a clip sound if it was loaded or played shortly after a
+// tap. A tap unlocks every clip, also those not swiped to yet.
+{
+  const { matchupClipUnlock, activation } = vm.runInContext("({ matchupClipUnlock, activation: navigator.userActivation })", context);
+  const onScreen = { ...video(), paused: false }, offScreen = { ...video(), paused: true };
+  matchupClipUnlock.register(onScreen);
+  matchupClipUnlock.register(offScreen);
+  taps.pointerup();
+  assert.deepEqual([onScreen.plays, offScreen.loads], [0, undefined], "a swipe is not a tap");
+  activation.isActive = true;
+  taps.pointerup();
+  taps.click();
+  assert.deepEqual([onScreen.plays, onScreen.loads], [1, undefined], "a playing clip is not restarted");
+  assert.deepEqual([offScreen.plays, offScreen.loads], [0, 1], "each clip is unlocked once");
+  // The next round's clips appear while the tap that picked still counts.
+  const nextRound = { ...video(), paused: true };
+  matchupClipUnlock.register(nextRound);
+  assert.equal(nextRound.loads, 1);
+  // A clip that left the page is let go.
+  activation.isActive = false;
+  const gone = { ...video(), paused: true };
+  matchupClipUnlock.register(gone)();
+  activation.isActive = true;
+  taps.pointerup();
+  assert.equal(gone.loads, undefined);
 }
 
 // Every clip area offers the speaker.

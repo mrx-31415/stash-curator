@@ -378,6 +378,8 @@ and move to the next round. Tap its speaker to silence it. In every mode, turn o
 If your browser blocks sound, click the speaker to start it. Clips only have
 sound when Stash generated its previews with audio (**Settings → System →
 Preview generation**).
+On a phone, tap anywhere on the page once before the first swipe: browsers
+keep pages silent until you do.
 
 ### Performer matchups
 

@@ -4238,6 +4238,35 @@
     };
   })();
 
+  // Some phone browsers only let a clip sound if it was itself loaded or
+  // played shortly after a tap, and a swipe is not a tap. So a tap unlocks
+  // every matchup clip on the page, not just the one on screen, and clips that
+  // appear while the last tap still counts are unlocked at once.
+  const matchupClipUnlock = (() => {
+    const locked = new Set();
+    let listening = false;
+    const unlock = () => {
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      for (const node of locked) {
+        // Loading would restart a clip that plays; playing it again does not.
+        if (node.paused) node.load();
+        else node.play().catch(() => {});
+      }
+      locked.clear();
+    };
+    return {
+      register(node) {
+        if (!listening) {
+          listening = true;
+          for (const name of ["pointerup", "click", "keydown"]) document.addEventListener(name, unlock, { capture: true, passive: true });
+        }
+        locked.add(node);
+        if (navigator.userActivation?.isActive) unlock();
+        return () => locked.delete(node);
+      },
+    };
+  })();
+
   // On a phone a tap on the clip picks it (the card is the button there);
   // a long press still opens the scene. Elsewhere the clip opens the scene.
   const MATCHUP_PHONE_WIDTH = 760;
@@ -4292,7 +4321,8 @@
       video.current = node;
       if (!node) return;
       keepPreviewMuted(node);
-      release.current = matchupClipVisibility.register(node, (visible) => {
+      const forget = matchupClipUnlock.register(node);
+      const unwatch = matchupClipVisibility.register(node, (visible) => {
         if (visible) {
           node.preload = "auto";
           if (previewSound.follows(slot) && ![...previewSound.active.values()].includes(slot)) {
@@ -4305,6 +4335,7 @@
           node.pause?.();
         }
       });
+      release.current = () => { forget(); unwatch(); };
     }, [slot]);
     React.useEffect(() => () => release.current?.(), []);
     return React.createElement(
