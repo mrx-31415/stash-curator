@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.80.0](https://github.com/mrx-31415/stash-curator/compare/v0.79.1...v0.80.0) (2026-12-25)
+
+
+### Features
+
+* leave scenes with chosen tags out of matchup clips ([#606](https://github.com/mrx-31415/stash-curator/issues/606)) ([acef1a1](https://github.com/mrx-31415/stash-curator/commit/acef1a1e6cb6f9f94e71b13e6e11679adfd46b62))
+
 ## [0.79.1](https://github.com/mrx-31415/stash-curator/compare/v0.79.0...v0.79.1) (2026-12-25)
 
 
