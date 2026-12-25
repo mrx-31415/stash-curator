@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.79.0](https://github.com/mrx-31415/stash-curator/compare/v0.78.2...v0.79.0) (2026-12-25)
+
+
+### Features
+
+* give a scene a thumbs up or down after watching it ([#601](https://github.com/mrx-31415/stash-curator/issues/601)) ([0c730e1](https://github.com/mrx-31415/stash-curator/commit/0c730e1c212139fcdebf8f001f8ffaacd0b85149))
+* set performer age, length and resolution in a mood ([#602](https://github.com/mrx-31415/stash-curator/issues/602)) ([1356400](https://github.com/mrx-31415/stash-curator/commit/13564009e7b7ef2b6065d1769d0e0689f69e1c5e))
+
 ## [0.78.2](https://github.com/mrx-31415/stash-curator/compare/v0.78.1...v0.78.2) (2026-12-25)
 
 
