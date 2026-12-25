@@ -154,6 +154,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opRestartWorker(pluginDir, payload)
 	case "round_trip":
 		return opRoundTrip(pluginDir, payload)
+	case "get_mood_counts":
+		return opGetMoodCounts(pluginDir, payload)
 	case "get_config":
 		return opGetConfig(pluginDir, payload)
 	case "get_job_status":
