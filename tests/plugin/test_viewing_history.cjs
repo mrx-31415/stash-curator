@@ -29,6 +29,8 @@ const data = {
 const calls = [];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const configured = [];
+const given = [];
+let thumbs = null;
 let states = [];
 const context = {
   React: {
@@ -47,6 +49,8 @@ const context = {
   getPluginSettings: async () => ({ homeForYou: true, pauseLearning: true }),
   configurePlugin: async (values) => { configured.push(values); },
   scheduleModelUpdate: () => {},
+  useSceneThumbs: () => [thumbs, (...args) => given.push(args)],
+  SceneThumbs: "thumbs",
   clearSlateCache: () => {},
   Button: "button", ButtonGroup: "group", NavLink: "link", FontAwesomeIcon: "icon",
   faPause: "pause", faPlayCircle: "play", faFilm: "film",
@@ -120,6 +124,14 @@ const panel = (filter = "all", selected = new Set()) => {
   assert.match(text(bar), /2 selected/);
   await all(bar, (node) => node.type === "button" && text(node) === "Don’t count")[0].props.onClick();
   assert.deepEqual(plain(calls.pop().watches.map((w) => w.scene_id)), ["1", "4"]);
+
+  // Thumbs show once known, not for a scene that is gone, and act on its scene.
+  assert.equal(all(page, (node) => node.type === "thumbs").length, 0);
+  thumbs = { 2: "thumb_up" };
+  const controls = all(panel(), (node) => node.type === "thumbs");
+  assert.deepEqual(plain(controls.map((node) => node.props.thumb ?? null)), [null, "thumb_up"]);
+  controls[1].props.onSet(null);
+  assert.deepEqual(given, [["2", null]]);
 
   // Counted only: no uncounted rows and no pause marker.
   const counted = panel("counted");

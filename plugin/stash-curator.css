@@ -9171,6 +9171,13 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   min-width: 7rem;
 }
 
+/* A scene's Curator thumbs, on its own page and in Viewing history. */
+.curator-scene-thumbs { align-items: center; display: inline-flex; flex: none; gap: 0.1rem; }
+.curator-scene-thumb.btn-link { color: var(--curator-text-muted); min-height: 2rem; min-width: 2rem; padding: 0.2rem 0.4rem; }
+.curator-scene-thumb.btn-link:hover { color: var(--curator-text); }
+.curator-scene-thumb.btn-link.is-up.is-on { color: #5cc19c; }
+.curator-scene-thumb.btn-link.is-down.is-on { color: #e0645c; }
+
 .curator-viewing-empty {
   color: var(--curator-text-muted);
   padding: 1.5rem;

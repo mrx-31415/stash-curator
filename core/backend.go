@@ -234,6 +234,10 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opSubmitExternalSceneReasons(pluginDir, payload)
 	case "submit_feedback":
 		return opSubmitFeedback(pluginDir, payload)
+	case "get_scene_thumbs":
+		return opGetSceneThumbs(pluginDir, payload)
+	case "set_scene_thumb":
+		return opSetSceneThumb(pluginDir, payload)
 	case "correct_feedback":
 		return opCorrectFeedback(pluginDir, payload)
 	case "get_scene_reason_candidates":
