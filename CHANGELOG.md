@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.78.2](https://github.com/mrx-31415/stash-curator/compare/v0.78.1...v0.78.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep a matchup clip's sound when its prefetched copy lands ([#599](https://github.com/mrx-31415/stash-curator/issues/599)) ([07c80c1](https://github.com/mrx-31415/stash-curator/commit/07c80c1074619da6ce1b201fb761a7b6dea3062f))
+
 ## [0.78.1](https://github.com/mrx-31415/stash-curator/compare/v0.78.0...v0.78.1) (2026-12-23)
 
 
