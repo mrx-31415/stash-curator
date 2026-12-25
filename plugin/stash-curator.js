@@ -17269,6 +17269,31 @@
       status && React.createElement("span", { className: "curator-settings-saving", role: "status" }, status)
     );
   }
+  // Scenes matchups leave out of their clips (core/matchupclips.go): a
+  // compilation's preview often shows everyone but the one you're judging.
+  function MatchupClipTagsSetting({ config, onConfig }) {
+    const [saving, setSaving] = React.useState(false);
+    const [error, setError] = React.useState("");
+    async function save(tags) {
+      setSaving(true); setError("");
+      try {
+        const values = { matchup_excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) };
+        onConfig((await operation({ operation: "update_config", values })).config);
+      } catch (failure) {
+        setError(failure.message);
+      } finally {
+        setSaving(false);
+      }
+    }
+    return React.createElement("div", { className: "curator-settings-group" },
+      React.createElement("h3", null, "Matchup clips"),
+      React.createElement("p", { className: "curator-record-meta" }, "Leave scenes with these tags out of the clips in performer, studio and tag matchups, for example compilations. Child tags count too. Who comes up, your ladders and recommendations stay the same. If nothing else is left to show, the clips stay."),
+      React.createElement("fieldset", { className: "curator-together-picker", disabled: saving, "aria-busy": saving },
+        React.createElement(FilterTokens, { kind: "tag", label: "Leave out scenes tagged", values: config.matchup_excluded_tags || [], onChange: save })),
+      saving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…"),
+      error && React.createElement("div", { className: "alert alert-danger", role: "alert" }, error)
+    );
+  }
   // Why this machine can't write scene hooks (from get_config), or "".
   let sceneHooksUnsupported = "";
   function SettingsPanel({ diversityEnabled, diversitySaving, onToggleDiversity, onMoodsSaved, onConfigSaved }) {
@@ -17425,6 +17450,7 @@
         )
       ),
       React.createElement(LaneGroupsSetting, { config, onConfig: setConfig }),
+      React.createElement(MatchupClipTagsSetting, { config, onConfig: setConfig }),
       React.createElement("div", { className: "curator-settings-group" },
         React.createElement("h3", null, "Playback"), React.createElement(PreviewAudioSetting), React.createElement(PreviewLanesSetting), React.createElement(RouletteAnimationSetting)),
       SETTINGS_FIELD_GROUPS.map((group) => React.createElement(

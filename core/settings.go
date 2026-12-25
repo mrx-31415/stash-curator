@@ -32,6 +32,7 @@ var defaultPluginConfig = jvObj(
 	jvKey("performer_takes", jvBool(false)),
 	jvKey("performer_facts", jvBool(false)),
 	jvKey("together_excluded_tags", jvArr()),
+	jvKey("matchup_excluded_tags", jvArr()),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
 	jvKey("lane_groups", jvArr()),
 	jvKey("lane_group_size", jvInt(50)),
@@ -308,6 +309,9 @@ func validateConfig(values jVal) error {
 		}
 	}
 	if err := validateLaneGroups(values); err != nil {
+		return err
+	}
+	if err := validateMatchupExcludedTags(values); err != nil {
 		return err
 	}
 	if tags := values.get("together_excluded_tags"); tags.kind != jNull {

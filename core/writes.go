@@ -1261,6 +1261,7 @@ var allowedConfigKeys = map[string]bool{
 	"lane_groups":                            true,
 	"lane_group_size":                        true,
 	"together_excluded_tags":                 true,
+	"matchup_excluded_tags":                  true,
 	"page_size":                              true,
 	"recommendation_endless_scroll":          true,
 	"diversity_enabled":                      true,
