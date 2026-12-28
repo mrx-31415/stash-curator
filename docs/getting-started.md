@@ -28,13 +28,17 @@ required; viewing history and feedback make the model more personal over time.
 In Stash, open **Settings → Plugins → Available Plugins**, add this source, and refresh:
 
 ```text
-https://mrx-31415.github.io/stash-curator/index.yml
+https://mrx-31415.github.io/stash-plugins/main/index.yml
 ```
 
 Install **Stash Curator**, reload plugins, then refresh the browser page. Curator
 appears as a compass in Stash's main navigation.
 See [Stash's plugin guide](https://docs.stashapp.cc/in-app-manual/plugins/)
 if you are adding a plugin source for the first time.
+
+Already installed from `https://mrx-31415.github.io/stash-curator/index.yml`? That source keeps
+getting every update, so there is nothing to change. Adding the one above as well
+isn't needed, and could install a second copy of Curator.
 
 ### Smaller downloads
 
@@ -51,7 +55,7 @@ architecture, even when the host is Windows or macOS.
 | Windows x86-64 | [index-windows-amd64.yml](https://mrx-31415.github.io/stash-curator/index-windows-amd64.yml) | `stash-curator-windows-amd64.zip` |
 | macOS Intel | [index-darwin-amd64.yml](https://mrx-31415.github.io/stash-curator/index-darwin-amd64.yml) | `stash-curator-darwin-amd64.zip` |
 | macOS Apple silicon | [index-darwin-arm64.yml](https://mrx-31415.github.io/stash-curator/index-darwin-arm64.yml) | `stash-curator-darwin-arm64.zip` |
-| All supported platforms | [index.yml](https://mrx-31415.github.io/stash-curator/index.yml) | `stash-curator.zip` |
+| All supported platforms | [index.yml](https://mrx-31415.github.io/stash-plugins/main/index.yml) | `stash-curator.zip` |
 
 Use one Curator source at a time. When switching an existing installation, keep
 the source's **Local Path** unchanged so Stash updates the existing plugin folder

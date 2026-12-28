@@ -36,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "dist" / "stash-curator.zip"
 DEV_OUTPUT = ROOT / "dist" / "dev" / "stash-curator.zip"
+DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Shipped platforms mirror Stash's own release matrix (no 32-bit, no
 # windows-arm64). Binary names use Go's GOOS/GOARCH naming; the resolver in
@@ -180,6 +181,15 @@ def dev_version() -> str:
     return f"{base}+dev.{count}.{git('rev-parse', '--short', 'HEAD')}"
 
 
+def dev_date() -> str:
+    """The checked-out commit's date (UTC): rebuilding the dev source from the
+    same commit must not offer its users an update."""
+    timestamp = subprocess.run(
+        ["git", "log", "-1", "--format=%ct"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    return datetime.fromtimestamp(int(timestamp), UTC).strftime(DATE_FORMAT)
+
+
 def core_binary_name(goos: str, goarch: str) -> str:
     suffix = ".exe" if goos == "windows" else ""
     return f"curator-core-{goos}-{goarch}{suffix}"
@@ -309,6 +319,7 @@ def build(
     output: Path = OUTPUT,
     plugin_version: str | None = None,
     platforms: tuple[tuple[str, str], ...] = SHIPPED_PLATFORMS,
+    build_date: str | None = None,
 ) -> Path:
     """Package the plugin. Restricting ``platforms`` (the integration tests
     need only the host's Linux binary) skips the other cross-compiles; such
@@ -360,7 +371,7 @@ def build(
                     relative = path.relative_to(staging)
                     if relative.as_posix() not in excluded:
                         archive.write(path, relative)
-    build_date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    build_date = build_date or datetime.now(UTC).strftime(DATE_FORMAT)
     for archive_path, index_name, _ in archives:
         digest = sha256(archive_path.read_bytes()).hexdigest()
         (output.parent / index_name).write_text(
@@ -403,6 +414,6 @@ if __name__ == "__main__":
         else SHIPPED_PLATFORMS
     )
     if args.dev:
-        print(build(DEV_OUTPUT, dev_version(), selected))
+        print(build(DEV_OUTPUT, dev_version(), selected, dev_date()))
     else:
         print(build(platforms=selected))
