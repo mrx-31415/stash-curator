@@ -109,6 +109,7 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "performer_takes": False,
     "performer_facts": False,
     "together_excluded_tags": [],
+    "matchup_excluded_tags": [],
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "lane_groups": [],
     "lane_group_size": 50,
@@ -1854,6 +1855,7 @@ class CuratorAPI:
             "lane_groups",
             "lane_group_size",
             "together_excluded_tags",
+            "matchup_excluded_tags",
             "page_size",
             "recommendation_endless_scroll",
             "diversity_enabled",
@@ -2007,6 +2009,19 @@ class CuratorAPI:
                 raise ValueError(
                     "together_excluded_tags entries must have nonempty string id and name"
                 )
+        matchup_tags = values.get("matchup_excluded_tags")
+        if matchup_tags is not None and (
+            not isinstance(matchup_tags, list)
+            or len(matchup_tags) > 50
+            or any(
+                not isinstance(tag, dict)
+                or any(not isinstance(tag.get(key), str) or not tag[key] for key in ("id", "name"))
+                for tag in matchup_tags
+            )
+        ):
+            raise ValueError(
+                "matchup_excluded_tags must be a list of at most 50 tags with an id and a name"
+            )
         diversity = values.get("diversity_enabled")
         if diversity is not None and not isinstance(diversity, bool):
             raise ValueError("diversity_enabled must be true or false")

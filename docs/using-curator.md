@@ -112,8 +112,8 @@ gone a couple of hours or more, it counts what is new since your last visit in t
 browser: scenes added to your library, how many of them arrived from Whisparr, and
 model updates to your picks. Each count opens the matching page.
 
-The same line shows **This week**: Curator picks you watched and how many you rated
-70 or higher (or gave a thumbs up). Click it for **Your week with Curator**: the
+The same line shows **This week**: Curator picks you watched and how many you liked:
+a thumbs up, or a Stash rating of 70 or higher (3.5 stars). Click it for **Your week with Curator**: the
 minutes you watched from Curator each day, your best find (a pick from a studio you
 had not played before), and what you taught Curator through feedback and tag
 answers. Hide the line with **×**; the weekly summary stays hidden until next week.
@@ -125,7 +125,7 @@ is read from Curator's own data and never leaves your machine.
 In the first ten days of a month, **Your <month>, rewound** offers a short story
 about the month before: picks watched and time spent, your studio of the month, your
 best discovery, how your taste moved (from Insights), Curator's hit rate (picks you
-rated well, against the month before), how much of your watching was new to you, and
+liked, against the month before), how much of your watching was new to you, and
 a first pick for the new month. Cards move on by themselves (use the arrows or
 **Pause**; with reduced motion they wait for you). It shows once per month until
 you watch or dismiss it.
@@ -342,6 +342,10 @@ Under **Manage → Settings → Page settings → Detail page controls**, choose
 inside the existing toolbar, or **Off** to hide these page controls. In Small mode,
 expanding moves the details below the toolbar; collapsing returns the icons to it.
 
+On a scene page the bar also has Curator's **thumbs up** and **thumbs down**, so you can
+say what you thought after watching. The lit one is your answer; press it again to take
+it back, or press the other to change it.
+
 Performer details separate scene evidence, favorite/rating, and similar-performer
 inference. They name the similar performers used by the published model and link
 to up to eight scenes with the strongest learning evidence. Those scenes are model
@@ -374,6 +378,15 @@ and move to the next round. Tap its speaker to silence it. In every mode, turn o
 If your browser blocks sound, click the speaker to start it. Clips only have
 sound when Stash generated its previews with audio (**Settings → System →
 Preview generation**).
+On a phone, tap anywhere on the page once before the first swipe: browsers
+keep pages silent until you do.
+
+Some previews say little about who or what you're comparing, such as a
+compilation's. Under **Manage → Settings → Matchup clips**, pick the tags whose
+scenes performer, studio and tag matchups leave out of their clips. Child tags
+count too. It only changes the clips: the same performers, studios and tags come
+up, and your ladders and recommendations stay as they are. When every scene has one
+of these tags, their clips are shown anyway.
 
 ### Performer matchups
 
@@ -654,6 +667,10 @@ studio from it. Answered scenes are not asked again.
 mood hides scenes with any of its **Excluded tags** and, when it has **Included
 tags**, shows only scenes with all of them, or with any of them when you choose
 **Match any**. A tag's descendants count as the tag.
+A mood can also set a range for **Performer age**, **Length** and **Resolution**. Age is
+how old a performer was when the scene was made; one performer in the range is enough,
+and you can choose whose age counts. Scenes missing a birthdate, scene date or file
+details are kept, and the line under the ranges says how many there are.
 Create, rename, delete, and edit moods under
 **Manage → Settings → Recommendations → Moods**. Search and select tags as
 in Performer Hunt; changes save automatically. Choose one mood or **Off** in the
@@ -1159,6 +1176,8 @@ row per watch. A row joins Curator's player sessions with the play Stash recorde
 same time; a play Stash recorded elsewhere (another device or app) shows as *Stash
 history*. Each row says whether it counts and why not: *paused* or *your choice*.
 
+- **Thumbs up** / **thumbs down** on a row say what you thought of that scene, also
+  long after watching. They are the same thumbs as on the scene's own page.
 - **Don't count** / **Count** on a row changes that play; select rows to change several.
 - **Don't count [the last hour / today / the last 7 days] → Apply** covers a period.
 - **Pause learning** at the top switches the *Pause learning from viewing* setting.

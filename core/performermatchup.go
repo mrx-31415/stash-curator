@@ -662,6 +662,10 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		}
 	}
 
+	hidden, err := matchupHiddenScenes(db)
+	if err != nil {
+		return jvNull(), err
+	}
 	used := map[string]bool{}
 	pairs := jvArr()
 	// add describes a pair and keeps it when both sides have scenes of their
@@ -671,11 +675,11 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		if a.performerID == placeID {
 			rotation = placeRotation
 		}
-		left, leftOwn, err := matchupSide(db, a, b.performerID, rotation)
+		left, leftOwn, err := matchupSide(db, a, b.performerID, rotation, hidden)
 		if err != nil || leftOwn == 0 {
 			return err
 		}
-		right, rightOwn, err := matchupSide(db, b, a.performerID, 0)
+		right, rightOwn, err := matchupSide(db, b, a.performerID, 0, hidden)
 		if err != nil || rightOwn == 0 {
 			return err
 		}
@@ -1534,9 +1538,9 @@ func orderMatchupExamples(scenes []matchupExample) {
 
 // matchupSide describes one performer with example scenes from their
 // available library scenes, never one that also has the opponent (see
-// orderMatchupExamples). It also returns how many such scenes of their own
-// there are.
-func matchupSide(db dbx, c matchupCandidate, opponent string, rotation int) (jVal, int64, error) {
+// orderMatchupExamples) and hidden ones only when there is nothing else. It
+// also returns how many scenes of their own there are, hidden ones included.
+func matchupSide(db dbx, c matchupCandidate, opponent string, rotation int, hidden map[string]bool) (jVal, int64, error) {
 	picks := map[string]bool{}
 	for _, sceneID := range c.members {
 		picks[sceneID] = true
@@ -1570,6 +1574,8 @@ ORDER BY sp.scene_id`, opponent, c.performerID)
 		return jvNull(), 0, err
 	}
 	orderMatchupExamples(scenes)
+	own := int64(len(scenes))
+	scenes = matchupClips(scenes, hidden, func(s matchupExample) string { return s.id })
 	// rotation: a placement run shows its performer again and again, so each
 	// step starts a set further along their scenes (wrapping around).
 	if n := len(scenes); rotation > 0 && n > performerMatchupExamples {
@@ -1591,11 +1597,11 @@ ORDER BY sp.scene_id`, opponent, c.performerID)
 		jvKey("reach", jvFloat(c.reach)),
 		jvKey("pool_scenes", jvInt(int64(len(c.members)))),
 		jvKey("library_scenes", jvInt(c.library)),
-		jvKey("own_scenes", jvInt(int64(len(scenes)))),
+		jvKey("own_scenes", jvInt(own)),
 		jvKey("answers", jvInt(c.answers)),
 		jvKey("untested_favorite", jvBool(c.untestedFavorite)),
 		jvKey("examples", out),
-	), int64(len(scenes)), nil
+	), own, nil
 }
 
 func opSubmitPerformerMatchup(pluginDir string, payload jVal) (jVal, error) {

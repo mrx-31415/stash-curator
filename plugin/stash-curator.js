@@ -4238,6 +4238,35 @@
     };
   })();
 
+  // Some phone browsers only let a clip sound if it was itself loaded or
+  // played shortly after a tap, and a swipe is not a tap. So a tap unlocks
+  // every matchup clip on the page, not just the one on screen, and clips that
+  // appear while the last tap still counts are unlocked at once.
+  const matchupClipUnlock = (() => {
+    const locked = new Set();
+    let listening = false;
+    const unlock = () => {
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      for (const node of locked) {
+        // Loading would restart a clip that plays; playing it again does not.
+        if (node.paused) node.load();
+        else node.play().catch(() => {});
+      }
+      locked.clear();
+    };
+    return {
+      register(node) {
+        if (!listening) {
+          listening = true;
+          for (const name of ["pointerup", "click", "keydown"]) document.addEventListener(name, unlock, { capture: true, passive: true });
+        }
+        locked.add(node);
+        if (navigator.userActivation?.isActive) unlock();
+        return () => locked.delete(node);
+      },
+    };
+  })();
+
   // On a phone a tap on the clip picks it (the card is the button there);
   // a long press still opens the scene. Elsewhere the clip opens the scene.
   const MATCHUP_PHONE_WIDTH = 760;
@@ -4245,15 +4274,21 @@
   const MATCHUP_CLIP_PREFETCH = 3;
   // Prefetched clips, kept in memory: a card plays its clip from here with no
   // request at all (Stash sends previews as no-cache, so the browser would
-  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP.
+  // fetch them again). The oldest are let go past MATCHUP_CLIP_KEEP, except
+  // those a card still shows.
   const MATCHUP_CLIP_KEEP = 48;
   const matchupClipBlobs = new Map();
   function keepMatchupClip(url, blob) {
     matchupClipBlobs.set(url, URL.createObjectURL(blob));
-    while (matchupClipBlobs.size > MATCHUP_CLIP_KEEP) {
-      const [oldest, objectUrl] = matchupClipBlobs.entries().next().value;
+    let extra = matchupClipBlobs.size - MATCHUP_CLIP_KEEP;
+    if (extra <= 0) return;
+    const shown = new Set([...document.querySelectorAll("video")].map((clip) => clip.getAttribute("src")));
+    for (const [oldest, objectUrl] of matchupClipBlobs) {
+      if (extra <= 0) break;
+      if (shown.has(objectUrl)) continue;
       matchupClipBlobs.delete(oldest);
       URL.revokeObjectURL(objectUrl);
+      extra -= 1;
     }
   }
   // A clip's video: its marker's stream, or the scene's preview.
@@ -4274,6 +4309,9 @@
     // The screenshot shows until the clip plays from where it starts (past
     // the intro), then the clip fades in over it: no jump in the picture.
     const [playing, setPlaying] = React.useState(false);
+    // Chosen once: a prefetched copy that lands while the clip is shown must
+    // not replace its source, which restarts the clip and drops its sound.
+    const [src] = React.useState(() => matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example));
     const showWhenReady = (event) => { if (!event.currentTarget.seeking) setPlaying(true); };
     const video = React.useRef(null);
     const release = React.useRef(null);
@@ -4283,7 +4321,8 @@
       video.current = node;
       if (!node) return;
       keepPreviewMuted(node);
-      release.current = matchupClipVisibility.register(node, (visible) => {
+      const forget = matchupClipUnlock.register(node);
+      const unwatch = matchupClipVisibility.register(node, (visible) => {
         if (visible) {
           node.preload = "auto";
           if (previewSound.follows(slot) && ![...previewSound.active.values()].includes(slot)) {
@@ -4296,6 +4335,7 @@
           node.pause?.();
         }
       });
+      release.current = () => { forget(); unwatch(); };
     }, [slot]);
     React.useEffect(() => () => release.current?.(), []);
     return React.createElement(
@@ -4318,7 +4358,7 @@
       React.createElement("video", {
         ref: attach,
         className: `scene-card-image card-section${playing ? " is-playing" : ""}`,
-        src: matchupClipBlobs.get(matchupClipVideo(example)) || matchupClipVideo(example),
+        src,
         onPlaying: showWhenReady,
         onSeeked: showWhenReady,
         muted: true,
@@ -12120,6 +12160,59 @@
     return feedbackId;
   }
 
+  // The thumb each of these scenes has now, and a way to change it, for
+  // places outside the lanes. null until known; the buttons stay away then.
+  function useSceneThumbs(sceneIds) {
+    const [thumbs, setThumbs] = React.useState(null);
+    const key = sceneIds.join(",");
+    React.useEffect(() => {
+      if (!key) return undefined;
+      let live = true;
+      operation({ operation: "get_scene_thumbs", scene_ids: key.split(",") })
+        .then((result) => { if (live) setThumbs(result.thumbs); })
+        .catch(() => { if (live) setThumbs(null); });
+      return () => { live = false; };
+    }, [key]);
+    async function setThumb(sceneId, thumb) {
+      await operation({ operation: "set_scene_thumb", scene_id: String(sceneId), thumb, feedback_id: uuid() });
+      setThumbs((current) => ({ ...current, [sceneId]: thumb }));
+      scheduleModelUpdate();
+    }
+    return [thumbs, setThumb];
+  }
+  const SCENE_THUMBS = [
+    { type: "thumb_up", icon: faThumbsUp, label: "Thumbs up", title: "I liked this: more like it" },
+    { type: "thumb_down", icon: faThumbsDown, label: "Thumbs down", title: "Not for me: fewer like it" },
+  ];
+  // Press a thumb to give it, press it again to take it back.
+  function SceneThumbs({ thumb, onSet }) {
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    async function press(event, type) {
+      // On the scene page the buttons sit in a summary, which would toggle.
+      event.preventDefault();
+      event.stopPropagation();
+      setBusy(true);
+      setError("");
+      try { await onSet(thumb === type ? null : type); }
+      catch (failure) { setError(failure.message); }
+      finally { setBusy(false); }
+    }
+    return React.createElement("span", { className: "curator-scene-thumbs", role: "group", "aria-label": "Curator thumbs" },
+      SCENE_THUMBS.map((option) => React.createElement(Button, {
+        key: option.type, variant: "link", size: "sm", disabled: busy,
+        className: `curator-scene-thumb is-${option.type === "thumb_up" ? "up" : "down"}${thumb === option.type ? " is-on" : ""}`,
+        title: thumb === option.type ? "Take this back" : option.title,
+        "aria-label": option.label, "aria-pressed": thumb === option.type,
+        onClick: (event) => press(event, option.type),
+      }, React.createElement(FontAwesomeIcon, { icon: option.icon }))),
+      error && React.createElement("small", { className: "text-danger", role: "alert" }, error));
+  }
+  function ScenePageThumbs({ sceneId }) {
+    const [thumbs, setThumb] = useSceneThumbs([String(sceneId)]);
+    return thumbs && React.createElement(SceneThumbs, { thumb: thumbs[sceneId], onSet: (thumb) => setThumb(sceneId, thumb) });
+  }
+
   // Welcome back: what is new since the last visit and the week with
   // Curator, on one line at the top of For You (get_home_recap), and a pick
   // for tonight as the first cell of the card grid.
@@ -12258,7 +12351,7 @@
           "This week: ",
           React.createElement("strong", null, recap.picks_watched),
           recap.picks_watched === 1 ? " pick" : " picks",
-          recap.picks_watched > 0 && [", ", React.createElement("strong", { key: "rated" }, recap.rated_well), " rated well"],
+          recap.picks_watched > 0 && [", ", React.createElement("strong", { key: "rated" }, recap.rated_well), " liked"],
           React.createElement("span", { className: "curator-welcome-spark", "aria-hidden": "true" }, days.map((day) => React.createElement("i", { key: day.start, className: day.minutes === tallest && day.minutes > 0 ? "is-top" : undefined, style: { "--h": `${Math.max(12, Math.round((day.minutes / tallest) * 100))}%` } }))),
           React.createElement("span", { className: "curator-welcome-caret", "aria-hidden": "true" }, recapOpen ? "▴" : "▾")
         ),
@@ -12420,7 +12513,7 @@
       return React.createElement(React.Fragment, null,
         rise("curator-rewind-kicker", "Your studio of the month"),
         rise("curator-rewind-head curator-rewind-big", first.name),
-        rise("", `${first.scenes} ${first.scenes === 1 ? "scene" : "scenes"}${first.rated_well ? `, ${first.rated_well} rated well` : ""}.`),
+        rise("", `${first.scenes} ${first.scenes === 1 ? "scene" : "scenes"}${first.rated_well ? `, ${first.rated_well} liked` : ""}.`),
         rise("curator-rewind-bars", card.top.map((studio) => React.createElement("div", { key: studio.studio_id },
           React.createElement("span", null, studio.name, React.createElement("small", null, studio.scenes)),
           React.createElement("i", null, React.createElement("b", { style: { width: `${Math.round((studio.scenes / first.scenes) * 100 * ease)}%` } }))))));
@@ -12442,9 +12535,9 @@
       const shown = card.before === null ? card.rate : Math.round(card.before + (card.rate - card.before) * ease);
       return React.createElement(React.Fragment, null,
         rise("curator-rewind-kicker", "Curator's hit rate"),
-        rise("curator-rewind-head", "Picks you rated well"),
+        rise("curator-rewind-head", "Picks you liked"),
         rise("curator-rewind-ring",
-          React.createElement("svg", { width: 200, height: 200, viewBox: "0 0 200 200", role: "img", "aria-label": `${card.rate}% of picks rated well${card.before === null ? "" : `, ${card.before}% the month before`}` },
+          React.createElement("svg", { width: 200, height: 200, viewBox: "0 0 200 200", role: "img", "aria-label": `${card.rate}% of picks liked${card.before === null ? "" : `, ${card.before}% the month before`}` },
             React.createElement("circle", { cx: 100, cy: 100, r: 84, fill: "none", strokeWidth: 15, className: "curator-rewind-ring-track" }),
             React.createElement("circle", { cx: 100, cy: 100, r: 84, fill: "none", strokeWidth: 15, strokeLinecap: "round", pathLength: 100, strokeDasharray: 100, strokeDashoffset: 100 - shown, transform: "rotate(-90 100 100)", className: "curator-rewind-ring-arc" })),
           React.createElement("span", null, React.createElement("strong", null, `${shown}%`), card.before !== null && React.createElement("small", null, `${card.rate >= card.before ? "up" : "down"} from ${card.before}%`))),
@@ -13193,7 +13286,8 @@
       React.createElement(Button, { className: "curator-recap-hide", size: "sm", variant: "link", "aria-label": "Hide until next week", title: "Hide until next week", onClick: onHide }, "×"),
       React.createElement("div", { className: "curator-recap-main" },
         React.createElement("small", null, "Your week with Curator"),
-        React.createElement("p", { className: "curator-recap-headline" }, "You watched ", React.createElement("strong", null, React.createElement(CountUp, { value: recap.picks_watched })), recap.picks_watched === 1 ? " Curator pick" : " Curator picks", recap.picks_watched > 0 ? [" and rated ", React.createElement("strong", { key: "rated" }, React.createElement(CountUp, { value: recap.rated_well })), " of them well."] : "."),
+        React.createElement("p", { className: "curator-recap-headline" }, "You watched ", React.createElement("strong", null, React.createElement(CountUp, { value: recap.picks_watched })), recap.picks_watched === 1 ? " Curator pick" : " Curator picks", recap.rated_well > 0 ? [" and liked ", React.createElement("strong", { key: "liked" }, React.createElement(CountUp, { value: recap.rated_well })), "."] : "."),
+        recap.picks_watched > 0 && React.createElement("p", { className: "curator-recap-find" }, "Liked one? Give it a thumbs up on its scene page, or rate it 3.5 stars (7 out of 10) or more."),
         recap.best_find && React.createElement("p", { className: "curator-recap-find" }, "Best find: ", React.createElement("a", { href: `/scenes/${recap.best_find.scene_id}` }, recap.best_find.title || "a new scene"), ` from ${recap.best_find.studio}, a studio you hadn't watched before.`)),
       React.createElement("div", { className: "curator-recap-chart", role: "img", "aria-label": `Minutes watched from Curator picks: ${days.map((day) => `${day.label} ${day.minutes}`).join(", ")}` },
         days.map((day, index) => React.createElement("span", { key: day.start, className: "curator-recap-day" },
@@ -13520,6 +13614,65 @@
     if (known) return known.icon;
     const map = { score_review: faBalanceScale, similar: faClone, prune: faBroom, curate: faBullseye, expand: faGlobe, hunt: faCrosshairs };
     return map[lane] || faCompass;
+  }
+  // A mood's ranges. An empty box is no limit. A row saves once you leave it,
+  // not between its two boxes: saving locks the form, and half a range may
+  // not make sense yet.
+  function MoodRanges({ mood, onChange }) {
+    async function save(row, picked = {}) {
+      const boxes = [...row.querySelectorAll("input")];
+      const change = { ...picked };
+      for (const box of boxes) {
+        const value = box.value === "" ? null : Math.round(Number(box.value));
+        if (value !== (mood[box.name] || null)) change[box.name] = value;
+      }
+      if (!Object.keys(change).length || await onChange(change)) return;
+      for (const box of boxes) box.value = mood[box.name] || "";
+    }
+    const row = (label, ...fields) => React.createElement("div", {
+      role: "group", "aria-label": label,
+      onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) save(event.currentTarget); },
+      onKeyDown: (event) => { if (event.key === "Enter") save(event.currentTarget); },
+    }, React.createElement("span", null, label), React.createElement("div", null, ...fields));
+    const number = (name, label, placeholder, min, max) => React.createElement("input", {
+      key: `${mood.id}-${name}-${mood[name] || ""}`, name, type: "number", inputMode: "numeric", min, max,
+      className: "form-control form-control-sm", "aria-label": label, placeholder, defaultValue: mood[name] || "",
+    });
+    const pick = (name, label, options, read) => React.createElement("select", {
+      className: "form-control form-control-sm curator-select", "aria-label": label, value: String(mood[name] || ""),
+      onChange: (event) => save(event.target.closest("[role=group]"), { [name]: read(event.target.value) }),
+    }, options.map(([value, text]) => React.createElement("option", { key: value, value }, text)));
+    return React.createElement("div", { className: "curator-mood-ranges" },
+      row("Performer age",
+        number("min_age", "Lowest age", "from", 18, 100), React.createElement("i", null, "–"), number("max_age", "Highest age", "to", 18, 100),
+        pick("age_gender", "Whose age", MATCHUP_GENDERS.map((option) => [option.value || "", option.value ? option.label : "Anyone"]), (value) => value || null)),
+      row("Length, minutes",
+        number("min_minutes", "Shortest length in minutes", "from", 1, 1440), React.createElement("i", null, "–"), number("max_minutes", "Longest length in minutes", "to", 1, 1440)),
+      row("Resolution",
+        pick("min_height", "Lowest resolution", [["", "Any"], ["480", "480p or better"], ["720", "720p or better"], ["1080", "1080p or better"], ["2160", "4K"]], (value) => Number(value) || null)),
+      React.createElement(MoodCounts, { mood }));
+  }
+  // How many scenes the mood leaves, and which it keeps for lack of details.
+  function moodCountsText({ scenes, matching, unknown }) {
+    const some = (count) => `${count.toLocaleString()} ${count === 1 ? "scene" : "scenes"}`;
+    const missing = [
+      unknown.age > 0 && `${some(unknown.age)} without a known age`,
+      unknown.length > 0 && `${some(unknown.length)} without a known length`,
+      unknown.resolution > 0 && `${some(unknown.resolution)} without a known resolution`,
+    ].filter(Boolean);
+    return `Fits ${matching.toLocaleString()} of ${some(scenes)} in your library.${missing.length ? ` That includes ${missing.join(", ")}.` : ""}`;
+  }
+  function MoodCounts({ mood }) {
+    const [counts, setCounts] = React.useState(null);
+    const key = JSON.stringify(mood);
+    React.useEffect(() => {
+      let live = true;
+      operation({ operation: "get_mood_counts", mood_id: mood.id })
+        .then((data) => { if (live) setCounts(data); })
+        .catch(() => { if (live) setCounts(null); });
+      return () => { live = false; };
+    }, [key]);
+    return counts && React.createElement("small", { className: "curator-mood-note", role: "status" }, moodCountsText(counts));
   }
   function MoodMenu({ moods, moodID, disabled, onSelect, onManage }) {
     const menu = React.useRef(null);
@@ -17116,6 +17269,31 @@
       status && React.createElement("span", { className: "curator-settings-saving", role: "status" }, status)
     );
   }
+  // Scenes matchups leave out of their clips (core/matchupclips.go): a
+  // compilation's preview often shows everyone but the one you're judging.
+  function MatchupClipTagsSetting({ config, onConfig }) {
+    const [saving, setSaving] = React.useState(false);
+    const [error, setError] = React.useState("");
+    async function save(tags) {
+      setSaving(true); setError("");
+      try {
+        const values = { matchup_excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) };
+        onConfig((await operation({ operation: "update_config", values })).config);
+      } catch (failure) {
+        setError(failure.message);
+      } finally {
+        setSaving(false);
+      }
+    }
+    return React.createElement("div", { className: "curator-settings-group" },
+      React.createElement("h3", null, "Matchup clips"),
+      React.createElement("p", { className: "curator-record-meta" }, "Leave scenes with these tags out of the clips in performer, studio and tag matchups, for example compilations. Child tags count too. Who comes up, your ladders and recommendations stay the same. If nothing else is left to show, the clips stay."),
+      React.createElement("fieldset", { className: "curator-together-picker", disabled: saving, "aria-busy": saving },
+        React.createElement(FilterTokens, { kind: "tag", label: "Leave out scenes tagged", values: config.matchup_excluded_tags || [], onChange: save })),
+      saving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…"),
+      error && React.createElement("div", { className: "alert alert-danger", role: "alert" }, error)
+    );
+  }
   // Why this machine can't write scene hooks (from get_config), or "".
   let sceneHooksUnsupported = "";
   function SettingsPanel({ diversityEnabled, diversitySaving, onToggleDiversity, onMoodsSaved, onConfigSaved }) {
@@ -17236,7 +17414,7 @@
         ),
         React.createElement("div", { className: "curator-settings-together" },
           React.createElement("span", { className: "curator-record-title" }, "Moods"),
-          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with its included tags (all of them, or any one) and hides scenes with any excluded tag. Child tags count too. Changes save automatically."),
+          React.createElement("p", { className: "curator-record-meta" }, "Each mood shows only scenes with its included tags (all of them, or any one) and hides scenes with any excluded tag. Child tags count too. It can also set performer age when the scene was made, length and resolution. Changes save automatically."),
           React.createElement("fieldset", { className: "curator-together-picker", disabled: togetherSaving, "aria-busy": togetherSaving },
             React.createElement("div", { className: "curator-mood-create" },
               React.createElement("input", { className: "form-control form-control-sm", "aria-label": "New mood name", placeholder: "New mood name…", maxLength: 80, value: newMoodName, onChange: (event) => setNewMoodName(event.target.value), onKeyDown: (event) => { if (event.key === "Enter" && newMoodName.trim()) { event.preventDefault(); addMood(); } } }),
@@ -17264,13 +17442,15 @@
                   )
                 )
               ),
-              React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) })
+              React.createElement(FilterTokens, { kind: "tag", label: "Excluded tags", values: editingMood.excluded_tags, onChange: (tags) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) } : mood)) }),
+              React.createElement(MoodRanges, { mood: editingMood, onChange: (change) => saveMoods(moods.map((mood) => mood.id === editingMood.id ? { ...mood, ...change } : mood)) })
             )
           ),
           togetherSaving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…")
         )
       ),
       React.createElement(LaneGroupsSetting, { config, onConfig: setConfig }),
+      React.createElement(MatchupClipTagsSetting, { config, onConfig: setConfig }),
       React.createElement("div", { className: "curator-settings-group" },
         React.createElement("h3", null, "Playback"), React.createElement(PreviewAudioSetting), React.createElement(PreviewLanesSetting), React.createElement(RouletteAnimationSetting)),
       SETTINGS_FIELD_GROUPS.map((group) => React.createElement(
@@ -17387,7 +17567,7 @@
     );
   }
 
-  function ViewingRow({ watch, scene, missing, selected, busy, onSelect, onChoose }) {
+  function ViewingRow({ watch, scene, missing, selected, busy, thumbs, onSelect, onChoose, onThumb }) {
     const badge = viewingBadge(watch);
     const duration = scene?.files?.[0]?.duration;
     const title = scene ? scene.title || `Scene ${watch.scene_id}` : `Scene ${watch.scene_id}`;
@@ -17422,6 +17602,7 @@
           React.createElement("span", { className: "curator-viewing-source" }, viewingSource(watch))
         )
       ),
+      thumbs && !missing && React.createElement(SceneThumbs, { thumb: thumbs[watch.scene_id], onSet: onThumb }),
       React.createElement("span", { className: `curator-viewing-badge is-${badge.tone}` }, badge.label),
       React.createElement(
         Button,
@@ -17455,6 +17636,7 @@
       return () => { active = false; };
     }, [version, pages]);
     const ids = [...new Set(items.map((item) => item.scene_id))];
+    const [thumbs, setThumb] = useSceneThumbs(ids);
     const scenesQuery = GQL.useFindScenesQuery({
       variables: { filter: { per_page: Math.max(1, ids.length) }, scene_ids: ids.map(Number) },
       skip: ids.length === 0,
@@ -17620,7 +17802,8 @@
           }
           const key = row.key;
           return React.createElement(ViewingRow, {
-            key, watch: row.watch, scene: scenes.get(String(row.watch.scene_id)), missing: Boolean(scenesQuery.data) && !scenes.has(String(row.watch.scene_id)), selected: selected.has(key), busy,
+            key, watch: row.watch, scene: scenes.get(String(row.watch.scene_id)), missing: Boolean(scenesQuery.data) && !scenes.has(String(row.watch.scene_id)), selected: selected.has(key), busy, thumbs,
+            onThumb: (thumb) => setThumb(row.watch.scene_id, thumb),
             onSelect: () => toggleSelected(key),
             onChoose: () => chooseWatches([row.watch], row.watch.counted ? "exclude" : "include"),
           });
@@ -20560,6 +20743,7 @@
     return React.createElement("details", { className: "curator-entity-panel", "aria-label": "Curator affinity details" },
       React.createElement("summary", { className: "curator-entity-summary" },
         React.createElement(CuratorContextControls, { type, id, label, details, className: "curator-entity-actions" }),
+        type === "scene" && React.createElement(ScenePageThumbs, { sceneId: id }),
         (error || !details) && React.createElement("small", null, error ? "Unavailable" : "Loading…")
       ),
       error ? React.createElement("p", { role: "alert" }, "Curator details could not be loaded. Check that a recommendation model is available, then reload this page.")

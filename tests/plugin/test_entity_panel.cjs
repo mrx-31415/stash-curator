@@ -33,7 +33,7 @@ const context = {
     disconnect() { observerDisconnected = true; }
   },
   operation: (args) => { request = args; return context.pending; },
-  CuratorContextControls() {}, CuratorAffinityGauge() {}, ExplanationView() {}, FontAwesomeIcon: "icon", faCompass: "compass", NavLink: "link",
+  CuratorContextControls() {}, ScenePageThumbs() {}, CuratorAffinityGauge() {}, ExplanationView() {}, FontAwesomeIcon: "icon", faCompass: "compass", NavLink: "link",
   clamp01: (value) => Math.max(0, Math.min(1, value)),
   formatAppealValue: (value) => `${value > 0 ? "+" : ""}${value.toFixed(2)}`,
   formatSigned: (value) => `${value >= 0 ? "+" : ""}${value.toFixed(2)}`,
@@ -66,6 +66,9 @@ assert.ok(nodes(performer).some((node) => node.props?.className === "curator-ent
 const explanation = { summary: "Supported by viewing evidence" };
 const neighbors = [{ scene_id: "12", similarity: 0.8, outcome: -0.5 }];
 const scene = panel("scene", { score: { appeal: 0.6, current_fit: 0.2, direct_appeal: 0, confidence: 0.7, neighbors }, explanation });
+const thumbs = (tree) => nodes(tree).filter((node) => node.type === context.ScenePageThumbs);
+assert.equal(thumbs(scene.props.children[0])[0].props.sceneId, "12", "thumbs show while collapsed");
+assert.equal(thumbs(performer).length, 0);
 assert.match(text(scene), /Current Fit/); assert.match(text(scene), /\+0.60/); assert.match(text(scene), /\+0.20/);
 assert.match(text(scene), /No direct history evidence yet/);
 assert.doesNotMatch(text(panel("scene", { score: { appeal: 0, direct_appeal: 0, direct_confidence: 0.7 } })), /No direct history evidence yet/);

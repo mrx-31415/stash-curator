@@ -2798,6 +2798,14 @@ html.kb-classic .curator-lane-card[aria-pressed="true"] .curator-lane-card-icon 
   padding: 0.1rem 0 0.1rem 0.6rem;
 }
 .curator-mood-match { align-items: center; display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+.curator-mood-ranges { display: grid; gap: 0.4rem; margin-top: 0.6rem; }
+.curator-mood-ranges > div { align-items: center; display: grid; gap: 0.4rem; grid-template-columns: 7rem minmax(0, 1fr); }
+.curator-mood-ranges > div > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.curator-mood-ranges > div > span { color: var(--curator-text-muted); font-size: 0.8rem; }
+.curator-mood-ranges i { color: var(--curator-text-muted); font-style: normal; }
+.curator-mood-ranges input[type="number"] { flex: 0 0 4.5rem; width: 4.5rem; }
+.curator-mood-ranges select { flex: 0 1 11rem; width: auto; }
+.curator-mood-ranges .curator-mood-note { margin: 0; }
 .curator-lane-group-list { list-style: none; margin: 0; padding: 0; }
 .curator-lane-group-list li {
   align-items: center;
@@ -9170,6 +9178,13 @@ body[data-curator-detail-page-controls="off"] .curator-entity-panel-host {
   flex: none;
   min-width: 7rem;
 }
+
+/* A scene's Curator thumbs, on its own page and in Viewing history. */
+.curator-scene-thumbs { align-items: center; display: inline-flex; flex: none; gap: 0.1rem; }
+.curator-scene-thumb.btn-link { color: var(--curator-text-muted); min-height: 2rem; min-width: 2rem; padding: 0.2rem 0.4rem; }
+.curator-scene-thumb.btn-link:hover { color: var(--curator-text); }
+.curator-scene-thumb.btn-link.is-up.is-on { color: #5cc19c; }
+.curator-scene-thumb.btn-link.is-down.is-on { color: #e0645c; }
 
 .curator-viewing-empty {
   color: var(--curator-text-muted);

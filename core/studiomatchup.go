@@ -421,6 +421,10 @@ func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) 
 			placed:  answerCounts[studioID] >= rankedAt,
 		}
 	}
+	hidden, err := matchupHiddenScenes(db)
+	if err != nil {
+		return jvNull(), err
+	}
 	used := map[string]bool{}
 	pairs := jvArr()
 	add := func(a, b matchupCandidate, kind string, worth float64) error {
@@ -428,11 +432,11 @@ func studioMatchupsBody(pluginDir string, payload, settings jVal) (jVal, error) 
 		if a.performerID == placeID {
 			rotation = placeRotation
 		}
-		left, leftOwn, err := studioSide(db, a, rotation)
+		left, leftOwn, err := studioSide(db, a, rotation, hidden)
 		if err != nil || leftOwn == 0 {
 			return err
 		}
-		right, rightOwn, err := studioSide(db, b, 0)
+		right, rightOwn, err := studioSide(db, b, 0, hidden)
 		if err != nil || rightOwn == 0 {
 			return err
 		}
@@ -563,8 +567,9 @@ const studioMatchupExamples = performerMatchupExamples
 
 // studioSide describes one studio with example scenes: For You picks
 // first, then its other available scenes, rotated along for a placement
-// run that shows the same studio again and again.
-func studioSide(db dbx, c matchupCandidate, rotation int) (jVal, int64, error) {
+// run that shows the same studio again and again. Hidden scenes show only when
+// there is nothing else.
+func studioSide(db dbx, c matchupCandidate, rotation int, hidden map[string]bool) (jVal, int64, error) {
 	picks := map[string]bool{}
 	for _, sceneID := range c.members {
 		picks[sceneID] = true
@@ -577,6 +582,8 @@ ORDER BY s.scene_id`, c.performerID)
 		return jvNull(), 0, err
 	}
 	sort.SliceStable(ids, func(i, j int) bool { return picks[ids[i]] && !picks[ids[j]] })
+	own := int64(len(ids))
+	ids = matchupClips(ids, hidden, func(id string) string { return id })
 	if n := len(ids); rotation > 0 && n > studioMatchupExamples {
 		start := (rotation * studioMatchupExamples) % n
 		ids = append(ids[start:], ids[:start]...)
@@ -596,10 +603,10 @@ ORDER BY s.scene_id`, c.performerID)
 		jvKey("reach", jvFloat(c.reach)),
 		jvKey("pool_scenes", jvInt(int64(len(c.members)))),
 		jvKey("library_scenes", jvInt(c.library)),
-		jvKey("own_scenes", jvInt(int64(len(ids)))),
+		jvKey("own_scenes", jvInt(own)),
 		jvKey("answers", jvInt(c.answers)),
 		jvKey("examples", out),
-	), int64(len(ids)), nil
+	), own, nil
 }
 
 func opSubmitStudioMatchup(pluginDir string, payload jVal) (jVal, error) {

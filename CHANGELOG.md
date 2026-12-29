@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.80.0](https://github.com/mrx-31415/stash-curator/compare/v0.79.1...v0.80.0) (2026-12-25)
+
+
+### Features
+
+* leave scenes with chosen tags out of matchup clips ([#606](https://github.com/mrx-31415/stash-curator/issues/606)) ([acef1a1](https://github.com/mrx-31415/stash-curator/commit/acef1a1e6cb6f9f94e71b13e6e11679adfd46b62))
+
+## [0.79.1](https://github.com/mrx-31415/stash-curator/compare/v0.79.0...v0.79.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep matchup sound on when swiping to the next clip ([#604](https://github.com/mrx-31415/stash-curator/issues/604)) ([ab74c28](https://github.com/mrx-31415/stash-curator/commit/ab74c28d32d755860c4dd094b319a5e209560e1b))
+
+## [0.79.0](https://github.com/mrx-31415/stash-curator/compare/v0.78.2...v0.79.0) (2026-12-25)
+
+
+### Features
+
+* give a scene a thumbs up or down after watching it ([#601](https://github.com/mrx-31415/stash-curator/issues/601)) ([0c730e1](https://github.com/mrx-31415/stash-curator/commit/0c730e1c212139fcdebf8f001f8ffaacd0b85149))
+* set performer age, length and resolution in a mood ([#602](https://github.com/mrx-31415/stash-curator/issues/602)) ([1356400](https://github.com/mrx-31415/stash-curator/commit/13564009e7b7ef2b6065d1769d0e0689f69e1c5e))
+
+## [0.78.2](https://github.com/mrx-31415/stash-curator/compare/v0.78.1...v0.78.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep a matchup clip's sound when its prefetched copy lands ([#599](https://github.com/mrx-31415/stash-curator/issues/599)) ([07c80c1](https://github.com/mrx-31415/stash-curator/commit/07c80c1074619da6ce1b201fb761a7b6dea3062f))
+
 ## [0.78.1](https://github.com/mrx-31415/stash-curator/compare/v0.78.0...v0.78.1) (2026-12-23)
 
 
