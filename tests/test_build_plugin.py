@@ -166,3 +166,17 @@ def test_alcova_archives_hold_one_plugin_folder(tmp_path: Path, monkeypatch) -> 
             manifest = tomllib.loads(archive.read("curator/plugin.toml").decode())
     assert (manifest["id"], manifest["version"]) == ("curator", "1.2.3")
     assert manifest["command"] == "curator-alcova"
+    entries = tomllib.loads(build_plugin.alcova_list(archives).read_text())["plugin"]
+    assert [entry["systems"] for entry in entries] == [
+        ["linux-x86_64"],
+        ["linux-aarch64"],
+        ["windows-x86_64"],
+        ["macos-x86_64"],
+        ["macos-aarch64"],
+    ]
+    for entry, path in zip(entries, archives, strict=True):
+        assert entry["file"].endswith(f"/releases/download/v1.2.3/{path.name}")
+        assert entry["sha256"] == sha256(path.read_bytes()).hexdigest()
+        assert {key: entry[key] for key in ("id", "name", "version", "adds", "reads", "store")} == {
+            key: manifest[key] for key in ("id", "name", "version", "adds", "reads", "store")
+        }

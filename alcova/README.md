@@ -3,8 +3,8 @@
 The same recommendation model as Curator for Stash, as a plugin that fills the lists on Alcova's page *For you*.
 
 - `plugin.toml` is the manifest. `scripts/build_plugin.py` packs it with the core, one archive for each platform:
-  `dist/curator-alcova-<system>-<processor>.zip`. Unpack it in Alcova's plugins folder and turn it on under Settings,
-  Plugins. Each person then asks for lists on *For you*.
+  `dist/curator-alcova-<system>-<processor>.zip`, and writes `dist/curator-alcova.toml`, the list Alcova installs it from.
+  A release has them all. Turn it on under Settings, Plugins. Each person then asks for lists on *For you*.
 - `core/alcova.go` talks with Alcova and builds the lists. Alcova hands it a copy of what one person sees and did
   (Alcova's `docs/v1/plugin-recommendations.md`). It asks nothing of Stash, StashDB or any other site.
 - Each person has a sidecar database of their own in the plugin's store. Alcova deletes it when they say no.

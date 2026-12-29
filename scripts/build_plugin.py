@@ -17,6 +17,7 @@ install — only Go plus the repo's uv environment.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import re
@@ -383,6 +384,11 @@ def build(
     return output
 
 
+REPOSITORY = "https://github.com/mrx-31415/stash-curator"
+# What Alcova calls the systems Go has other names for.
+ALCOVA_NAMES = {"darwin": "macos", "amd64": "x86_64", "arm64": "aarch64"}
+
+
 def build_alcova(
     output_dir: Path = OUTPUT.parent,
     plugin_version: str | None = None,
@@ -411,6 +417,50 @@ def build_alcova(
     return archives
 
 
+ALCOVA_LIST = "curator-alcova.toml"
+ALCOVA_ABOUT = (
+    "Lists of what to watch next from your own library, each scene with its reasons, "
+    "and a page about your taste."
+)
+
+
+def alcova_list(archives: list[Path], beside: bool = False) -> Path:
+    """Write the list Alcova installs Curator from, with an entry per system.
+
+    It names the release's own files, so a list read a moment before the next
+    release still fits its checksums. ``beside`` names the archives in the same
+    folder instead, to try a build.
+    """
+    lines = ["source = 1", 'name = "Curator"']
+    for path in archives:
+        goos, goarch = path.stem.split("-")[-2:]
+        with zipfile.ZipFile(path) as archive:
+            manifest = tomllib.loads(archive.read("curator/plugin.toml").decode())
+        release = f"{REPOSITORY}/releases/download/v{manifest['version']}/{path.name}"
+        entry = {
+            "id": manifest["id"],
+            "name": manifest["name"],
+            "version": manifest["version"],
+            "needs": manifest["protocol"],
+            "file": path.name if beside else release,
+            "sha256": sha256(path.read_bytes()).hexdigest(),
+            # Word for word: Alcova refuses a package that asks for anything else.
+            **{key: manifest[key] for key in ("adds", "reads", "store") if key in manifest},
+            "about": ALCOVA_ABOUT,
+            "page": REPOSITORY,
+            "systems": [f"{ALCOVA_NAMES.get(goos, goos)}-{ALCOVA_NAMES.get(goarch, goarch)}"],
+        }
+        # Strings, numbers and lists of strings are written alike in JSON and TOML.
+        lines += [
+            "",
+            "[[plugin]]",
+            *(f"{key} = {json.dumps(value)}" for key, value in entry.items()),
+        ]
+    target = archives[0].parent / ALCOVA_LIST
+    target.write_text("\n".join([*lines, ""]), encoding="utf-8")
+    return target
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -434,5 +484,5 @@ if __name__ == "__main__":
         print(build(DEV_OUTPUT, dev_version(), selected))
     else:
         print(build(platforms=selected))
-        for path in build_alcova(platforms=selected):
-            print(path)
+        packages = build_alcova(platforms=selected)
+        print(*packages, alcova_list(packages), sep="\n")
