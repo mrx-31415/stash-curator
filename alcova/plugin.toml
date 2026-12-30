@@ -11,7 +11,7 @@ store = "4 GB"
 # core/answers.go
 [brings]
 name = "Your answers from Curator in Stash"
-about = "In Stash, open Curator, then More, Backups, and press Save my answers for Alcova. Then choose that file here."
+about = "In Stash, open Curator, then Manage, Backups, and press Save my answers for Alcova. Then choose that file here."
 field = "curator_answers"
 
 [settings]
