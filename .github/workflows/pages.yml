@@ -3,13 +3,16 @@ name: Documentation and plugin source
 # The stable plugin source serves the latest release's own archives, so its
 # index date (all Stash compares to offer updates) only moves on a release.
 # Auto Seek and Incognito come from their own repositories' releases (and dev
-# builds), fetched on each run.
+# builds), fetched on each run. The daily run picks up their new releases for
+# installations made from this source.
 # The dev source under /dev/ is rebuilt from main on every push. The release
 # workflow dispatches this one after attaching a new release's archives.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * *"
 
 permissions:
   contents: read

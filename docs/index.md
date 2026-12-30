@@ -18,7 +18,7 @@ permalink: /
   <p class="eyebrow">Install</p>
   <h2>Install and build your first recommendations</h2>
   <p>Requires Stash v0.31 and a <code>python</code> executable for the plugin launcher. Curator ships compiled core binaries for supported platforms; StashDB is optional. Add this URL under <strong>Settings → Plugins → Available Plugins</strong>:</p>
-  <pre><code>https://mrx-31415.github.io/stash-curator/index.yml</code></pre>
+  <pre><code>https://mrx-31415.github.io/stash-plugins/main/index.yml</code></pre>
   <p>Install <strong>Stash Curator</strong>, reload plugins, open the compass, and select <strong>Sync and build recommendations</strong> in the setup checklist or under <strong>Manage → Tasks</strong>. The first build can take several minutes. <a href="{{ '/getting-started/' | relative_url }}">Check prerequisites and follow the setup guide →</a></p>
   <p>When it is ready, open <strong>Recommendations → For You</strong>. Try <strong>Why this?</strong> on a suggestion, then give a thumbs up/down or answer <strong>Curate → Tag questions</strong>. Feedback affects rankings after a model update.</p>
 </section>

@@ -139,3 +139,30 @@ def test_dev_version_counts_commits_since_the_last_release(tmp_path: Path, monke
         git("add", change)
         git("commit", "-qm", f"fix: {change}")
     assert build_plugin.dev_version() == f"1.2.3+dev.2.{git('rev-parse', '--short', 'HEAD')}"
+
+
+def test_dev_date_follows_the_commit_not_the_build_time(tmp_path: Path, monkeypatch) -> None:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_DATE": "2026-01-02T03:04:05+02:00",
+    }
+    for command in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "one"]):
+        subprocess.run(["git", *command], cwd=tmp_path, check=True, env=env)
+    monkeypatch.setattr(build_plugin, "ROOT", tmp_path)
+    assert build_plugin.dev_date() == "2026-01-02 01:04:05"
+
+    monkeypatch.undo()
+    core = tmp_path / build_plugin.core_binary_name("linux", "amd64")
+    core.write_bytes(b"core")
+    monkeypatch.setattr(build_plugin, "core_binaries", lambda platforms: [core])
+    build_plugin.build(
+        tmp_path / "dist" / "stash-curator.zip",
+        platforms=(("linux", "amd64"),),
+        build_date="2026-01-02 01:04:05",
+    )
+    index = (tmp_path / "dist" / "index.yml").read_text(encoding="utf-8")
+    assert "  date: 2026-01-02 01:04:05\n" in index

@@ -136,15 +136,18 @@ last release and opens a release pull request when there are changes. Merging it
 `dist/stash-curator*.zip` and `dist/index*.yml` to the release, then dispatches the
 Pages workflow.
 
-GitHub Pages rebuilds on every push to `main` and serves two plugin sources. The
+GitHub Pages rebuilds on every push to `main` and once a day, and serves two plugin sources. The
 development source under `/dev/` is built from `main` by
 `scripts/build_plugin.py --dev`, versioned `X.Y.Z+dev.N.<sha>` (N commits after
 release X.Y.Z; the release commit itself is plain `X.Y.Z`). The regular source is
 assembled by `scripts/stable_source.py`: Curator's archives and indexes from its
 latest complete release, plus each companion's latest release from its own
 repository; the development source adds each companion's build from its `main`. Both
-sources keep listing the companions for installations made from them, though the
-[plugin hub](https://github.com/mrx-31415/stash-plugins) is now their main source.
+sources keep listing the companions for installations made from them, and the daily
+rebuild picks up companion releases. New installations are pointed to the
+[plugin hub](https://github.com/mrx-31415/stash-plugins) instead, but the regular source
+stays online: Stash ties an installed plugin to its source, and the hub mirrors
+Curator's releases from it.
 Stash offers a plugin update only when the index `date` is newer, and each entry keeps its own release's date, so
 regular-source users see an update only for the plugin that was released. The development source is for maintainers and is
 deliberately not in the user guide.
