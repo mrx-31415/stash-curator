@@ -15,7 +15,6 @@ package main
 // output is identical across goroutine counts.
 
 import (
-	"database/sql"
 	"encoding/json"
 	"math"
 	"os"
@@ -56,22 +55,32 @@ type performerProfile struct {
 	keys map[string]map[string]bool
 }
 
-func readProfiles(db *sql.DB, featureVersion string, numeric map[string]bool) (map[string]*performerProfile, error) {
+func readProfiles(db dbx, featureVersion string, numeric map[string]bool) (map[string]*performerProfile, error) {
 	profiles := make(map[string]*performerProfile)
 	err := forEachProfileRow(db, featureVersion, nil, func(entity, block string, name []byte, value, confidence float64) {
-		profile := profiles[entity]
-		if profile == nil {
-			profile = &performerProfile{id: entity, blocks: make(map[string]map[string]profileValue)}
-			profiles[entity] = profile
-		}
-		if profile.blocks[block] == nil {
-			profile.blocks[block] = make(map[string]profileValue)
-		}
-		profile.blocks[block][string(name)] = profileValue{value: value, confidence: confidence}
+		addProfileValue(profiles, entity, block, string(name), profileValue{value: value, confidence: confidence})
 	})
 	if err != nil {
 		return nil, err
 	}
+	finishProfiles(profiles, numeric)
+	return profiles, nil
+}
+
+func addProfileValue(profiles map[string]*performerProfile, performerID, block, name string, value profileValue) {
+	profile := profiles[performerID]
+	if profile == nil {
+		profile = &performerProfile{id: performerID, blocks: make(map[string]map[string]profileValue)}
+		profiles[performerID] = profile
+	}
+	if profile.blocks[block] == nil {
+		profile.blocks[block] = make(map[string]profileValue)
+	}
+	profile.blocks[block][name] = value
+}
+
+// finishProfiles sorts each profile's values and sets their norms.
+func finishProfiles(profiles map[string]*performerProfile, numeric map[string]bool) {
 	cacheProfileEntries(profiles)
 	for _, profile := range profiles {
 		profile.norms = make(map[string]float64, len(profile.blocks))
@@ -86,7 +95,6 @@ func readProfiles(db *sql.DB, featureVersion string, numeric map[string]bool) (m
 			profile.norms[block] = math.Sqrt(sumSquares)
 		}
 	}
-	return profiles, nil
 }
 
 func cacheProfileEntries(profiles map[string]*performerProfile) {

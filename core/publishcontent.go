@@ -8,15 +8,15 @@ package main
 // the artifact (issue #214 keeps the full set from living through
 // publication; this subset is what the stages used to reload anyway).
 type publishContent struct {
-	sceneIDs []string                   // every scene with any feature
-	byScene  map[string][]storedFeature // content family only, by name
+	sceneIDs []string                      // every scene with any feature
+	byScene  map[string][]storedFeature    // content family only, by name
+	known    map[string]map[string]float64 // name -> value by scene, when still in memory
 }
 
 // newPublishContent keeps the content features of modelStoredFeatures'
-// result, which is ordered by family then name within each scene. It filters
-// each scene's slice in place, reusing its array, so taking the subset
-// allocates nothing new while the full set is still alive: the caller must
-// not use sceneFeatures afterwards.
+// result, which is ordered by family then name within each scene: the content
+// features lie together, so each scene's are a part of its slice and nothing
+// is copied while the full set is still alive.
 func newPublishContent(sceneFeatures map[string][]storedFeature) *publishContent {
 	content := &publishContent{
 		sceneIDs: make([]string, 0, len(sceneFeatures)),
@@ -25,14 +25,16 @@ func newPublishContent(sceneFeatures map[string][]storedFeature) *publishContent
 	for _, sceneID := range sortedStringKeys(sceneFeatures) {
 		features := sceneFeatures[sceneID]
 		content.sceneIDs = append(content.sceneIDs, sceneID)
-		kept := features[:0]
-		for _, feature := range features {
-			if feature.family == "content" {
-				kept = append(kept, feature)
-			}
+		start := 0
+		for start < len(features) && features[start].family != "content" {
+			start++
 		}
-		if len(kept) > 0 {
-			content.byScene[sceneID] = kept
+		end := start
+		for end < len(features) && features[end].family == "content" {
+			end++
+		}
+		if end > start {
+			content.byScene[sceneID] = features[start:end:end]
 		}
 	}
 	return content
@@ -48,10 +50,15 @@ func (c *publishContent) vectors(sceneIDs map[string]bool) (map[string]map[strin
 		if len(features) == 0 {
 			continue
 		}
-		vector := make(map[string]float64, len(features))
+		vector := c.known[sceneID]
 		names := make([]string, 0, len(features))
+		if vector == nil {
+			vector = make(map[string]float64, len(features))
+			for _, feature := range features {
+				vector[feature.name] = feature.value
+			}
+		}
 		for _, feature := range features {
-			vector[feature.name] = feature.value
 			names = append(names, feature.name)
 		}
 		vectors[sceneID] = vector

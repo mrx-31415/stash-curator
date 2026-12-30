@@ -56,6 +56,20 @@ func (p *profileRecorder) begin(name string) func() {
 	}
 }
 
+// fold adds the recorded spans to the running trace, for a stage that ran in
+// the build itself.
+func (p *profileRecorder) fold() {
+	t := currentTrace()
+	if p == nil || t == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.spans {
+		t.record("core", s.name, p.started.UnixNano()+s.offsetUs*1000, s.durUs*1000, jvNull())
+	}
+}
+
 // emit writes the recorded spans as NDJSON lines before the final result.
 func (p *profileRecorder) emit() {
 	if p == nil || !p.enabled {

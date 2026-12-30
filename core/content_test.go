@@ -127,7 +127,7 @@ func TestContentKernelMatchesReference(t *testing.T) {
 			ownPos[i] = i
 		}
 		colLists := buildColLists(rows, params.d)
-		got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, params.n, 4)
+		got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, params.n, 4, nil)
 		want := contentRef(rows, ownPos, colLists, conf, labeledIDs, cfg)
 		if len(got) != len(want) {
 			t.Fatalf("row count mismatch: got %d want %d", len(got), len(want))
@@ -166,8 +166,8 @@ func TestContentKernelDeterministicAcrossThreads(t *testing.T) {
 		ownPos[i] = i
 	}
 	colLists := buildColLists(rows, 300)
-	one := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, len(rows), 1)
-	four := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, len(rows), 4)
+	one := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, len(rows), 1, nil)
+	four := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, len(rows), 4, nil)
 	if !reflect.DeepEqual(one, four) {
 		t.Fatal("thread counts produced different neighbor sets")
 	}
@@ -185,7 +185,7 @@ func TestContentKernelSelectionOrder(t *testing.T) {
 	labeledIDs := []string{"b", "a"}
 	// Both candidates share key 0; sim and weight are identical, so id order wins.
 	colLists := [][]colEntry{{{pos: 0, v: 1.0}, {pos: 1, v: 1.0}}}
-	got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, 1, 1)
+	got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, 1, 1, nil)
 	if len(got[0]) != 2 {
 		t.Fatalf("expected 2 neighbors, got %d", len(got[0]))
 	}
@@ -204,7 +204,7 @@ func TestContentKernelExcludesSelf(t *testing.T) {
 	conf := []float64{1.0, 1.0}
 	labeledIDs := []string{"self", "other"}
 	colLists := buildColLists(rows, 1)
-	got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, 2, 1)
+	got := contentKernel(rows, ownPos, colLists, conf, labeledIDs, cfg, 2, 1, nil)
 	if len(got[0]) != 1 || got[0][0].id != "other" {
 		t.Fatalf("row 0 must exclude itself and keep the other: %+v", got[0])
 	}

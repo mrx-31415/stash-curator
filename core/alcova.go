@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,14 @@ const (
 // buildMaps is off for builds that never show the taste and performer maps:
 // they take more than half of a full build.
 var buildMaps = true
+
+// storeEveryReason is off for builds that show only the first scenes of each
+// list: what a score is made of is then stored for those alone
+// (reasonsPerList), not for the whole library.
+var storeEveryReason = true
+
+// reasonsPerList leaves room for scenes that drop out of a list later.
+const reasonsPerList = 2 * alcovaMostPicks
 
 type alcovaInput struct {
 	Kind    string `json:"kind"`
@@ -205,6 +214,10 @@ func runAlcovaBuild() {
 	ownGroup()
 	lowerWorkerPriority()
 	buildMaps = false
+	storeEveryReason = false
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(workerGCPercent) // as the daemon does
+	}
 	var input alcovaInput
 	in := bufio.NewReader(os.Stdin)
 	line, err := in.ReadBytes('\n')
@@ -319,30 +332,74 @@ coalesce(s.rating, CASE WHEN s.favorite THEN 100 END), s.created_at * 1000, s.or
 FROM lib.scenes s LEFT JOIN (SELECT scene_id, count(*) n FROM lib.history WHERE what='play' GROUP BY scene_id) p ON p.scene_id=s.id`},
 }
 
-// alcovaRows are written anew each time, in this order.
-var alcovaRows = [][2]string{
-	{"tag_parent", `INSERT OR IGNORE INTO tag_parent(tag_id, parent_tag_id) SELECT CAST(tag_id AS TEXT), CAST(parent_id AS TEXT) FROM lib.tag_parents WHERE tag_id<>parent_id`},
-	{"source_tag_stash_id", `INSERT OR IGNORE INTO source_tag_stash_id(tag_id, endpoint, stash_id) SELECT CAST(tag_id AS TEXT), service, id FROM lib.tag_ids ORDER BY tag_id, service, id`},
-	{"source_file", `INSERT INTO source_file(file_id, scene_id, duration_seconds, available, width, height, bit_rate, source_hash)
-SELECT CAST(id AS TEXT), CAST(id AS TEXT), duration, 1, width, height, bit_rate, '` + alcovaHash + `' FROM lib.scenes WHERE playable`},
-	{"scene_performer", `INSERT INTO scene_performer(scene_id, performer_id, position)
-SELECT CAST(scene_id AS TEXT), CAST(performer_id AS TEXT), row_number() OVER (PARTITION BY scene_id ORDER BY performer_id) - 1 FROM lib.scene_performers`},
-	{"scene_tag", `INSERT INTO scene_tag(scene_id, tag_id, provenance) SELECT CAST(scene_id AS TEXT), CAST(tag_id AS TEXT), 'scene' FROM lib.scene_tags`},
-	{"marker_tag", ``},
-	{"scene_marker", `INSERT INTO scene_marker(marker_id, scene_id, seconds, end_seconds, primary_tag_id, source_hash)
-SELECT CAST(id AS TEXT), CAST(scene_id AS TEXT), max(0, seconds), end_seconds, CAST(tag_id AS TEXT), '` + alcovaHash + `' FROM lib.moments WHERE tag_id IS NOT NULL`},
-	{"", `INSERT OR IGNORE INTO marker_tag(marker_id, tag_id) SELECT CAST(moment_id AS TEXT), CAST(tag_id AS TEXT) FROM lib.moment_tags WHERE moment_id IN (SELECT id FROM lib.moments WHERE tag_id IS NOT NULL)`},
-	{"source_play", `INSERT INTO source_play(scene_id, played_at_ms, ordinal)
-SELECT CAST(scene_id AS TEXT), at * 1000, row_number() OVER (PARTITION BY scene_id ORDER BY at) - 1 FROM lib.history WHERE what='play' AND at>=0`},
-	{"source_o", `INSERT INTO source_o(scene_id, occurred_at_ms, ordinal)
-SELECT CAST(scene_id AS TEXT), at * 1000, row_number() OVER (PARTITION BY scene_id ORDER BY at) - 1 FROM lib.history WHERE what='o' AND at>=0`},
+// alcovaRows is a table whose rows come from the copy as they are. rest holds
+// the columns outside the key.
+type alcovaRows struct{ table, key, rest, query string }
+
+// alcovaCopied are brought in line row by row, in this order: a library has
+// hundreds of thousands of these, and few change between two builds.
+var alcovaCopied = []alcovaRows{
+	{"tag_parent", "tag_id, parent_tag_id", "", `SELECT DISTINCT CAST(tag_id AS TEXT), CAST(parent_id AS TEXT) FROM lib.tag_parents WHERE tag_id<>parent_id`},
+	{"source_tag_stash_id", "tag_id, endpoint", "stash_id", `SELECT CAST(tag_id AS TEXT), service, min(id) FROM lib.tag_ids GROUP BY tag_id, service`},
+	{"source_file", "file_id", "scene_id, duration_seconds, available, width, height, bit_rate, source_hash",
+		`SELECT CAST(id AS TEXT), CAST(id AS TEXT), CAST(duration AS REAL), 1, width, height, bit_rate, '` + alcovaHash + `' FROM lib.scenes WHERE playable`},
+	{"scene_performer", "scene_id, performer_id", "position",
+		`SELECT CAST(scene_id AS TEXT), CAST(performer_id AS TEXT), row_number() OVER (PARTITION BY scene_id ORDER BY performer_id) - 1 FROM lib.scene_performers`},
+	{"scene_marker", "marker_id", "scene_id, seconds, end_seconds, primary_tag_id, source_hash",
+		`SELECT CAST(id AS TEXT), CAST(scene_id AS TEXT), max(0.0, seconds), CAST(end_seconds AS REAL), CAST(tag_id AS TEXT), '` + alcovaHash + `' FROM lib.moments WHERE tag_id IS NOT NULL`},
+	{"marker_tag", "marker_id, tag_id", "", `SELECT DISTINCT CAST(moment_id AS TEXT), CAST(tag_id AS TEXT) FROM lib.moment_tags WHERE moment_id IN (SELECT id FROM lib.moments WHERE tag_id IS NOT NULL)`},
+	{"source_play", "scene_id, played_at_ms, ordinal", "",
+		`SELECT CAST(scene_id AS TEXT), at * 1000, row_number() OVER (PARTITION BY scene_id ORDER BY at) - 1 FROM lib.history WHERE what='play' AND at>=0`},
+	{"source_o", "scene_id, occurred_at_ms, ordinal", "",
+		`SELECT CAST(scene_id AS TEXT), at * 1000, row_number() OVER (PARTITION BY scene_id ORDER BY at) - 1 FROM lib.history WHERE what='o' AND at>=0`},
+}
+
+// alcovaCopy brings one table in line, writing only the rows that differ.
+func alcovaCopy(run func(string) error, t alcovaRows) error {
+	columns := t.key
+	if t.rest != "" {
+		columns += ", " + t.rest
+	}
+	// EXCEPT counts two empty values as the same, which NOT IN doesn't.
+	if err := run(fmt.Sprintf(`DELETE FROM %[1]s WHERE (%[2]s) IN (SELECT %[2]s FROM (SELECT %[3]s FROM %[1]s EXCEPT SELECT * FROM (%[4]s)))`,
+		t.table, t.key, columns, t.query)); err != nil {
+		return err
+	}
+	return run(fmt.Sprintf(`INSERT INTO %s(%s) SELECT * FROM (%s) WHERE 1 ON CONFLICT DO NOTHING`, t.table, columns, t.query))
+}
+
+// alcovaSceneTags does the same for the largest table by far. The copy holds
+// each tag of a scene once, so equal counts after adding what is missing mean
+// that nothing is left over, and the slower look for rows to take away can wait.
+func alcovaSceneTags(run func(string) error, count func(string) (int64, error)) error {
+	if err := run(`INSERT INTO scene_tag(scene_id, tag_id, provenance)
+SELECT CAST(l.scene_id AS TEXT), CAST(l.tag_id AS TEXT), 'scene' FROM lib.scene_tags l
+WHERE NOT EXISTS (SELECT 1 FROM scene_tag s WHERE s.scene_id=CAST(l.scene_id AS TEXT) AND s.tag_id=CAST(l.tag_id AS TEXT) AND s.provenance='scene')`); err != nil {
+		return err
+	}
+	have, err := count(`SELECT count(*) FROM scene_tag`)
+	if err != nil {
+		return err
+	}
+	want, err := count(`SELECT count(*) FROM lib.scene_tags`)
+	if err != nil || have == want {
+		return err
+	}
+	return run(`DELETE FROM scene_tag WHERE (scene_id, tag_id, provenance) IN (SELECT scene_id, tag_id, provenance FROM scene_tag
+EXCEPT SELECT CAST(scene_id AS TEXT), CAST(tag_id AS TEXT), 'scene' FROM lib.scene_tags)`)
+}
+
+// alcovaTastes are written anew each time: a few hundred rows, which the
+// answers brought from a Curator in Stash add to.
+var alcovaTastes = []string{
+	`DELETE FROM direct_tag_preference`,
+	`DELETE FROM direct_tag_preference_history`,
 	// What one says of a tag in Alcova, on Curator's seven steps. A rating says more than a heart.
-	{"direct_tag_preference", ``},
-	{"direct_tag_preference_history", `INSERT INTO direct_tag_preference_history(preference_id, tag_id, value, occurred_at_ms)
+	`INSERT INTO direct_tag_preference_history(preference_id, tag_id, value, occurred_at_ms)
 SELECT 'alcova-' || id, CAST(id AS TEXT), CASE WHEN rating IS NULL THEN 0.75 WHEN rating>=90 THEN 1 WHEN rating>=75 THEN 0.75 WHEN rating>=60 THEN 0.5
-WHEN rating>40 THEN 0 WHEN rating>25 THEN -0.5 WHEN rating>10 THEN -0.75 ELSE -1 END, 0 FROM lib.tags WHERE favorite OR rating IS NOT NULL`},
-	{"", `INSERT INTO direct_tag_preference(tag_id, preference_id, value, occurred_at_ms)
-SELECT tag_id, preference_id, value, occurred_at_ms FROM direct_tag_preference_history`},
+WHEN rating>40 THEN 0 WHEN rating>25 THEN -0.5 WHEN rating>10 THEN -0.75 ELSE -1 END, 0 FROM lib.tags WHERE favorite OR rating IS NOT NULL`,
+	`INSERT INTO direct_tag_preference(tag_id, preference_id, value, occurred_at_ms)
+SELECT tag_id, preference_id, value, occurred_at_ms FROM direct_tag_preference_history`,
 }
 
 // alcovaFill brings the sidecar's source tables in line with the copy.
@@ -370,15 +427,16 @@ func alcovaFill(db dbx, library, store string) ([]taxonomyRow, alcovaMap, error)
 			return err
 		}
 		for _, t := range alcovaTables {
-			var updates []string
+			var updates, now, then []string
 			for _, column := range strings.Split(t.columns, ",") {
 				column = strings.TrimSpace(column)
 				if column != t.key {
 					updates = append(updates, column+"=excluded."+column)
+					now, then = append(now, t.table+"."+column), append(then, "excluded."+column)
 				}
 			}
-			if err := run(fmt.Sprintf(`INSERT INTO %s(%s) SELECT * FROM (%s) WHERE 1 ON CONFLICT(%s) DO UPDATE SET %s`,
-				t.table, t.columns, t.query, t.key, strings.Join(updates, ", "))); err != nil {
+			if err := run(fmt.Sprintf(`INSERT INTO %s(%s) SELECT * FROM (%s) WHERE 1 ON CONFLICT(%s) DO UPDATE SET %s WHERE (%s) IS NOT (%s)`,
+				t.table, t.columns, t.query, t.key, strings.Join(updates, ", "), strings.Join(now, ", "), strings.Join(then, ", "))); err != nil {
 				return fmt.Errorf("%s: %v", t.table, err)
 			}
 		}
@@ -389,16 +447,20 @@ func alcovaFill(db dbx, library, store string) ([]taxonomyRow, alcovaMap, error)
 				return fmt.Errorf("%s: %v", t.table, err)
 			}
 		}
-		for _, row := range alcovaRows {
-			if row[0] != "" {
-				if err := run(`DELETE FROM ` + row[0]); err != nil {
-					return fmt.Errorf("%s: %v", row[0], err)
-				}
+		for _, t := range alcovaCopied {
+			if err := alcovaCopy(run, t); err != nil {
+				return fmt.Errorf("%s: %v", t.table, err)
 			}
-			if row[1] != "" {
-				if err := run(row[1]); err != nil {
-					return fmt.Errorf("%s: %v", row[0], err)
-				}
+		}
+		if err := alcovaSceneTags(run, func(query string) (n int64, err error) {
+			err = conn.QueryRowContext(ctx, query).Scan(&n)
+			return n, err
+		}); err != nil {
+			return fmt.Errorf("scene_tag: %v", err)
+		}
+		for _, query := range alcovaTastes {
+			if err := run(query); err != nil {
+				return fmt.Errorf("tag tastes: %v", err)
 			}
 		}
 		used, missing, err := answersBring(conn, store)

@@ -5,6 +5,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -58,87 +59,66 @@ func blendAppealOf(general, direct, confidence float64) float64 {
 	return clampValue((1-confidence)*general+confidence*direct, -1, 1)
 }
 
-// contentNeighbors invokes the content-neighbors kernel and derives the
-// per-scene evidence (mirroring _content_neighbors).
-func contentNeighbors(db dbx, featureVersion string, affinities map[string]modelAffinity,
-	labels map[string]sceneLabel, labelMean float64, progressTotal int,
-	report func(fraction float64)) (map[string]neighborEvidence, error) {
-	artifactPath, err := featureArtifactPath(db, featureVersion)
-	if err != nil {
-		return nil, err
+// contentNeighbors runs the content-neighbors kernel on the build's own
+// features and derives the per-scene evidence (mirroring _content_neighbors).
+func contentNeighbors(sceneFeatures map[string][]storedFeature, affinities map[string]modelAffinity,
+	labels map[string]sceneLabel, labelMean float64) (map[string]neighborEvidence, error) {
+	payload := contentPayload{
+		Labels:     make(map[string][]float64, len(labels)),
+		LabelMean:  labelMean,
+		Affinities: make(map[string]affinityEntry, len(affinities)),
+		Config:     contentConfig{MinSimilarity: 0.05, NeighborCount: 12, ConfidenceScale: 0.35, GenericWeight: 0.0},
 	}
-	affinityPayload := jvObj()
-	for _, featureID := range sortedStringKeys(affinities) {
-		affinity := affinities[featureID]
-		entry := jvObj(
-			jvKey("affinity", jvFloat(affinity.affinity)),
-			jvKey("confidence", jvFloat(affinity.confidence)),
-		)
-		for _, key := range []string{"learned_affinity", "learned_confidence"} {
+	for featureID, affinity := range affinities {
+		entry := affinityEntry{Affinity: affinity.affinity, Confidence: affinity.confidence}
+		for key, field := range map[string]**float64{"learned_affinity": &entry.LearnedAffinity, "learned_confidence": &entry.LearnedConfidence} {
 			if v := affinity.contexts.get(key); v.kind != jNull {
-				entry.set(key, jvFloat(numberValue(v)))
+				number := numberValue(v)
+				*field = &number
 			}
 		}
-		affinityPayload.set(featureID, entry)
+		payload.Affinities[featureID] = entry
 	}
-	labelsPayload := jvObj()
-	for _, sceneID := range sortedStringKeys(labels) {
-		label := labels[sceneID]
-		labelsPayload.set(sceneID, jvArr(jvFloat(label.outcome), jvFloat(label.confidence)))
+	for sceneID, label := range labels {
+		payload.Labels[sceneID] = []float64{label.outcome, label.confidence}
 	}
-	payload := jvObj(
-		jvKey("db", jvStr(artifactPath)),
-		jvKey("feature_version", jvStr(featureVersion)),
-		jvKey("labels", labelsPayload),
-		jvKey("label_mean", jvFloat(labelMean)),
-		jvKey("affinities", affinityPayload),
-		jvKey("config", jvObj(
-			jvKey("min_similarity", jvFloat(0.05)),
-			jvKey("neighbor_count", jvInt(12)),
-			jvKey("confidence_scale", jvFloat(0.35)),
-			jvKey("generic_weight", jvFloat(0.0)),
-		)),
-		jvKey("progress_total", jvInt(int64(progressTotal))),
-	)
-	if currentTrace() != nil {
-		payload.set("profile", jvBool(true))
-	}
-	response, err := runCoreKernel("content-neighbors", payload)
+	profile := newProfileRecorder(currentTrace() != nil)
+	end := profile.begin("core.read_features")
+	rows := contentRows(sceneFeatures)
+	end()
+	end = profile.begin("core.preference_vectors")
+	preference, sceneOrder, err := preferenceVectors(rows, payload.Affinities, payload.Config.GenericWeight)
+	end()
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]neighborEvidence{}
-	for _, pair := range response.obj {
-		neighbors := pair.val.get("neighbors")
-		var selected []neighborTuple
-		for _, raw := range neighbors.arr {
-			if len(raw.arr) < 4 {
-				continue
-			}
+	neighbors, err := contentNeighborEvidence(payload, preference, sceneOrder, profile, nil)
+	if err != nil {
+		return nil, err
+	}
+	profile.fold()
+	result := make(map[string]neighborEvidence, len(sceneOrder))
+	for _, sceneID := range sceneOrder {
+		entries := neighbors[sceneID].(map[string]any)["neighbors"].([][]any)
+		selected := make([]neighborTuple, 0, len(entries))
+		for _, entry := range entries {
 			selected = append(selected, neighborTuple{
-				sceneID:    raw.arr[0].asString(),
-				similarity: numberValue(raw.arr[1]),
-				weight:     numberValue(raw.arr[2]),
-				outcome:    numberValue(raw.arr[3]),
+				sceneID: entry[0].(string), similarity: entry[1].(float64), weight: entry[2].(float64), outcome: entry[3].(float64),
 			})
 		}
 		if len(selected) == 0 {
-			result[pair.key] = neighborEvidence{}
+			result[sceneID] = neighborEvidence{}
 			continue
 		}
-		result[pair.key] = deriveNeighborEvidence(selected, labelMean, 0.35)
+		result[sceneID] = deriveNeighborEvidence(selected, labelMean, payload.Config.ConfidenceScale)
 	}
 	return result, nil
 }
 
 // performerSimilarityScores invokes the performer-similarity kernel
 // (mirroring _performer_similarity_scores).
-func modelPerformerSimilarityScores(db dbx, featureVersion string,
+func modelPerformerSimilarityScores(db dbx, profiles map[string]*performerProfile,
 	sceneFeatures map[string][]storedFeature, affinities map[string]modelAffinity) (jVal, error) {
-	artifactPath, err := featureArtifactPath(db, featureVersion)
-	if err != nil {
-		return jvNull(), err
-	}
 	identityAffinity := map[string][2]float64{}
 	for _, features := range sceneFeatures {
 		for _, feature := range features {
@@ -152,7 +132,6 @@ func modelPerformerSimilarityScores(db dbx, featureVersion string,
 			}
 		}
 	}
-	identityPayload := jvObj()
 	priors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
 		return jvNull(), err
@@ -161,60 +140,28 @@ func modelPerformerSimilarityScores(db dbx, featureVersion string,
 		values := identityAffinity[performerID]
 		identityAffinity[performerID] = [2]float64{values[0] + prior.value, math.Max(values[1], prior.confidence)}
 	}
-	for _, performerID := range sortedStringKeys(identityAffinity) {
-		values := identityAffinity[performerID]
-		identityPayload.set(performerID, jvArr(jvFloat(values[0]), jvFloat(values[1])))
+	payload := performerPayload{
+		IdentityAffinity: make(map[string][]float64, len(identityAffinity)),
+		BlockWeights:     map[string]float64{},
+		Cutoff:           performerSimilarityAffinityCutoff,
+		NumericScales:    numericScales,
 	}
-	blockWeights := jvObj()
+	for performerID, values := range identityAffinity {
+		payload.IdentityAffinity[performerID] = []float64{values[0], values[1]}
+	}
 	for _, item := range performerBlockWeights {
-		blockWeights.set(item.block, jvFloat(item.weight))
+		payload.BlockWeights[item.block] = item.weight
 	}
-	numericScalesObj := jvObj()
-	for key, value := range numericScales {
-		numericScalesObj.set(key, jvFloat(value))
-	}
-	numericBlocks := jvArr()
-	for _, block := range []string{"age", "height", "measurements"} {
-		numericBlocks.arr = append(numericBlocks.arr, jvStr(block))
-	}
-	payload := jvObj(
-		jvKey("db", jvStr(artifactPath)),
-		jvKey("feature_version", jvStr(featureVersion)),
-		jvKey("identity_affinity", identityPayload),
-		jvKey("block_weights", blockWeights),
-		jvKey("cutoff", jvFloat(performerSimilarityAffinityCutoff)),
-		jvKey("numeric_blocks", numericBlocks),
-		jvKey("numeric_scales", numericScalesObj),
-	)
-	if currentTrace() != nil {
-		payload.set("profile", jvBool(true))
-	}
-	return runCoreKernel("performer-similarity", payload)
-}
-
-// performerProfileIDs reads the performer ids present in the feature artifact
-// (FeatureStore.performer_profiles membership for metadata_confidence).
-func performerProfileIDs(db dbx, featureVersion string) (map[string]bool, error) {
-	rows, err := db.Query(`
-SELECT DISTINCT entity_id FROM entity_feature
-WHERE feature_version=? AND entity_type='performer'`, featureVersion)
+	profile := newProfileRecorder(currentTrace() != nil)
+	end := profile.begin("core.kernel")
+	scores := performerSimilarityScores(payload, profiles, numericBlocks)
+	end()
+	profile.fold()
+	encoded, err := json.Marshal(scores)
 	if err != nil {
-		return nil, err
+		return jvNull(), err
 	}
-	result := map[string]bool{}
-	for rows.Next() {
-		var entityID string
-		if err := rows.Scan(&entityID); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		result[entityID] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return parseJSON(encoded)
 }
 
 // modelPrior mirrors _Prior.
@@ -747,13 +694,14 @@ type scoringContext struct {
 	lastPlayed          map[string]int64
 	recentContext       *recentContext
 	eligibility         map[string]jVal
-	profiles            map[string]bool
+	profiles            map[string]*performerProfile
 	vectors             map[string]map[string]float64
 	baseline            float64
 	labelMean           float64
 	baselineSupport     float64
 	discriminative      int
 	referenceAtMs       int64
+	explain             bool // give componentsJSON, which takes long to write out
 }
 
 type activeEvidence struct {
@@ -1035,7 +983,7 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 	contentCount := len(c.vectors[sceneID])
 	var performerProfileCount float64
 	for _, item := range identityValues.arr {
-		if c.profiles[item.get("performer_id").asString()] {
+		if c.profiles[item.get("performer_id").asString()] != nil {
 			performerProfileCount++
 		}
 	}
@@ -1097,6 +1045,10 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 	if hasNeighbors {
 		neighborItems = neighborData.neighbors
 	}
+	componentsJSON := "{}"
+	if c.explain {
+		componentsJSON = storedComponents(components).marshalSortedKeys()
+	}
 	return buildModelScore{
 		sceneID:            sceneID,
 		generalAppeal:      general,
@@ -1108,7 +1060,7 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 		metadataConfidence: metadataConfidence,
 		recovery:           recovery,
 		// Publication only needs JSON; release each scene's object tree now.
-		componentsJSON:     storedComponents(components).marshalSortedKeys(),
+		componentsJSON:     componentsJSON,
 		classificationJSON: classificationPayload(components).marshalSortedKeys(),
 		neighbors:          neighborItems,
 		eligibility:        eligibilityValue,
@@ -1119,43 +1071,39 @@ func (c *scoringContext) scoreScene(sceneID string) buildModelScore {
 // timings carry "similarity" = the elapsed of the two kernel subprocess
 // calls (content neighbors + performer similarity), which the caller
 // combines with the stage total into the scoring key.
-func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]storedFeature,
+func buildModelScores(db dbx, profiles map[string]*performerProfile, sceneFeatures map[string][]storedFeature,
+	vectors map[string]map[string]float64,
 	affinities map[string]modelAffinity, labels map[string]sceneLabel,
 	trainingLabels map[string]sceneLabel, labelMean float64, referenceAtMs int64,
-	report func(fraction float64)) ([]buildModelScore, jVal, map[string]int64, error) {
+	report func(fraction float64)) ([]buildModelScore, jVal, func([]string) []string, map[string]int64, error) {
 	timings := map[string]int64{}
-	vectors, err := sceneContentVectorsAll(db, featureVersion)
-	if err != nil {
-		return nil, jvNull(), nil, err
-	}
 	allSceneRows, err := db.Query(`SELECT scene_id FROM source_scene ORDER BY scene_id`)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	var allSceneIDs []string
 	for allSceneRows.Next() {
 		var sceneID string
 		if err := allSceneRows.Scan(&sceneID); err != nil {
 			allSceneRows.Close()
-			return nil, jvNull(), nil, err
+			return nil, jvNull(), nil, nil, err
 		}
 		allSceneIDs = append(allSceneIDs, sceneID)
 	}
 	allSceneRows.Close()
 	if err := allSceneRows.Err(); err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	discriminative := preferenceContentDimensions(sceneFeatures, affinities)
 	progressTotal := len(vectors) + len(allSceneIDs)
 	similarityStarted := time.Now()
-	neighbors, err := contentNeighbors(db, featureVersion, affinities, trainingLabels,
-		labelMean, progressTotal, report)
+	neighbors, err := contentNeighbors(sceneFeatures, affinities, trainingLabels, labelMean)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
-	performerSimilarity, err := modelPerformerSimilarityScores(db, featureVersion, sceneFeatures, affinities)
+	performerSimilarity, err := modelPerformerSimilarityScores(db, profiles, sceneFeatures, affinities)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	timings["similarity"] = elapsedMs(similarityStarted)
 	baselineConfidences := make([]float64, 0, len(trainingLabels))
@@ -1168,46 +1116,43 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 	lastPlayed := map[string]int64{}
 	rows, err := db.Query(`SELECT scene_id, max(played_at_ms) AS last_played FROM counted_source_play GROUP BY scene_id`)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	for rows.Next() {
 		var sceneID string
 		var lastPlayedMs int64
 		if err := rows.Scan(&sceneID, &lastPlayedMs); err != nil {
 			rows.Close()
-			return nil, jvNull(), nil, err
+			return nil, jvNull(), nil, nil, err
 		}
 		lastPlayed[sceneID] = lastPlayedMs
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	recentContext, err := buildRecentContext(db, referenceAtMs, vectors)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	eligibility, err := sceneEligibilityBuild(db, referenceAtMs)
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	performerPriors, err := performerPriors(db, identityLearned(sceneFeatures, affinities))
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	studioPriors, err := studioPriors(db, studioLearned(sceneFeatures, affinities))
 	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	studioNames, err := studioNames(db)
 	if err != nil {
-		return nil, jvNull(), nil, err
-	}
-	profiles, err := performerProfileIDs(db, featureVersion)
-	if err != nil {
-		return nil, jvNull(), nil, err
+		return nil, jvNull(), nil, nil, err
 	}
 	var scores []buildModelScore
+	var explain func([]string) []string
 	totalScenes := len(allSceneIDs)
 	if totalScenes > 0 {
 		context := &scoringContext{
@@ -1229,6 +1174,7 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 			baselineSupport:     baselineSupport,
 			discriminative:      discriminative,
 			referenceAtMs:       referenceAtMs,
+			explain:             storeEveryReason,
 		}
 		// Each scene's score depends only on its own features and the
 		// precomputed affinities/kernel outputs, so the loop is
@@ -1254,6 +1200,20 @@ func buildModelScores(db dbx, featureVersion string, sceneFeatures map[string][]
 			return out
 		})
 		<-reporterDone
+		if !context.explain {
+			// What a score is made of, for the scenes that turn out to need it.
+			explain = func(sceneIDs []string) []string {
+				full := *context
+				full.explain = true
+				return parallelChunks(len(sceneIDs), nthreads(0), func(start, end int) []string {
+					out := make([]string, 0, end-start)
+					for _, sceneID := range sceneIDs[start:end] {
+						out = append(out, full.scoreScene(sceneID).componentsJSON)
+					}
+					return out
+				})
+			}
+		}
 	}
-	return scores, performerSimilarity, timings, nil
+	return scores, performerSimilarity, explain, timings, nil
 }

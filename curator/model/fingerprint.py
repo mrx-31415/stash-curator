@@ -5,4 +5,4 @@ Identifies the scoring code that produced a model artifact. Regenerate with
 script's MANIFEST.
 """
 
-SCORING_FINGERPRINT = "a1855f98111d5a19"
+SCORING_FINGERPRINT = "9d6165600d16f422"
