@@ -12,7 +12,13 @@ The same recommendation model as Curator for Stash, as a plugin that fills the l
 What a favourite or a rating means here: a favourite scene without a rating counts as one rated highest. A favourite tag
 is "like" on Curator's seven steps, and a rated tag takes the step nearest its rating.
 
+Answers given in Stash can come along. There, *More, Backups* has *Save my answers for Alcova*: a small file with tag
+choices, thumbs, ratings, reasons, matchups and which viewing counts, under Stash's numbers and without names
+(`core/answers.go`). Alcova puts it in the person's folder as `brought.json`, and each build reads it. What someone says
+of a tag in Alcova goes before what the file says of it. Removing the file takes all of it back.
+
 `core/alcova_insights.go` turns the summary of Insights into blocks that Alcova draws, as the page *Insights* (Alcova's
 `docs/v1/plugin-pages.md`).
 
-Not here yet: matchups, moods, Expand and the taste and performer maps.
+Not here yet: asking matchups, moods and the taste and performer maps. The pages that find new things elsewhere (Similar, Expand, Hunt
+and Whisparr) stay out: they are to be a plugin of their own.

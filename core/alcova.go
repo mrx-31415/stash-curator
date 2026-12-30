@@ -244,7 +244,7 @@ func alcovaBuild(input alcovaInput, tell func(float64)) error {
 		return err
 	}
 	report(0.01)
-	tags, err := alcovaFill(db, input.Library)
+	tags, brought, err := alcovaFill(db, input.Library, input.Store)
 	if err != nil {
 		return fmt.Errorf("reading the library: %v", err)
 	}
@@ -270,6 +270,9 @@ func alcovaBuild(input alcovaInput, tell func(float64)) error {
 		return fmt.Errorf("making the lists: %v", err)
 	}
 	result := alcovaMap{"lanes": edition["lanes"]}
+	if brought != nil {
+		result["brought"] = brought
+	}
 	// The lists are what matters most, so they come even when this doesn't.
 	if page, err := alcovaInsights(db); err == nil {
 		result["pages"] = []alcovaMap{page}
@@ -343,17 +346,18 @@ SELECT tag_id, preference_id, value, occurred_at_ms FROM direct_tag_preference_h
 }
 
 // alcovaFill brings the sidecar's source tables in line with the copy.
-func alcovaFill(db dbx, library string) ([]taxonomyRow, error) {
+func alcovaFill(db dbx, library, store string) ([]taxonomyRow, alcovaMap, error) {
 	if _, err := db.Exec(`ATTACH DATABASE ? AS lib`, fileURI(library, true)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer db.Exec(`DETACH DATABASE lib`)
+	var brought alcovaMap
 	var format int
 	if err := db.QueryRow(`SELECT format FROM lib.about`).Scan(&format); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if format != alcovaFormat {
-		return nil, fmt.Errorf("Alcova's copy has format %d, and this version of Curator reads %d", format, alcovaFormat)
+		return nil, nil, fmt.Errorf("Alcova's copy has format %d, and this version of Curator reads %d", format, alcovaFormat)
 	}
 	err := withTxn(db, func(conn *sql.Conn) error {
 		ctx := context.Background()
@@ -397,26 +401,30 @@ func alcovaFill(db dbx, library string) ([]taxonomyRow, error) {
 				}
 			}
 		}
-		return nil
+		used, missing, err := answersBring(conn, store)
+		if used+missing > 0 {
+			brought = alcovaMap{"used": used, "missing": missing}
+		}
+		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := db.Query(`SELECT coalesce((SELECT min(x.id) FROM lib.tag_ids x WHERE x.tag_id=t.id AND x.service=t.category_service), 'local-' || t.id),
 t.name, t.category_id, t.category, coalesce(t.category_group, '') FROM lib.tags t WHERE t.category_service=? AND t.category_id IS NOT NULL AND t.name IS NOT NULL ORDER BY t.id`, defaultStashDBEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var tags []taxonomyRow
 	for rows.Next() {
 		var row taxonomyRow
 		if err := rows.Scan(&row.id, &row.name, &row.categoryID, &row.category, &row.group); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tags = append(tags, row)
 	}
-	return tags, rows.Err()
+	return tags, brought, rows.Err()
 }
 
 type taxonomyRow struct{ id, name, categoryID, category, group string }

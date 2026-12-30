@@ -16016,10 +16016,31 @@
         setBusy(false);
       }
     }
+    async function saveAnswers() {
+      setBusy(true);
+      setError("");
+      try {
+        const { counts, file } = await operation({ operation: "save_answers" });
+        const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "curator-answers.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+        setMessage(`Saved what you said of ${counts.tags} tags and ${counts.scenes} scenes, and ${counts.matchups} matchups. In Alcova, choose this file on the page For you.`);
+      } catch (failure) {
+        setMessage("");
+        setError(failure.message);
+      } finally {
+        setBusy(false);
+      }
+    }
     return React.createElement(
       "section",
       { className: "curator-backup-page" },
       React.createElement(Button, { size: "sm", disabled: busy, onClick: create }, busy ? "Working…" : "Create backup"),
+      " ",
+      React.createElement(Button, { size: "sm", variant: "secondary", disabled: busy, title: "Save your tag choices, thumbs, ratings, reasons and matchups as a small file, without any names, for Curator in Alcova.", onClick: saveAnswers }, "Save my answers for Alcova"),
       loading && React.createElement("div", { className: "curator-loading", role: "status" }, "Loading backups…"),
       data && React.createElement("p", null, "Backup directory: ", React.createElement("code", { className: "curator-mono" }, data.backup_directory)),
       message && React.createElement("div", { className: "alert alert-success", role: "status" }, message),
