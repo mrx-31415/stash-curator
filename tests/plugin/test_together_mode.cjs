@@ -169,7 +169,7 @@ assert.equal(context.moodCountsText({ scenes: 1200, matching: 1, unknown: { age:
   context.React.useState = () => { const index = hook++; return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }]; };
   context.React.useRef = () => context.togetherSaveInFlight;
   context.React.Fragment = "fragment";
-  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", MatchupClipTagsSetting: "matchup-clip-tags-setting", MoodRanges: "mood-ranges", uuid: () => "created", useCuratorActivity() {} });
+  Object.assign(context, { SETTINGS_FIELD_GROUPS: [], Button: "button", PreviewAudioSetting: "preview-audio-setting", PreviewLanesSetting: "preview-lanes-setting", RouletteAnimationSetting: "roulette-animation-setting", LaneGroupsSetting: "lane-groups-setting", MatchupClipTagsSetting: "matchup-clip-tags-setting", SettingsField: "settings-field", MoodRanges: "mood-ranges", uuid: () => "created", useCuratorActivity() {} });
   context.operation = async (args) => ({ config: { moods: args.values.moods } });
   vm.runInContext(settingsSource.slice(0, settingsSource.indexOf("  // Manage shell")), context);
   function settings() { hook = 0; return nodes(context.SettingsPanel({ diversityEnabled: null })); }
@@ -222,6 +222,11 @@ assert.equal(context.moodCountsText({ scenes: 1200, matching: 1, unknown: { age:
   await clipTags.props.onChange([{ id: 42, name: "Theme", extra: "discard" }]);
   assert.deepEqual(JSON.parse(JSON.stringify(sent)), { operation: "update_config", values: { matchup_excluded_tags: [{ id: "42", name: "Theme" }] } });
   assert.equal(config.matchup_excluded_tags.length, 1);
+  // Leaving out performers with nothing else to show is off until turned on.
+  const skip = nodes(context.MatchupClipTagsSetting({ config: {}, onConfig: (value) => { config = value; } })).find((node) => node.props?.field?.key === "matchupSkipExcludedPerformers");
+  assert.equal(skip.props.value, false);
+  await skip.props.onSave(true);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), { operation: "update_config", values: { matchup_skip_excluded_performers: true } });
   context.React.useState = originalUseState;
 
   context.operation = originalOperation;

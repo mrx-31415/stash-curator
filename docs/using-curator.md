@@ -210,6 +210,11 @@ shortcuts to move through it. Stash's **Continue** setting decides whether the
 next scene starts on its own. Filters and mood are fixed when the queue starts;
 click **Play lane** again for a fresh batch.
 
+With [DirtyMultiscreen](https://discourse.stashapp.cc/t/20573)
+installed, its button in Stash's header plays the lane you're looking at, in
+Curator's order. It gets the scenes on the page; with endless scrolling, all those
+loaded so far.
+
 ### Play a lane in other apps
 
 Apps that connect to Stash can't see Curator's lanes, but many can show Stash's groups.
@@ -387,6 +392,11 @@ scenes performer, studio and tag matchups leave out of their clips. Child tags
 count too. It only changes the clips: the same performers, studios and tags come
 up, and your ladders and recommendations stay as they are. When every scene has one
 of these tags, their clips are shown anyway.
+
+To skip performers like that instead, turn on **Leave out performers with only
+these scenes**. They no longer come up in performer matchups, tournaments or
+**Fill the ladder**. They keep their place on your ladder, and you can still ask
+for them by name.
 
 ### Performer matchups
 

@@ -605,6 +605,22 @@
   function playlistOrigins(slate, items) {
     return items.map((item) => ({ scene_id: String(item.scene_id), impression_id: item.impression_id || slate.impression_id, lane: slate.lane, impression_position: item.position, model_id: slate.model_id }));
   }
+  // The lane on screen, for plugins that play a list of scenes, such as
+  // DirtyMultiscreen (its README, "For plugin authors"). One event on the
+  // document: without such a plugin nobody listens. `ids` null: no list now.
+  function announceLane(path, label, ids) {
+    document.dispatchEvent(new CustomEvent("stash-scenes:context", { detail: {
+      version: 1, source: "stash-curator", path, kind: "scenes", label, keepOrder: true, ids,
+    } }));
+  }
+  function useAnnouncedLane(path, label, sceneIDs) {
+    const key = sceneIDs ? sceneIDs.map(String).join(",") : null;
+    React.useEffect(() => {
+      if (key === null) return undefined;
+      announceLane(path, label, key ? key.split(",") : []);
+      return () => announceLane(path, label, null);
+    }, [path, label, key]);
+  }
   function laneSlateRequest(slate, filters) {
     const draw = rotationLane(slate.lane);
     return {
@@ -3785,6 +3801,12 @@
     if (!keep && !extra) return null;
     return new Set(ladder.filter((rung) => (!keep || keep(rung)) && (!extra || extra.has(rung.performer_id))).map((rung) => rung.performer_id));
   }
+  // Who a mode may draw from the ladder: the Who filter's performers without
+  // those the server leaves out of matchups (left_out_performer_ids).
+  function matchupDrawPool(ladder, pool, leftOut) {
+    if (!leftOut?.size) return pool;
+    return new Set((pool ? [...pool] : ladder.map((rung) => rung.performer_id)).filter((id) => !leftOut.has(id)));
+  }
   // Performers you know well enough to judge at a glance: answered about,
   // a Stash favourite or rating, or one of your top performers by viewing.
   // Quick rounds stick to these. `within`: the filter's ids, or null.
@@ -6467,6 +6489,10 @@
     // is no filter, "loading" meanwhile.
     const [poolExtra, setPoolExtra] = React.useState(() => (matchupPoolFiltered(pool) ? "loading" : null));
     const poolSet = React.useMemo(() => (poolExtra === "loading" ? null : matchupPool(ladder, pool.base, poolExtra)), [ladder, pool, poolExtra]);
+    const [leftOut, setLeftOut] = React.useState(null);
+    const leftOutRef = React.useRef(null);
+    leftOutRef.current = leftOut;
+    const drawSet = React.useMemo(() => matchupDrawPool(ladder, poolSet, leftOut), [ladder, poolSet, leftOut]);
     // Fill the ladder: its settings and the roster it works through.
     const [rankSetup, setRankSetup] = React.useState(storedRankPrefs);
     const [roster, setRoster] = React.useState(null);
@@ -6781,6 +6807,7 @@
         setExhausted(added.length === 0);
         if (result.ladder) setLadder(result.ladder);
         if (result.confidence) setConfidence(result.confidence);
+        if (result.left_out_performer_ids) setLeftOut(new Set(result.left_out_performer_ids));
         if (result.skipped) setSkipped(result.skipped);
         if (result.groups) setTagGroups(result.groups);
         // Best liked first, fixed for the visit: boxes stay put while you
@@ -7221,7 +7248,7 @@
     async function quickNeighbourPair(skip = new Set()) {
       if (!answerItemsRef.current) await loadCrownMet();
       const met = new Set((answerItemsRef.current || []).map((item) => crownPairKey(item.left.performer_id, item.right.performer_id)));
-      const known = familiarPerformers(ladderRef.current, targetsRef.current, poolRef.current);
+      const known = familiarPerformers(ladderRef.current, targetsRef.current, matchupDrawPool(ladderRef.current, poolRef.current, leftOutRef.current));
       const rungs = ladderRef.current.filter((rung) => known.has(rung.performer_id));
       for (let tries = 0; tries < 6 && rungs.length > 1; tries += 1) {
         const at = Math.floor(Math.random() * rungs.length);
@@ -7331,11 +7358,11 @@
     async function startCrown(championId = null) {
       await settled();
       const met = await loadCrownMet();
-      const next = crownRun(ladderRef.current, poolRef.current, met, CROWN_CHALLENGERS, championId);
+      const next = crownRun(ladderRef.current, matchupDrawPool(ladderRef.current, poolRef.current, leftOutRef.current), met, CROWN_CHALLENGERS, championId);
       if (!next) { setRunNote(`Hold the crown needs at least two ${N.many} on your ladder for this filter.`); return ""; }
       return beginRun(next);
     }
-    const faces = kind.place ? newFaces(ladder, poolSet) : [];
+    const faces = kind.place ? newFaces(ladder, drawSet) : [];
     function startNewFaces() {
       const [first, ...rest] = faces.map((rung) => ({ id: rung.performer_id, name: rung.name }));
       if (first) startPlacement(first, rest, { queueTotal: rest.length + 1, queueIndex: 1, queueLabel: "New face" });
@@ -7411,7 +7438,7 @@
       runHistory.current = [];
       await topUp("replace");
     }
-    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id) && (!poolSet || poolSet.has(rung.performer_id))) : [];
+    const disagreements = kind.place ? stashDisagreements(ladder).filter((rung) => !checked.current.has(rung.performer_id) && (!drawSet || drawSet.has(rung.performer_id))) : [];
     // A new filter: look up its tags and studio in Stash, then Curator's own
     // pairs start over within it.
     function choosePool(change) {
@@ -7786,7 +7813,7 @@
     );
     modesRef.current = { list: modeList, open: openMode };
     // The setup panel for a mode: who it would ask about, and how to start.
-    const inPool = (rung) => !poolSet || poolSet.has(rung.performer_id);
+    const inPool = (rung) => !drawSet || drawSet.has(rung.performer_id);
     const performerButton = (rung, detail, onClick, extra = "") => React.createElement(
       "button",
       { key: rung.performer_id, type: "button", className: `curator-setup-performer${extra}`, onClick, title: `${rung.name}${detail ? `: ${detail}` : ""}` },
@@ -7825,7 +7852,7 @@
             React.createElement("div", { className: "curator-setup-search" }, performerSearch((performer) => startPlacement(performer)))));
       }
       if (setup === "crown") {
-        const preview = crownMet ? crownRun(ladder, poolSet, crownMet, CROWN_CHALLENGERS, crownChampion) : null;
+        const preview = crownMet ? crownRun(ladder, drawSet, crownMet, CROWN_CHALLENGERS, crownChampion) : null;
         const champion = preview ? ladder.find((rung) => rung.performer_id === preview.id) : null;
         const contenders = ladder.filter(inPool).slice(0, 6).filter((rung) => rung.performer_id !== champion?.performer_id);
         return panel("👑 Hold the crown", "Your champion takes on dark horses they haven't met yet (favourites, high ratings, lots of scenes, barely ranked), the most dangerous last. Lose once and the challenger takes the crown.",
@@ -7855,7 +7882,7 @@
         // so newcomers who never had a matchup can be drawn too.
         const fromLibrary = bracketSetup.from === "library" && !!kind.roster;
         const source = fromLibrary ? (rosterPool ? libraryLadder(ladder, rosterPool) : []) : ladder;
-        const entrants = bracketEntrants(source, fromLibrary ? null : poolSet, bracketSetup.size, bracketSetup.draw, bracketSetup.seed);
+        const entrants = bracketEntrants(source, fromLibrary ? null : drawSet, bracketSetup.size, bracketSetup.draw, bracketSetup.seed);
         const sourceName = (id) => source.find((rung) => rung.performer_id === id)?.name || "";
         const decided = crownMet ? (() => {
           const preview = bracketRun(entrants, source, knownRef.current);
@@ -14076,6 +14103,7 @@
     const active = React.useRef(true);
     const seen = React.useRef(new Set());
     snapshot.current = { entries, restoring, geometry };
+    useAnnouncedLane(useLocation().pathname, laneByValue.get(slateLane)?.label || "", entries.map((entry) => entry.scene_id));
     React.useEffect(() => {
       const capture = () => {
         if (snapshot.current.restoring) return;
@@ -17274,10 +17302,9 @@
   function MatchupClipTagsSetting({ config, onConfig }) {
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState("");
-    async function save(tags) {
+    async function save(values) {
       setSaving(true); setError("");
       try {
-        const values = { matchup_excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) };
         onConfig((await operation({ operation: "update_config", values })).config);
       } catch (failure) {
         setError(failure.message);
@@ -17287,9 +17314,16 @@
     }
     return React.createElement("div", { className: "curator-settings-group" },
       React.createElement("h3", null, "Matchup clips"),
-      React.createElement("p", { className: "curator-record-meta" }, "Leave scenes with these tags out of the clips in performer, studio and tag matchups, for example compilations. Child tags count too. Who comes up, your ladders and recommendations stay the same. If nothing else is left to show, the clips stay."),
+      React.createElement("p", { className: "curator-record-meta" }, "Leave scenes with these tags out of the clips in performer, studio and tag matchups, for example compilations. Child tags count too. Your ladders and recommendations stay the same. If nothing else is left to show, the clips stay."),
       React.createElement("fieldset", { className: "curator-together-picker", disabled: saving, "aria-busy": saving },
-        React.createElement(FilterTokens, { kind: "tag", label: "Leave out scenes tagged", values: config.matchup_excluded_tags || [], onChange: save })),
+        React.createElement(FilterTokens, { kind: "tag", label: "Leave out scenes tagged", values: config.matchup_excluded_tags || [],
+          onChange: (tags) => save({ matchup_excluded_tags: tags.map(({ id, name }) => ({ id: String(id), name })) }) })),
+      React.createElement(SettingsField, {
+        field: { key: "matchupSkipExcludedPerformers", type: "BOOLEAN", label: "Leave out performers with only these scenes",
+          description: "On: performers whose scenes all have one of these tags don't come up in performer matchups, tournaments or Fill the ladder. Their place on your ladder stays, and you can still ask for them by name." },
+        value: Boolean(config.matchup_skip_excluded_performers), saving,
+        onSave: (value) => save({ matchup_skip_excluded_performers: value }),
+      }),
       saving && React.createElement("span", { className: "curator-settings-saving", role: "status" }, "Saving…"),
       error && React.createElement("div", { className: "alert alert-danger", role: "alert" }, error)
     );
@@ -18808,6 +18842,8 @@
     const visibleItems = resolved
       ? (slate?.items || []).filter((item) => scenes.has(String(item.scene_id)))
       : slate?.items || [];
+    // Endless lanes announce their own, longer list.
+    useAnnouncedLane(routeLocation.pathname, laneOption?.label || "", laneByValue.has(lane) && slate?.lane === lane && !loading && resolved && !endless ? visibleItems.map((item) => item.scene_id) : null);
     useCuratorActivity("recommendations", loading || loadingComponents || scenesQuery.loading, loading ? `Preparing ${laneOption?.label || "recommendations"}…` : "Loading scene cards…");
     const movement = useModelMovement(laneByValue.has(lane) ? slate?.model_id : null);
     const [movementDismissed, setMovementDismissed] = React.useState(false);

@@ -55,7 +55,56 @@ func matchupClips[T any](scenes []T, hidden map[string]bool, id func(T) string) 
 	return scenes
 }
 
+// matchupLeftOutPerformers finds the performers matchups don't bring up: with
+// "matchup_skip_excluded_performers" on, those whose available scenes are all
+// hidden ones (see matchupHiddenScenes). Asking for one by name still works.
+func matchupLeftOutPerformers(db dbx, hidden map[string]bool) (map[string]bool, error) {
+	leftOut := map[string]bool{}
+	if len(hidden) == 0 {
+		return leftOut, nil
+	}
+	config, err := sidecarConfig(db)
+	if err != nil {
+		return nil, err
+	}
+	if !config.get("config").get("matchup_skip_excluded_performers").truthy() {
+		return leftOut, nil
+	}
+	rows, err := db.Query(`SELECT sp.performer_id, sp.scene_id FROM scene_performer sp
+WHERE EXISTS(SELECT 1 FROM source_file f WHERE f.scene_id = sp.scene_id AND f.available = 1)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	shown := map[string]bool{}
+	for rows.Next() {
+		var performerID, sceneID string
+		if err := rows.Scan(&performerID, &sceneID); err != nil {
+			return nil, err
+		}
+		if !hidden[sceneID] {
+			shown[performerID] = true
+			delete(leftOut, performerID)
+		} else if !shown[performerID] {
+			leftOut[performerID] = true
+		}
+	}
+	return leftOut, rows.Err()
+}
+
+// withoutLeftOut drops left-out opponents, unless they are the only ones: a
+// match already under way still gets its answer.
+func withoutLeftOut(opponents []string, leftOut map[string]bool) []string {
+	if kept := withoutHidden(opponents, leftOut, func(id string) string { return id }); len(kept) > 0 {
+		return kept
+	}
+	return opponents
+}
+
 func validateMatchupExcludedTags(values jVal) error {
+	if v := values.get("matchup_skip_excluded_performers"); v.kind != jNull && v.kind != jBool {
+		return fmt.Errorf("matchup_skip_excluded_performers must be true or false")
+	}
 	if tags := values.get("matchup_excluded_tags"); tags.kind != jNull && !validMoodTags(tags) {
 		return fmt.Errorf("matchup_excluded_tags must be a list of at most 50 tags with an id and a name")
 	}

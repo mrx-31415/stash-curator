@@ -88,10 +88,80 @@ func TestMatchupClipsLeaveOutTaggedScenes(t *testing.T) {
 	check("tag with a marker", side, own, err, "3", 2)
 }
 
+func TestPerformersWithOnlyTaggedScenesCanBeLeftOut(t *testing.T) {
+	db, _ := openTempDB(t)
+	defer db.Close()
+	if err := migrate(db, 1); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec(`INSERT INTO source_tag(tag_id,name,source_hash) VALUES ('comp','Compilation','h')`)
+	exec(`INSERT INTO source_performer(performer_id,name,source_hash) VALUES ('both','Both','h'),('only','Only','h'),('gone','Gone','h')`)
+	// gone's one untagged scene has no file any more.
+	for _, scene := range []struct {
+		id, performer string
+		tagged        bool
+		available     int
+	}{{"1", "both", true, 1}, {"2", "both", false, 1}, {"3", "only", true, 1}, {"4", "only", true, 1}, {"5", "gone", true, 1}, {"6", "gone", false, 0}} {
+		exec(`INSERT INTO source_scene(scene_id,source_hash) VALUES (?,'h')`, scene.id)
+		exec(`INSERT INTO source_file(file_id,scene_id,available,source_hash) VALUES (?,?,?,'h')`, "f"+scene.id, scene.id, scene.available)
+		exec(`INSERT INTO scene_performer(scene_id,performer_id) VALUES (?,?)`, scene.id, scene.performer)
+		if scene.tagged {
+			exec(`INSERT INTO scene_tag(scene_id,tag_id) VALUES (?,'comp')`, scene.id)
+		}
+	}
+	check := func(config, wantLeftOut, wantRoster string) {
+		t.Helper()
+		exec(`UPDATE curator_config SET config_json=?`, config)
+		hidden, err := matchupHiddenScenes(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leftOut, err := matchupLeftOutPerformers(db, hidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(sortedStringKeys(leftOut), " "); got != wantLeftOut {
+			t.Errorf("%s: left out %q, want %q", config, got, wantLeftOut)
+		}
+		roster, err := performerRoster(db, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]bool{}
+		for _, e := range roster {
+			ids[e.id] = true
+		}
+		if got := strings.Join(sortedStringKeys(ids), " "); got != wantRoster {
+			t.Errorf("%s: roster %q, want %q", config, got, wantRoster)
+		}
+	}
+	tags := `"matchup_excluded_tags":[{"id":"comp","name":"Compilation"}]`
+	check(`{`+tags+`}`, "", "both gone only")
+	check(`{"matchup_skip_excluded_performers":true}`, "", "both gone only")
+	check(`{`+tags+`,"matchup_skip_excluded_performers":true}`, "gone only", "both")
+
+	leftOut := map[string]bool{"only": true}
+	if got := strings.Join(withoutLeftOut([]string{"only", "both"}, leftOut), " "); got != "both" {
+		t.Errorf("opponents %q", got)
+	}
+	if got := strings.Join(withoutLeftOut([]string{"only"}, leftOut), " "); got != "only" {
+		t.Errorf("a match under way lost its opponent: %q", got)
+	}
+}
+
 func TestMatchupExcludedTagsAreChecked(t *testing.T) {
 	tag := jvObj(jvKey("id", jvStr("1")), jvKey("name", jvStr("Compilation")))
 	if err := validateConfig(jvObj(jvKey("matchup_excluded_tags", jvArr(tag)))); err != nil {
 		t.Fatal(err)
+	}
+	if err := validateConfig(jvObj(jvKey("matchup_skip_excluded_performers", jvStr("yes")))); err == nil {
+		t.Error("accepted text for a switch")
 	}
 	for _, bad := range []jVal{jvStr("1"), jvArr(jvStr("1")), jvArr(jvObj(jvKey("id", jvStr("1"))))} {
 		if err := validateConfig(jvObj(jvKey("matchup_excluded_tags", bad))); err == nil {

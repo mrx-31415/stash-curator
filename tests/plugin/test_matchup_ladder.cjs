@@ -323,6 +323,12 @@ const ladder = Array.from({ length: 20 }, (_, i) => ({ performer_id: `p${i}`, na
   // New faces: never answered about, most scenes first.
   same(newFaces(rungs).map((rung) => rung.performer_id), ["c13", "c12", "c11", "c10"]);
   same(newFaces(rungs, matchupPool(rungs, "others")).map((rung) => rung.performer_id), ["c10"]);
+  // Performers the server leaves out aren't drawn, with or without a filter.
+  const { matchupDrawPool } = context;
+  assert.equal(matchupDrawPool(rungs, null, null), null);
+  assert.equal(matchupDrawPool(rungs, null, new Set()), null);
+  same(newFaces(rungs, matchupDrawPool(rungs, null, new Set(["c13"]))).map((rung) => rung.performer_id), ["c12", "c11", "c10"]);
+  same([...matchupDrawPool(rungs, new Set(["c1", "c2"]), new Set(["c1"]))], ["c2"]);
 }
 
 // A climb asks only about who the filter lets in; places stay the ladder's own.

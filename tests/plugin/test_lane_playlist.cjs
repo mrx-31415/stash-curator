@@ -63,6 +63,29 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.equal(routes.length, 2);
   storage.set("queue", "not json");
   assert.equal(context.laneQueueOrigin("1", url.search), null);
+
+  // DirtyMultiscreen's "For plugin authors": string ids in lane order, null when the list goes away.
+  const events = [];
+  let effect;
+  let deps;
+  context.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  context.document = { dispatchEvent: (event) => events.push(event) };
+  context.React = { useEffect: (run, on) => { effect = run; deps = on; } };
+  context.useAnnouncedLane("/plugins/stash-curator", "For you", [3, "1"]);
+  const withdraw = effect();
+  assert.equal(events[0].type, "stash-scenes:context");
+  assert.deepEqual(plain(events[0].detail), { version: 1, source: "stash-curator", path: "/plugins/stash-curator", kind: "scenes", label: "For you", keepOrder: true, ids: ["3", "1"] });
+  const before = plain(deps);
+  context.useAnnouncedLane("/plugins/stash-curator", "For you", ["3", 1]); // The same list again: nothing to send.
+  assert.deepEqual(plain(deps), before);
+  withdraw();
+  assert.equal(events[1].detail.ids, null);
+  context.useAnnouncedLane("/plugins/stash-curator", "For you", []);
+  effect();
+  assert.deepEqual(plain(events[2].detail.ids), []); // An empty lane is an empty list, not the whole library.
+  context.useAnnouncedLane("/plugins/stash-curator", "", null);
+  assert.equal(effect(), undefined);
+  assert.equal(events.length, 3);
 })().catch((error) => {
   console.error(error);
   process.exit(1);

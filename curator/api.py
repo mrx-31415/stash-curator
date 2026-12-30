@@ -110,6 +110,7 @@ DEFAULT_PLUGIN_CONFIG: dict[str, object] = {
     "performer_facts": False,
     "together_excluded_tags": [],
     "matchup_excluded_tags": [],
+    "matchup_skip_excluded_performers": False,
     "moods": [{"id": "together", "name": "Together", "excluded_tags": []}],
     "lane_groups": [],
     "lane_group_size": 50,
@@ -1856,6 +1857,7 @@ class CuratorAPI:
             "lane_group_size",
             "together_excluded_tags",
             "matchup_excluded_tags",
+            "matchup_skip_excluded_performers",
             "page_size",
             "recommendation_endless_scroll",
             "diversity_enabled",
@@ -2009,6 +2011,9 @@ class CuratorAPI:
                 raise ValueError(
                     "together_excluded_tags entries must have nonempty string id and name"
                 )
+        skip_performers = values.get("matchup_skip_excluded_performers")
+        if skip_performers is not None and not isinstance(skip_performers, bool):
+            raise ValueError("matchup_skip_excluded_performers must be true or false")
         matchup_tags = values.get("matchup_excluded_tags")
         if matchup_tags is not None and (
             not isinstance(matchup_tags, list)
