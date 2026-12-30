@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.81.0](https://github.com/mrx-31415/stash-curator/compare/v0.80.0...v0.81.0) (2026-12-30)
+
+
+### Features
+
+* skip performers with only left-out scenes, and share the lane with DirtyMultiscreen ([#609](https://github.com/mrx-31415/stash-curator/issues/609)) ([d311ef6](https://github.com/mrx-31415/stash-curator/commit/d311ef68e0e4744a0be76a127a039572d3d3c97e))
+
 ## [0.80.0](https://github.com/mrx-31415/stash-curator/compare/v0.79.1...v0.80.0) (2026-12-25)
 
 
