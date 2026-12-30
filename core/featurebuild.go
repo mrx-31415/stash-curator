@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ type featureRow struct {
 	value      float64
 	confidence float64
 	metadata   jVal
+	featureID  string // set by featurePublish
 }
 
 // performerProfileJSON packs each performer's profile:* feature rows into one
@@ -187,16 +189,19 @@ func runFeatureBuild() {
 		fail("feature-build: migrate: %v", err)
 	}
 	rec := newStageRecorder()
-	version, reused, err := featureBuild(db, payload.NowMs, featureIgnoredTags(db), rec, func(fraction float64) {
+	version, built, err := featureBuild(db, payload.NowMs, featureIgnoredTags(db), rec, func(fraction float64) {
 		_ = writeJSONLine(map[string]any{"progress": fraction})
 	})
+	if err == nil && built != nil {
+		err = built.finish()
+	}
 	if err != nil {
 		fail("feature-build: %v", err)
 	}
 	peak := memSnapshot()
 	if err := writeJSONLine(map[string]any{"result": map[string]any{
 		"feature_version":  version,
-		"reused":           reused,
+		"reused":           built == nil,
 		"stage_timings_ms": rec.timingsMap(),
 		"stage_memory":     rec.stageMemoryPlain(),
 		"peak_rss_kb":      jvPlain(peak.get("peak_rss_kb")),
@@ -652,19 +657,16 @@ func tagWeights(base map[string]float64, documentFrequency map[string]int64, tot
 func sceneFeatureRows(sceneID string, baseVectors map[string]map[string]float64,
 	documentFrequency map[string]int64, tagMetadata map[string]jVal, total int) []featureRow {
 	weighted := tagWeights(baseVectors[sceneID], documentFrequency, total)
+	// In name order, so a rebuild from the same data gives the same values.
+	tagKeys := sortedStringKeys(weighted)
 	var normSquared float64
-	for _, value := range weighted {
-		normSquared += value * value
+	for _, tagID := range tagKeys {
+		normSquared += weighted[tagID] * weighted[tagID]
 	}
 	norm := math.Sqrt(normSquared)
 	if norm == 0 {
 		norm = 1.0
 	}
-	tagKeys := make([]string, 0, len(weighted))
-	for key := range weighted {
-		tagKeys = append(tagKeys, key)
-	}
-	sort.Strings(tagKeys)
 	features := make([]featureRow, 0, len(tagKeys))
 	for _, tagID := range tagKeys {
 		frequency := documentFrequency[tagID]
@@ -714,14 +716,8 @@ func sceneTraitRows(sceneIDs []string, baseVectors, traitBase map[string]map[str
 			continue
 		}
 		traitWeights := tagWeights(traitBase[sceneID], frequency, total)
-		var normSquared float64
-		for _, value := range tagWeights(baseVectors[sceneID], contentFrequency, total) {
-			normSquared += value * value
-		}
-		for _, value := range traitWeights {
-			normSquared += value * value
-		}
-		norm := math.Sqrt(normSquared)
+		norm := math.Sqrt(sumSquaresByName(tagWeights(baseVectors[sceneID], contentFrequency, total)) +
+			sumSquaresByName(traitWeights))
 		for _, tagID := range sortedStringKeys(traitWeights) {
 			rows = append(rows, featureRow{
 				entityType: "scene",
@@ -1065,15 +1061,16 @@ func performerFeatures(db dbx, sceneFeatures []featureRow, progress func(fractio
 				aggregate[feature.name] += feature.value
 			}
 		}
+		names := sortedStringKeys(aggregate)
 		var normSquared float64
-		for _, value := range aggregate {
-			normSquared += value * value
+		for _, name := range names {
+			normSquared += aggregate[name] * aggregate[name]
 		}
 		norm := math.Sqrt(normSquared)
 		if norm == 0 {
 			norm = 1.0
 		}
-		for _, name := range sortedStringKeys(aggregate) {
+		for _, name := range names {
 			features = append(features, featureRow{
 				entityType: "performer",
 				entityID:   performerID,
@@ -1363,10 +1360,13 @@ func featureID(featureVersion, entityType, family, name string) string {
 // taste map islands and the performer map, which follow the same library
 // data. Each is rebuilt only when its input changed, and a failure there
 // never blocks the build.
-func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
-	version, reused, err := featureBuildArtifacts(db, nowMs, ignoredTags, rec, progress)
-	if err != nil {
-		return version, reused, err
+//
+// The features of a new build come along in memory; the caller must call their
+// finish. They are nil when an earlier build is reused.
+func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, *builtFeatures, error) {
+	version, built, err := featureBuildArtifacts(db, nowMs, ignoredTags, rec, progress)
+	if err != nil || !buildMaps {
+		return version, built, err
 	}
 	// Both maps read the same library input; load it once.
 	var in *islandInput
@@ -1388,14 +1388,14 @@ func featureBuild(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder,
 			fmt.Fprintf(os.Stderr, "performer map skipped: %v\n", err)
 		}
 	}
-	return version, reused, nil
+	return version, built, nil
 }
 
-func featureBuildArtifacts(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, bool, error) {
+func featureBuildArtifacts(db dbx, nowMs int64, ignoredTags []string, rec *stageRecorder, progress func(fraction float64)) (string, *builtFeatures, error) {
 	started := time.Now()
 	sourceFingerprint, err := featureSourceFingerprint(db)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	if progress != nil {
 		progress(0.05)
@@ -1420,19 +1420,19 @@ func featureBuildArtifacts(db dbx, nowMs int64, ignoredTags []string, rec *stage
 							featureVersion)
 						return err
 					}); err != nil {
-						return "", false, err
+						return "", nil, err
 					}
 					if progress != nil {
 						progress(1.0)
 					}
 					rec.set("feature_lookup", elapsedMs(started))
 					rec.set("feature_total", elapsedMs(started))
-					return featureVersion, true, nil
+					return featureVersion, nil, nil
 				}
 			}
 		}
 	} else if err != nil && err != sql.ErrNoRows {
-		return "", false, err
+		return "", nil, err
 	}
 	rec.set("feature_lookup", elapsedMs(started))
 	insertErr := withTxn(db, func(conn *sql.Conn) error {
@@ -1445,7 +1445,7 @@ ON CONFLICT(feature_version) DO UPDATE SET status='building', error=NULL`,
 		return err
 	})
 	if insertErr != nil {
-		return "", false, insertErr
+		return "", nil, insertErr
 	}
 	var roles map[string]tagRoleResult
 	var sceneRows []featureRow
@@ -1485,7 +1485,7 @@ ON CONFLICT(feature_version) DO UPDATE SET status='building', error=NULL`,
 		return nil
 	})
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	if progress != nil {
 		progress(0.60)
@@ -1493,59 +1493,91 @@ ON CONFLICT(feature_version) DO UPDATE SET status='building', error=NULL`,
 	allFeatures := make([]featureRow, 0, len(sceneRows)+len(performerRows))
 	allFeatures = append(append(allFeatures, sceneRows...), performerRows...)
 	sceneRows, performerRows = nil, nil
-	if err := featurePublish(db, featureVersion, sourceFingerprint, roles, allFeatures, nowMs, progress, rec); err != nil {
-		failErr := withTxn(db, func(conn *sql.Conn) error {
+	built, err := featurePublish(db, featureVersion, sourceFingerprint, roles, allFeatures, nowMs, rec)
+	failed := func(err error) error {
+		if failErr := withTxn(db, func(conn *sql.Conn) error {
 			_, err := conn.ExecContext(context.Background(),
 				`UPDATE feature_build SET status='failed', error=? WHERE feature_version=?`,
 				truncateString(err.Error(), 2000), featureVersion)
 			return err
-		})
-		if failErr != nil {
-			return "", false, failErr
+		}); failErr != nil {
+			return failErr
 		}
-		return "", false, err
+		return err
 	}
-	rec.set("feature_total", elapsedMs(started))
+	if err != nil {
+		return "", nil, failed(err)
+	}
+	publish := built.finish
+	built.finish = func() error {
+		if err := publish(); err != nil {
+			return failed(err)
+		}
+		rec.set("feature_total", elapsedMs(started))
+		return nil
+	}
 	if progress != nil {
 		progress(1.0)
 	}
-	return featureVersion, false, nil
+	return featureVersion, built, nil
 }
 
 // featurePublish mirrors FeatureBuilder._publish, recording the publish
 // stages (feature_database_writing / feature_indexing / feature_validation /
 // feature_publication) into rec.
 func featurePublish(db dbx, featureVersion, sourceFingerprint string, roles map[string]tagRoleResult,
-	features []featureRow, nowMs int64, progress func(fraction float64), rec *stageRecorder) error {
+	features []featureRow, nowMs int64, rec *stageRecorder) (*builtFeatures, error) {
 	configVersion := "cfg-" + featureFingerprint()[:20]
 	type definition struct {
 		featureID string
 		metadata  jVal
 	}
-	definitions := map[string]definition{}
-	for _, feature := range features {
-		key := feature.entityType + "\x00" + feature.family + "\x00" + feature.name
-		if _, ok := definitions[key]; !ok {
-			definitions[key] = definition{
+	type definitionKey struct{ entityType, family, name string }
+	definitions := map[definitionKey]definition{}
+	sceneIDs := map[string]bool{}
+	performerIDs := map[string]bool{}
+	for i := range features {
+		feature := &features[i]
+		key := definitionKey{feature.entityType, feature.family, feature.name}
+		known, ok := definitions[key]
+		if !ok {
+			known = definition{
 				featureID: featureID(featureVersion, feature.entityType, feature.family, feature.name),
 				metadata:  feature.metadata,
 			}
+			definitions[key] = known
 		}
-	}
-	sceneIDs := map[string]bool{}
-	performerIDs := map[string]bool{}
-	for _, feature := range features {
+		feature.featureID = known.featureID
 		if feature.entityType == "scene" {
 			sceneIDs[feature.entityID] = true
 		} else {
 			performerIDs[feature.entityID] = true
 		}
 	}
+	sort.SliceStable(features, func(i, j int) bool {
+		a, b := &features[i], &features[j]
+		if a.entityType != b.entityType {
+			return a.entityType < b.entityType
+		}
+		if a.entityID != b.entityID {
+			return a.entityID < b.entityID
+		}
+		if a.family != b.family {
+			return a.family < b.family
+		}
+		return a.name < b.name
+	})
+	built := newBuiltFeatures(features)
+	// The rows are written from what the scoring uses, so the scenes' rows
+	// needn't be held twice. Performers sort before scenes.
+	scenes := built.scenes
+	performers := slices.Clone(features[:sort.Search(len(features), func(i int) bool { return features[i].entityType != "performer" })])
+	features = nil
 	sceneCount := int64(len(sceneIDs))
 	performerCount := int64(len(performerIDs))
 	corePath, err := coreDatabasePath(db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var artifact dbx
 	var temporary, final string
@@ -1559,48 +1591,41 @@ func featurePublish(db dbx, featureVersion, sourceFingerprint string, roles map[
 		}
 		return err
 	}
-	// database_writing: create_artifact + the sidecar tag_role writes + the
-	// artifact definition/entity_feature writes (Python's writing_started
-	// boundary, before create_artifact).
-	err = rec.stage("feature_database_writing", "feature.publish_write", func() error {
-		var err error
-		artifact, temporary, final, err = createArtifact(corePath, "feature", featureVersion)
-		if err != nil {
+	// What the sidecar itself holds comes first; the file is then written beside
+	// the scoring, and touches nothing but itself until finish.
+	if err := withTxn(db, func(conn *sql.Conn) error {
+		ctx := context.Background()
+		if _, err := conn.ExecContext(ctx,
+			`DELETE FROM tag_role WHERE config_version = ?`, configVersion); err != nil {
 			return err
 		}
-		if err := withTxn(db, func(conn *sql.Conn) error {
-			ctx := context.Background()
-			if _, err := conn.ExecContext(ctx,
-				`DELETE FROM tag_role WHERE config_version = ?`, configVersion); err != nil {
-				return err
-			}
-			sortedRoleIDs := make([]string, 0, len(roles))
-			for tagID := range roles {
-				sortedRoleIDs = append(sortedRoleIDs, tagID)
-			}
-			sort.Strings(sortedRoleIDs)
-			for _, tagID := range sortedRoleIDs {
-				result := roles[tagID]
-				if _, err := conn.ExecContext(ctx, `
+		sortedRoleIDs := make([]string, 0, len(roles))
+		for tagID := range roles {
+			sortedRoleIDs = append(sortedRoleIDs, tagID)
+		}
+		sort.Strings(sortedRoleIDs)
+		for _, tagID := range sortedRoleIDs {
+			result := roles[tagID]
+			if _, err := conn.ExecContext(ctx, `
 INSERT INTO tag_role(tag_id, config_version, role, resolution_reason)
 VALUES (?, ?, ?, ?)`, tagID, configVersion, result.role, result.reason); err != nil {
-					return err
-				}
+				return err
 			}
-			for _, tagID := range sortedRoleIDs {
-				taxonomy := roles[tagID].taxonomy
-				if taxonomy.snapshotID == "" {
-					continue
-				}
-				externalTagID := any(nil)
-				if taxonomy.externalTagID != "" {
-					externalTagID = taxonomy.externalTagID
-				}
-				externalCategoryID := any(nil)
-				if taxonomy.externalCategoryID != "" {
-					externalCategoryID = taxonomy.externalCategoryID
-				}
-				if _, err := conn.ExecContext(ctx, `
+		}
+		for _, tagID := range sortedRoleIDs {
+			taxonomy := roles[tagID].taxonomy
+			if taxonomy.snapshotID == "" {
+				continue
+			}
+			externalTagID := any(nil)
+			if taxonomy.externalTagID != "" {
+				externalTagID = taxonomy.externalTagID
+			}
+			externalCategoryID := any(nil)
+			if taxonomy.externalCategoryID != "" {
+				externalCategoryID = taxonomy.externalCategoryID
+			}
+			if _, err := conn.ExecContext(ctx, `
 INSERT INTO tag_taxonomy_match(
     local_tag_id, snapshot_id, external_tag_id, external_category_id,
     match_method, confidence, ambiguity_count
@@ -1611,207 +1636,214 @@ ON CONFLICT(local_tag_id, snapshot_id) DO UPDATE SET
     match_method=excluded.match_method,
     confidence=excluded.confidence,
     ambiguity_count=excluded.ambiguity_count`,
-					tagID, taxonomy.snapshotID, externalTagID, externalCategoryID,
-					taxonomy.method, taxonomy.confidence, taxonomy.ambiguityCount); err != nil {
-					return err
-				}
+				tagID, taxonomy.snapshotID, externalTagID, externalCategoryID,
+				taxonomy.method, taxonomy.confidence, taxonomy.ambiguityCount); err != nil {
+				return err
 			}
-			return nil
-		}); err != nil {
-			return err
 		}
-		return withTxn(artifact, func(conn *sql.Conn) error {
-			definitionKeys := make([]string, 0, len(definitions))
-			for key := range definitions {
-				definitionKeys = append(definitionKeys, key)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var summary jVal
+	written := make(chan error, 1)
+	write := func() error {
+		// database_writing: create_artifact + the artifact definition/entity_feature writes (Python's writing_started
+		// boundary, before create_artifact).
+		err = rec.stage("feature_database_writing", "feature.publish_write", func() error {
+			var err error
+			artifact, temporary, final, err = createArtifact(corePath, "feature", featureVersion)
+			if err != nil {
+				return err
 			}
-			sort.Strings(definitionKeys)
-			definitionRows := make([][]any, 0, len(definitionKeys))
-			for _, key := range definitionKeys {
-				parts := strings.SplitN(key, "\x00", 3)
-				definition := definitions[key]
-				definitionRows = append(definitionRows, []any{
-					definition.featureID, featureVersion, parts[1], parts[2],
-					definition.metadata.marshalSortedKeys(),
+			return withTxn(artifact, func(conn *sql.Conn) error {
+				definitionKeys := make([]definitionKey, 0, len(definitions))
+				for key := range definitions {
+					definitionKeys = append(definitionKeys, key)
+				}
+				sort.Slice(definitionKeys, func(i, j int) bool {
+					a, b := definitionKeys[i], definitionKeys[j]
+					if a.entityType != b.entityType {
+						return a.entityType < b.entityType
+					}
+					if a.family != b.family {
+						return a.family < b.family
+					}
+					return a.name < b.name
 				})
-			}
-			if err := execMultiRow(conn, `
+				definitionRows := make([][]any, 0, len(definitionKeys))
+				for _, key := range definitionKeys {
+					definition := definitions[key]
+					definitionRows = append(definitionRows, []any{
+						definition.featureID, featureVersion, key.family, key.name,
+						definition.metadata.marshalSortedKeys(),
+					})
+				}
+				if err := execMultiRow(conn, `
 INSERT INTO feature_definition(
     feature_id, feature_version, family, name, provenance, metadata_json
 ) VALUES (?, ?, ?, ?, 'feature_builder', ?)`, definitionRows); err != nil {
-				return err
-			}
-			sort.SliceStable(features, func(i, j int) bool {
-				a, b := features[i], features[j]
-				if a.entityType != b.entityType {
-					return a.entityType < b.entityType
+					return err
 				}
-				if a.entityID != b.entityID {
-					return a.entityID < b.entityID
-				}
-				if a.family != b.family {
-					return a.family < b.family
-				}
-				return a.name < b.name
-			})
-			// Stream the row arrays in bounded chunks instead of materializing
-			// every row as []any up front: the build holds ~1.7M feature rows
-			// at production scale, and three full [][]any copies (featureRows,
-			// searchRows, plus the sortedFeatures copy removed above) stacked
-			// the feature_database_writing peak to ~2 GB. Chunking keeps the
-			// same per-statement batching and the exact same row order, so the
-			// differential gate (SELECT * per table, rowid order) is unchanged.
-			const publishRowChunk = 4000
-			featureRows := make([][]any, 0, publishRowChunk)
-			flushFeatureRows := func() error {
-				if len(featureRows) == 0 {
-					return nil
-				}
-				if err := execMultiRow(conn, `
+				// Stream the row arrays in bounded chunks instead of materializing
+				// every row as []any up front: the build holds ~1.7M feature rows
+				// at production scale, and three full [][]any copies (featureRows,
+				// searchRows, plus the sortedFeatures copy removed above) stacked
+				// the feature_database_writing peak to ~2 GB. Chunking keeps the
+				// same per-statement batching and the exact same row order, so the
+				// differential gate (SELECT * per table, rowid order) is unchanged.
+				const publishRowChunk = 4000
+				featureRows := make([][]any, 0, publishRowChunk)
+				flushFeatureRows := func() error {
+					if len(featureRows) == 0 {
+						return nil
+					}
+					if err := execMultiRow(conn, `
 INSERT INTO entity_feature(
     feature_version, entity_type, entity_id, feature_id, value, confidence
 ) VALUES (?, ?, ?, ?, ?, ?)`, featureRows); err != nil {
-					return err
-				}
-				featureRows = featureRows[:0]
-				return nil
-			}
-			searchRows := make([][]any, 0, publishRowChunk)
-			flushSearchRows := func() error {
-				if len(searchRows) == 0 {
+						return err
+					}
+					featureRows = featureRows[:0]
 					return nil
 				}
-				if err := execMultiRow(conn, `
+				searchRows := make([][]any, 0, publishRowChunk)
+				flushSearchRows := func() error {
+					if len(searchRows) == 0 {
+						return nil
+					}
+					if err := execMultiRow(conn, `
 INSERT INTO scene_content_search(
     feature_version, feature_id, scene_id, value
 ) VALUES (?, ?, ?, ?)`, searchRows); err != nil {
-					return err
+						return err
+					}
+					searchRows = searchRows[:0]
+					return nil
 				}
-				searchRows = searchRows[:0]
-				return nil
-			}
-			for _, feature := range features {
-				key := feature.entityType + "\x00" + feature.family + "\x00" + feature.name
-				featureRows = append(featureRows, []any{
-					featureVersion, feature.entityType, feature.entityID, definitions[key].featureID,
-					feature.value, feature.confidence,
-				})
-				if len(featureRows) >= publishRowChunk {
-					if err := flushFeatureRows(); err != nil {
+				add := func(entityType, entityID, featureID string, value, confidence float64, search bool) error {
+					featureRows = append(featureRows, []any{featureVersion, entityType, entityID, featureID, value, confidence})
+					if len(featureRows) >= publishRowChunk {
+						if err := flushFeatureRows(); err != nil {
+							return err
+						}
+					}
+					if search {
+						searchRows = append(searchRows, []any{featureVersion, featureID, entityID, value})
+						if len(searchRows) >= publishRowChunk {
+							return flushSearchRows()
+						}
+					}
+					return nil
+				}
+				for _, feature := range performers {
+					if err := add("performer", feature.entityID, feature.featureID, feature.value, feature.confidence, false); err != nil {
 						return err
 					}
 				}
-				if feature.entityType == "scene" && feature.family == "content" {
-					searchRows = append(searchRows, []any{
-						featureVersion, definitions[key].featureID, feature.entityID, feature.value,
-					})
-					if len(searchRows) >= publishRowChunk {
-						if err := flushSearchRows(); err != nil {
+				for _, sceneID := range sortedStringKeys(scenes) {
+					for _, feature := range scenes[sceneID] {
+						if err := add("scene", sceneID, feature.featureID, feature.value, feature.confidence, feature.family == "content"); err != nil {
 							return err
 						}
 					}
 				}
-			}
-			if err := flushFeatureRows(); err != nil {
-				return err
-			}
-			if err := flushSearchRows(); err != nil {
-				return err
-			}
-			profileRows := make([][]any, 0, publishRowChunk)
-			for _, profile := range performerProfileJSON(features) {
-				profileRows = append(profileRows, []any{featureVersion, profile[0], profile[1]})
-				if len(profileRows) >= publishRowChunk {
-					if err := execMultiRow(conn, `
-INSERT INTO performer_profile(feature_version, performer_id, profile_json) VALUES (?, ?, ?)`, profileRows); err != nil {
-						return err
-					}
-					profileRows = profileRows[:0]
+				if err := flushFeatureRows(); err != nil {
+					return err
 				}
-			}
-			if len(profileRows) > 0 {
-				return execMultiRow(conn, `
+				if err := flushSearchRows(); err != nil {
+					return err
+				}
+				profileRows := make([][]any, 0, publishRowChunk)
+				for _, profile := range performerProfileJSON(performers) {
+					profileRows = append(profileRows, []any{featureVersion, profile[0], profile[1]})
+					if len(profileRows) >= publishRowChunk {
+						if err := execMultiRow(conn, `
+INSERT INTO performer_profile(feature_version, performer_id, profile_json) VALUES (?, ?, ?)`, profileRows); err != nil {
+							return err
+						}
+						profileRows = profileRows[:0]
+					}
+				}
+				if len(profileRows) > 0 {
+					return execMultiRow(conn, `
 INSERT INTO performer_profile(feature_version, performer_id, profile_json) VALUES (?, ?, ?)`, profileRows)
-			}
-			return nil
+				}
+				return nil
+			})
 		})
-	})
-	if err != nil {
-		return fail(err)
-	}
-	if progress != nil {
-		progress(0.75)
-	}
-	if err := rec.stage("feature_indexing", "feature.publish_index", func() error {
-		return artifactCreateIndexes(artifact, "feature")
-	}); err != nil {
-		return fail(err)
-	}
-	if progress != nil {
-		progress(0.85)
-	}
-	var summary jVal
-	if err := rec.stage("feature_validation", "", func() error {
-		var storedScene, storedPerformer, storedFeatures int64
-		err := artifact.QueryRow(`
+		if err != nil {
+			return fail(err)
+		}
+		if err := rec.stage("feature_indexing", "feature.publish_index", func() error {
+			return artifactCreateIndexes(artifact, "feature")
+		}); err != nil {
+			return fail(err)
+		}
+		if err := rec.stage("feature_validation", "", func() error {
+			var storedScene, storedPerformer, storedFeatures int64
+			err := artifact.QueryRow(`
 SELECT
     (SELECT count(DISTINCT entity_id) FROM entity_feature
      WHERE feature_version=? AND entity_type='scene'),
     (SELECT count(DISTINCT entity_id) FROM entity_feature
      WHERE feature_version=? AND entity_type='performer'),
     (SELECT count(*) FROM feature_definition WHERE feature_version=?)`,
-			featureVersion, featureVersion, featureVersion).Scan(&storedScene, &storedPerformer, &storedFeatures)
-		if err != nil {
-			return err
-		}
-		if storedScene != sceneCount || storedPerformer != performerCount || storedFeatures != int64(len(definitions)) {
-			return fmt.Errorf("feature validation failed: expected (%d, %d, %d), stored (%d, %d, %d)",
-				sceneCount, performerCount, len(definitions), storedScene, storedPerformer, storedFeatures)
-		}
-		var vErr error
-		summary, vErr = artifactValidate(artifact, "feature", map[string]int64{
-			"scenes": sceneCount, "performers": performerCount, "features": int64(len(definitions)),
-		}, true)
-		return vErr
-	}); err != nil {
-		return fail(err)
-	}
-	if progress != nil {
-		progress(0.93)
-	}
-	if err := rec.stage("feature_publication", "", func() error {
-		size, err := publishArtifactFile(artifact, temporary, final)
-		if err != nil {
-			return err
-		}
-		artifact = nil
-		if err := withTxn(db, func(conn *sql.Conn) error {
-			ctx := context.Background()
-			if _, err := conn.ExecContext(ctx,
-				`UPDATE feature_build SET status='superseded' WHERE status='published'`); err != nil {
+				featureVersion, featureVersion, featureVersion).Scan(&storedScene, &storedPerformer, &storedFeatures)
+			if err != nil {
 				return err
 			}
-			_, err := conn.ExecContext(ctx, `
+			if storedScene != sceneCount || storedPerformer != performerCount || storedFeatures != int64(len(definitions)) {
+				return fmt.Errorf("feature validation failed: expected (%d, %d, %d), stored (%d, %d, %d)",
+					sceneCount, performerCount, len(definitions), storedScene, storedPerformer, storedFeatures)
+			}
+			var vErr error
+			summary, vErr = artifactValidate(artifact, "feature", map[string]int64{
+				"scenes": sceneCount, "performers": performerCount, "features": int64(len(definitions)),
+			}, true)
+			return vErr
+		}); err != nil {
+			return fail(err)
+		}
+		return nil
+	}
+	go func() { written <- write() }()
+	built.finish = func() error {
+		if err := <-written; err != nil {
+			return err
+		}
+		if err := rec.stage("feature_publication", "", func() error {
+			size, err := publishArtifactFile(artifact, temporary, final)
+			if err != nil {
+				return err
+			}
+			artifact = nil
+			if err := withTxn(db, func(conn *sql.Conn) error {
+				ctx := context.Background()
+				if _, err := conn.ExecContext(ctx,
+					`UPDATE feature_build SET status='superseded' WHERE status='published'`); err != nil {
+					return err
+				}
+				_, err := conn.ExecContext(ctx, `
 UPDATE feature_build SET status='published', source_fingerprint=?,
     published_at_ms=?, error=NULL, scene_count=?, performer_count=?,
     feature_count=?, artifact_basename=?, artifact_schema_version=?,
     artifact_bytes=?, validation_status='valid',
     validation_summary_json=?, cleanup_error=NULL
 WHERE feature_version=?`,
-				sourceFingerprint, nowMs, sceneCount, performerCount, int64(len(definitions)),
-				filepath.Base(final), artifactSchemaVersion, size,
-				summary.marshalSortedKeys(), featureVersion)
-			return err
+					sourceFingerprint, nowMs, sceneCount, performerCount, int64(len(definitions)),
+					filepath.Base(final), artifactSchemaVersion, size,
+					summary.marshalSortedKeys(), featureVersion)
+				return err
+			}); err != nil {
+				return err
+			}
+			published = true
+			return activateArtifact(db, "feature", final)
 		}); err != nil {
 			return err
 		}
-		published = true
-		return activateArtifact(db, "feature", final)
-	}); err != nil {
-		return err
+		return nil
 	}
-	if progress != nil {
-		progress(0.98)
-	}
-	return nil
+	return built, nil
 }

@@ -424,6 +424,39 @@ INSERT INTO model_entity_dormancy(
 	return artifact, temporary, final, nil
 }
 
+// storeReasons adds what the scores are made of for the scenes that come first
+// in a list, for a build that left it out of the others.
+func storeReasons(artifact dbx, modelID string, explain func([]string) []string) error {
+	rows, err := artifact.Query(`SELECT DISTINCT scene_id FROM model_lane_order
+WHERE model_id=? AND ordering='varied' AND position<? ORDER BY scene_id`, modelID, reasonsPerList)
+	if err != nil {
+		return err
+	}
+	var sceneIDs []string
+	for rows.Next() {
+		var sceneID string
+		if err := rows.Scan(&sceneID); err != nil {
+			rows.Close()
+			return err
+		}
+		sceneIDs = append(sceneIDs, sceneID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	reasons := explain(sceneIDs)
+	return withTxn(artifact, func(conn *sql.Conn) error {
+		for i, sceneID := range sceneIDs {
+			if _, err := conn.ExecContext(context.Background(),
+				`UPDATE model_scene_score SET components_json=? WHERE model_id=? AND scene_id=?`, reasons[i], modelID, sceneID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // modelPublishTail mirrors the second half of PreferenceModelBuilder._publish:
 // lane classification, ordering materialization, index creation, validation,
 // and artifact publication. Runs after modelBuild has released the in-memory
@@ -431,7 +464,7 @@ INSERT INTO model_entity_dormancy(
 // (issue #214).
 func modelPublishTail(db dbx, artifact dbx, temporary, final, modelID, featureVersion string,
 	scoreCount int, nowMs int64, includeUnorganized bool, report func(fraction float64), rec *stageRecorder,
-	content *publishContent) (map[string]int64, error) {
+	content *publishContent, explain func([]string) []string) (map[string]int64, error) {
 	published := false
 	fail := func(err error) (map[string]int64, error) {
 		if !published {
@@ -467,8 +500,15 @@ func modelPublishTail(db dbx, artifact dbx, temporary, final, modelID, featureVe
 	}); err != nil {
 		return fail(err)
 	}
-	rec.set("reason_generation", 0)
-	recordDurationMs(currentTrace(), "python", "model.reason_generation", 0)
+	reasonsStarted := time.Now()
+	if explain != nil {
+		if err := storeReasons(artifact, modelID, explain); err != nil {
+			return fail(err)
+		}
+		explain = nil
+	}
+	rec.set("reason_generation", elapsedMs(reasonsStarted))
+	recordDurationMs(currentTrace(), "python", "model.reason_generation", elapsedMs(reasonsStarted))
 	if report != nil {
 		report(0.94)
 	}
@@ -732,9 +772,10 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 	ignoredTags := featureIgnoredTags(db)
 	includeUnorganized := newArrivalsIncludeUnorganized(db)
 	var featureVersion string
+	var built *builtFeatures
 	err := rec.stage("", "model.features", func() error {
 		var err error
-		featureVersion, _, err = featureBuild(db, nowMs, ignoredTags, rec, func(fraction float64) {
+		featureVersion, built, err = featureBuild(db, nowMs, ignoredTags, rec, func(fraction float64) {
 			report(0.25 * fraction)
 		})
 		return err
@@ -743,6 +784,21 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 		return drainResult{}, err
 	}
 	report(0.25)
+	// The feature file is written while the scoring runs. Whatever becomes of
+	// the scoring, the features are complete, so they are kept.
+	finishFeatures := func() error {
+		if built == nil {
+			return nil
+		}
+		finish := built.finish
+		built = nil
+		return finish()
+	}
+	defer func() {
+		if err := finishFeatures(); err != nil {
+			fmt.Fprintf(os.Stderr, "keeping the features: %v\n", err)
+		}
+	}()
 	referenceAtMs := (nowMs / 86_400_000) * 86_400_000
 	var labels map[string]sceneLabel
 	var trainingLabels map[string]sceneLabel
@@ -799,6 +855,9 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 					}); err != nil {
 						return drainResult{}, err
 					}
+					if err := finishFeatures(); err != nil {
+						return drainResult{}, err
+					}
 					report(1.0)
 					rec.set("total", elapsedMs(started))
 					return drainResult{
@@ -836,13 +895,21 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 		return drainResult{}, err
 	}
 	var sceneFeatures map[string][]storedFeature
+	var profiles map[string]*performerProfile
 	var affinities map[string]modelAffinity
 	var labelMean float64
 	err = rec.stage("affinities", "model.affinities", func() error {
 		var err error
-		sceneFeatures, err = modelStoredFeatures(db, featureVersion, "scene")
-		if err != nil {
-			return err
+		if built != nil {
+			sceneFeatures, profiles = built.scenes, built.profiles
+			built.scenes, built.profiles = nil, nil
+		} else {
+			if sceneFeatures, err = modelStoredFeatures(db, featureVersion, "scene"); err != nil {
+				return err
+			}
+			if profiles, err = readProfiles(db, featureVersion, numericBlocks); err != nil {
+				return err
+			}
 		}
 		labelMean = modelLabelMean(trainingLabels)
 		// modelAffinities' general per-scene loop is scoped to the absolute
@@ -857,7 +924,8 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 	}
 	report(0.35)
 	stageStarted := time.Now()
-	scores, performerSimilarity, scoreTimings, err := buildModelScores(db, featureVersion, sceneFeatures,
+	vectors := contentVectors(sceneFeatures)
+	scores, performerSimilarity, explain, scoreTimings, err := buildModelScores(db, profiles, sceneFeatures, vectors,
 		affinities, labels, trainingLabels, labelMean, referenceAtMs, report)
 	if err != nil {
 		modelStoreFail(db, modelID)
@@ -870,15 +938,24 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 	timings["similarity"] = scoreTimings["similarity"]
 	timings["scoring"] = scoring
 	recordStageSpan("model.scores", stageStarted)
+	if err := finishFeatures(); err != nil {
+		modelStoreFail(db, modelID)
+		return drainResult{}, err
+	}
 	report(0.35)
 	var publishTimings map[string]int64
 	err = rec.stage("", "model.publish", func() error {
 		// Scoring is complete; do not retain feature vectors through publication.
 		// Lane classification and ordering need only the content features,
-		// so keep that subset (filtered in place) instead of reloading it
+		// so keep that subset instead of reloading it
 		// from the artifact.
 		content := newPublishContent(sceneFeatures)
-		sceneFeatures = nil
+		if explain != nil {
+			// They stay for explaining, so the orderings share them.
+			content.known = vectors
+		}
+		vectors = nil
+		sceneFeatures, profiles = nil, nil
 		releaseMemoryToOS()
 		artifact, temporary, final, err := modelWriteTables(db, modelID, featureVersion, affinities,
 			labels, scores, performerSimilarity, report, rec)
@@ -899,7 +976,7 @@ func modelBuild(db dbx, nowMs int64, progress func(processed, total int)) (drain
 		runtime.GC()
 		debug.FreeOSMemory()
 		publishTimings, err = modelPublishTail(db, artifact, temporary, final, modelID,
-			featureVersion, scoreCount, nowMs, includeUnorganized, report, rec, content)
+			featureVersion, scoreCount, nowMs, includeUnorganized, report, rec, content, explain)
 		return err
 	})
 	if err != nil {

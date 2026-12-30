@@ -1441,9 +1441,9 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature, credit map
 	library := map[string]int{}
 	chosen := map[string]float64{}
 	familyOf := map[string]string{}
-	for sceneID, features := range sceneFeatures {
+	for _, sceneID := range sortedStringKeys(sceneFeatures) {
 		seen := map[string]bool{}
-		for _, feature := range features {
+		for _, feature := range sceneFeatures[sceneID] {
 			if _, lifted := weights[feature.family]; !lifted || seen[feature.featureID] {
 				continue
 			}
@@ -1721,37 +1721,6 @@ func numberValue(v jVal) float64 {
 		return f
 	}
 	return 0.0
-}
-
-// sceneContentVectorsAll mirrors FeatureStore.scene_content_vectors for all
-// scenes.
-func sceneContentVectorsAll(db dbx, featureVersion string) (map[string]map[string]float64, error) {
-	rows, err := db.Query(`
-SELECT ef.entity_id, fd.name, ef.value
-FROM entity_feature ef JOIN feature_definition fd ON fd.feature_id = ef.feature_id
-WHERE ef.feature_version = ? AND ef.entity_type = 'scene' AND fd.family = 'content'
-ORDER BY ef.entity_id, fd.name`, featureVersion)
-	if err != nil {
-		return nil, err
-	}
-	result := map[string]map[string]float64{}
-	for rows.Next() {
-		var entityID, name string
-		var value float64
-		if err := rows.Scan(&entityID, &name, &value); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if result[entityID] == nil {
-			result[entityID] = map[string]float64{}
-		}
-		result[entityID][name] = value
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 // runCoreKernel invokes this binary's kernel stage with the payload JSON and

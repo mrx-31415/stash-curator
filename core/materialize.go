@@ -17,6 +17,10 @@ import (
 // lanes mirrors policy.LANES (order matters for the returned counts dict).
 var lanes = []string{"best_bets", "revisit", "stretch", "blind_spots", "dormant", "new_arrivals"}
 
+// orderingsAtOnce bounds the memory: each ordering keeps its own indexes, and
+// the longest one takes about as long as all the others spread over three more.
+const orderingsAtOnce = 4
+
 // orderingEntry mirrors one _build_order result row.
 type orderingEntry struct {
 	candidate *greedyCandidate
@@ -144,13 +148,16 @@ func buildOrdering(lane string, candidates []*greedyCandidate, varied bool) []or
 				}
 				studioIndex[c.studioGroup][k] = true
 			}
+			// In the stored order: a sum of floats depends on it, and ties would
+			// fall differently in every build.
 			var total float64
-			for _, value := range c.content {
-				total += absF64(value)
+			for _, feature := range c.contentOrder {
+				total += absF64(c.content[feature])
 			}
 			contentTotals[k] = total
 			if total > 0 {
-				for feature, value := range c.content {
+				for _, feature := range c.contentOrder {
+					value := c.content[feature]
 					featureIndex[feature] = append(featureIndex[feature], struct {
 						key   key
 						share float64
@@ -266,7 +273,7 @@ func buildOrdering(lane string, candidates []*greedyCandidate, varied bool) []or
 				changed[affected] = true
 			}
 		}
-		for feature := range chosen.content {
+		for _, feature := range chosen.contentOrder {
 			if coveredFeatures[feature] {
 				continue
 			}
@@ -388,52 +395,77 @@ WHERE model_id=? GROUP BY lane`, modelID)
 			total += 2
 		}
 	}
+	type orderingJob struct {
+		lane, name string
+		varied     bool
+		candidates []*greedyCandidate
+		done       chan struct{}
+		rows       [][]any
+		ms         int64
+	}
+	var jobs []*orderingJob
 	for _, lane := range allLanes {
-		laneCandidates := make([]*greedyCandidate, 0, len(candidates))
-		for _, c := range candidates {
-			if lane == "for_you" || c.lane == lane {
-				laneCandidates = append(laneCandidates, c)
+		laneCandidates := candidates
+		if lane != "for_you" {
+			laneCandidates = nil
+			for _, c := range candidates {
+				if c.lane == lane {
+					laneCandidates = append(laneCandidates, c)
+				}
 			}
 		}
-		orderings := []struct {
-			name   string
-			varied bool
-		}{{"varied", true}}
 		if !queriedScoreFirstLanes[lane] {
-			orderings = append([]struct {
-				name   string
-				varied bool
-			}{{"score_first", false}}, orderings...)
+			jobs = append(jobs, &orderingJob{lane: lane, name: "score_first", candidates: laneCandidates, done: make(chan struct{})})
 		}
-		for _, ordering := range orderings {
-			started := time.Now().UnixNano()
-			ordered := buildOrdering(lane, laneCandidates, ordering.varied)
-			timings[ordering.name+"_ordering"] += (time.Now().UnixNano() - started) / 1_000_000
-			if err := withTxn(db, func(conn *sql.Conn) error {
-				ctx := context.Background()
+		jobs = append(jobs, &orderingJob{lane: lane, name: "varied", varied: true, candidates: laneCandidates, done: make(chan struct{})})
+	}
+	// The orderings don't depend on each other, so they are made side by side,
+	// the longest first, and stored one by one in their own order.
+	queue := append([]*orderingJob(nil), jobs...)
+	sort.SliceStable(queue, func(i, j int) bool {
+		if queue[i].varied != queue[j].varied {
+			return queue[i].varied
+		}
+		return len(queue[i].candidates) > len(queue[j].candidates)
+	})
+	waiting := make(chan *orderingJob, len(queue))
+	for _, job := range queue {
+		waiting <- job
+	}
+	close(waiting)
+	for range min(nthreads(0), orderingsAtOnce, len(queue)) {
+		go func() {
+			for job := range waiting {
+				started := time.Now()
+				ordered := buildOrdering(job.lane, job.candidates, job.varied)
+				job.rows = make([][]any, len(ordered))
 				for position, entry := range ordered {
 					rankingJSON := jvObj(
 						jvKey("penalties", entry.penalties),
 						jvKey("bonuses", entry.bonuses),
 					)
-					if _, err := conn.ExecContext(ctx, `
+					job.rows[position] = []any{modelID, job.lane, job.name, position, entry.candidate.sceneID,
+						entry.candidate.lane, entry.utility, rankingJSON.marshalCompact()}
+				}
+				job.ms = time.Since(started).Milliseconds()
+				close(job.done)
+			}
+		}()
+	}
+	for _, job := range jobs {
+		<-job.done
+		timings[job.name+"_ordering"] += job.ms
+		if err := insertArtifactRows(db, `
 INSERT INTO model_lane_order(
     model_id, lane, ordering, position, scene_id,
     source_lane, utility, ranking_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-						modelID, lane, ordering.name, position, entry.candidate.sceneID,
-						entry.candidate.lane, entry.utility, rankingJSON.marshalCompact()); err != nil {
-						return err
-					}
-				}
-				return nil
-			}); err != nil {
-				return jvNull(), err
-			}
-			completed++
-			if progress != nil {
-				progress(completed, total)
-			}
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, job.rows); err != nil {
+			return jvNull(), err
+		}
+		job.rows = nil
+		completed++
+		if progress != nil {
+			progress(completed, total)
 		}
 	}
 	if err := withTxn(db, func(conn *sql.Conn) error {

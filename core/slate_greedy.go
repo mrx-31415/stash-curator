@@ -1214,26 +1214,17 @@ func intersects(a map[string]bool, b map[string]bool) bool {
 	return false
 }
 
-// cosine mirrors SlateBuilder._cosine: dot over the left dict's insertion
-// order, norms via sqrt.
+// cosine mirrors SlateBuilder._cosine, summing in name order.
 func cosine(left, right map[string]float64) float64 {
 	if len(left) == 0 || len(right) == 0 {
 		return 0.0
 	}
 	dot := 0.0
-	for name, value := range left {
-		dot += value * right[name]
+	for _, name := range sortedStringKeys(left) {
+		dot += left[name] * right[name]
 	}
-	var leftSquares []float64
-	for _, value := range left {
-		leftSquares = append(leftSquares, value*value)
-	}
-	leftNorm := math.Sqrt(sumFloats(leftSquares))
-	var rightSquares []float64
-	for _, value := range right {
-		rightSquares = append(rightSquares, value*value)
-	}
-	rightNorm := math.Sqrt(sumFloats(rightSquares))
+	leftNorm := math.Sqrt(sumSquaresByName(left))
+	rightNorm := math.Sqrt(sumSquaresByName(right))
 	if leftNorm == 0 || rightNorm == 0 {
 		return 0.0
 	}

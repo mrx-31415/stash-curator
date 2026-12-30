@@ -322,9 +322,9 @@ type anchorMatcher struct {
 
 func newAnchorMatcher(anchors []anchorPair, weights map[string]float64) *anchorMatcher {
 	relevant := 0.0
-	for key, value := range weights {
+	for _, key := range sortedStringKeys(weights) {
 		if key != "content" {
-			relevant += value
+			relevant += weights[key]
 		}
 	}
 	return &anchorMatcher{

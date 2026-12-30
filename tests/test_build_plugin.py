@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tomllib
 import zipfile
 from hashlib import sha256
 from pathlib import Path
@@ -139,3 +140,43 @@ def test_dev_version_counts_commits_since_the_last_release(tmp_path: Path, monke
         git("add", change)
         git("commit", "-qm", f"fix: {change}")
     assert build_plugin.dev_version() == f"1.2.3+dev.2.{git('rev-parse', '--short', 'HEAD')}"
+
+
+def test_alcova_archives_hold_one_plugin_folder(tmp_path: Path, monkeypatch) -> None:
+    def binaries(platforms):
+        paths = []
+        for goos, goarch in platforms:
+            path = tmp_path / build_plugin.core_binary_name(goos, goarch)
+            path.write_bytes(f"{goos}-{goarch}".encode())
+            path.chmod(0o755)
+            paths.append(path)
+        return paths
+
+    monkeypatch.setattr(build_plugin, "core_binaries", binaries)
+    archives = build_plugin.build_alcova(tmp_path / "dist", "1.2.3")
+    assert [path.name for path in archives] == [
+        f"curator-alcova-{goos}-{goarch}.zip" for goos, goarch in build_plugin.SHIPPED_PLATFORMS
+    ]
+    for (goos, goarch), path in zip(build_plugin.SHIPPED_PLATFORMS, archives, strict=True):
+        program = "curator/curator-alcova" + (".exe" if goos == "windows" else "")
+        with zipfile.ZipFile(path) as archive:
+            assert set(archive.namelist()) == {"curator/plugin.toml", "curator/LICENSE", program}
+            assert archive.read(program) == f"{goos}-{goarch}".encode()
+            assert archive.getinfo(program).external_attr >> 16 & 0o111
+            manifest = tomllib.loads(archive.read("curator/plugin.toml").decode())
+    assert (manifest["id"], manifest["version"]) == ("curator", "1.2.3")
+    assert manifest["command"] == "curator-alcova"
+    entries = tomllib.loads(build_plugin.alcova_list(archives).read_text())["plugin"]
+    assert [entry["systems"] for entry in entries] == [
+        ["linux-x86_64"],
+        ["linux-aarch64"],
+        ["windows-x86_64"],
+        ["macos-x86_64"],
+        ["macos-aarch64"],
+    ]
+    for entry, path in zip(entries, archives, strict=True):
+        assert entry["file"].endswith(f"/releases/download/v1.2.3/{path.name}")
+        assert entry["sha256"] == sha256(path.read_bytes()).hexdigest()
+        assert {key: entry[key] for key in ("id", "name", "version", "adds", "reads", "store")} == {
+            key: manifest[key] for key in ("id", "name", "version", "adds", "reads", "store")
+        }

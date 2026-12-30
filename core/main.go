@@ -61,6 +61,14 @@ func writeJSONLine(value any) error {
 
 func main() {
 	args := os.Args[1:]
+	if len(args) == 0 && isAlcovaProgram(os.Args[0]) {
+		runAlcova(os.Stdin, func(message map[string]any) { _ = writeJSONLine(message) })
+		return
+	}
+	if len(args) == 1 && args[0] == alcovaBuildMode {
+		runAlcovaBuild()
+		return
+	}
 	if len(args) == 0 {
 		fail("usage: curator-core {version|content-neighbors|performer-similarity|multi-hop} | {pluginDir} [task-mode]")
 	}

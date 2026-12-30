@@ -222,6 +222,8 @@ func dispatch(pluginDir string, payload jVal) (jVal, error) {
 		return opWhisparrAction(pluginDir, payload)
 	case "list_backups", "create_backup", "restore_backup", "delete_backup", "download_backup":
 		return opBackupControl(pluginDir, payload)
+	case "save_answers":
+		return opSaveAnswers(pluginDir, payload)
 	case "update_shortlist":
 		return opUpdateShortlist(pluginDir, payload)
 	case "update_external_dismissal":

@@ -223,7 +223,9 @@ func runContentNeighbors() {
 	if err != nil {
 		fail("content-neighbors: derive preference vectors: %v", err)
 	}
-	result, err := contentNeighborEvidence(payload, preference, sceneOrder, profile)
+	result, err := contentNeighborEvidence(payload, preference, sceneOrder, profile, func(fraction float64) {
+		_ = writeJSONLine(map[string]any{"progress": fraction})
+	})
 	if err != nil {
 		fail("content-neighbors: %v", err)
 	}
@@ -238,6 +240,7 @@ func contentNeighborEvidence(
 	preference map[string]map[string]float64,
 	sceneOrder []string,
 	profile *profileRecorder,
+	report func(fraction float64),
 ) (map[string]any, error) {
 	end := profile.begin("core.build_columns")
 	// Column mapping: every feature name across all preference vectors, sorted.
@@ -301,7 +304,7 @@ func contentNeighborEvidence(
 
 	end = profile.begin("core.kernel")
 	neighbors := contentKernel(targetRows, ownPos, colLists, labeledConf, labeledIDs,
-		payload.Config, payload.ProgressTotal, nthreads(payload.Threads))
+		payload.Config, payload.ProgressTotal, nthreads(payload.Threads), report)
 	end()
 
 	end = profile.begin("core.encode_result")
@@ -370,6 +373,7 @@ func contentKernel(
 	cfg contentConfig,
 	progressTotal int,
 	threads int,
+	report func(fraction float64),
 ) [][]contentNeighbor {
 	n := len(targetRows)
 	if n == 0 {
@@ -394,7 +398,9 @@ func contentKernel(
 			}
 			mu.Unlock()
 			fraction := float64(point) / float64(max(1, progressTotal))
-			_ = writeJSONLine(map[string]any{"progress": fraction})
+			if report != nil {
+				report(fraction)
+			}
 		}
 	}()
 
