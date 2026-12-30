@@ -53,6 +53,14 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	hidden, err := matchupHiddenScenes(db)
+	if err != nil {
+		return nil, err
+	}
+	leftOut, err := matchupLeftOutPerformers(db, hidden)
+	if err != nil {
+		return nil, err
+	}
 	counts, last, err := matchupRosterAnswers(db, "performer_matchup", "left_performer_id", "right_performer_id")
 	if err != nil {
 		return nil, err
@@ -89,7 +97,7 @@ func performerRoster(db dbx, minScenes int64) ([]matchupRosterEntry, error) {
 		if err := rows.Scan(&id, &name); err != nil {
 			return nil, err
 		}
-		if library[id] < minScenes {
+		if library[id] < minScenes || leftOut[id] {
 			continue
 		}
 		mark := marks[id]

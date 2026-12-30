@@ -498,8 +498,6 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 	// performer first, even one outside For You or already shown.
 	focusID := strings.TrimSpace(pythonStrOrEmpty(args.get("focus_performer_id")))
 	delete(excluded, focusID)
-	// skip: left out of this response's pairs, by the page or by its filter.
-	skip := func(id string) bool { return excluded[id] || (only != nil && !only[id] && id != focusID) }
 	// place_performer_id with opponent_ids: one step of a placement run. The
 	// page keeps the run (which part of the ladder is left) and sends the
 	// opponents it wants, best first; the first one both sides have scenes
@@ -514,14 +512,29 @@ func performerMatchupsBody(pluginDir string, payload, settings jVal) (jVal, erro
 		}
 	}
 	placeRotation := int(argsInt(args, "example_rotation", 0))
-	if placeID != "" && len(placeOpponents) > performerMatchupPlaceOpponents {
-		placeOpponents = placeOpponents[:performerMatchupPlaceOpponents]
-	}
 	db, err := openAPISidecar(pluginDir, payload, settings)
 	if err != nil {
 		return jvNull(), err
 	}
 	defer db.Close()
+	hidden, err := matchupHiddenScenes(db)
+	if err != nil {
+		return jvNull(), err
+	}
+	leftOut, err := matchupLeftOutPerformers(db, hidden)
+	if err != nil {
+		return jvNull(), err
+	}
+	delete(leftOut, focusID)
+	placeOpponents = withoutLeftOut(placeOpponents, leftOut)
+	if placeID != "" && len(placeOpponents) > performerMatchupPlaceOpponents {
+		placeOpponents = placeOpponents[:performerMatchupPlaceOpponents]
+	}
+	// skip: left out of this response's pairs, by the page, its filter or the
+	// matchup clip settings.
+	skip := func(id string) bool {
+		return excluded[id] || leftOut[id] || (only != nil && !only[id] && id != focusID)
+	}
 	config, err := sidecarConfig(db)
 	if err != nil {
 		return jvNull(), err
@@ -662,10 +675,6 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		}
 	}
 
-	hidden, err := matchupHiddenScenes(db)
-	if err != nil {
-		return jvNull(), err
-	}
 	used := map[string]bool{}
 	pairs := jvArr()
 	// add describes a pair and keeps it when both sides have scenes of their
@@ -930,6 +939,10 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		return jvNull(), err
 	}
 	ladder := matchupLadder(answers, affinities, names, marks, library, shown, matchupRankedAnswers(settings))
+	// Nobody left out can be placed, so "ranking done" doesn't wait for them.
+	for id := range leftOut {
+		delete(reach, id)
+	}
 	targets := matchupRankingTargets(reach, affinities, names)
 	confidence, err := matchupConfidence(db, modelID, answers)
 	if err != nil {
@@ -942,6 +955,7 @@ WHERE scene_id IN (SELECT value FROM json_each(?)) ORDER BY scene_id, performer_
 		jvKey("ladder", ladder),
 		jvKey("confidence", confidence),
 		jvKey("ranking_targets", targets),
+		jvKey("left_out_performer_ids", jvStrList(sortedStringKeys(leftOut))),
 	), nil
 }
 

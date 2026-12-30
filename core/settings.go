@@ -33,6 +33,7 @@ var defaultPluginConfig = jvObj(
 	jvKey("performer_facts", jvBool(false)),
 	jvKey("together_excluded_tags", jvArr()),
 	jvKey("matchup_excluded_tags", jvArr()),
+	jvKey("matchup_skip_excluded_performers", jvBool(false)),
 	jvKey("moods", jvArr(jvObj(jvKey("id", jvStr("together")), jvKey("name", jvStr("Together")), jvKey("excluded_tags", jvArr())))),
 	jvKey("lane_groups", jvArr()),
 	jvKey("lane_group_size", jvInt(50)),

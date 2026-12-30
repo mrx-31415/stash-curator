@@ -14,6 +14,7 @@ let restarts = 0;
 let calls = [];
 let queriedIDs = [];
 let metadataError = null;
+let announced;
 const listeners = new Map();
 const rootListeners = new Map();
 const observers = [];
@@ -68,6 +69,7 @@ const context = {
     return { loading: false, error: metadataError, data: { findScenes: { scenes: queriedIDs.filter((id) => id !== 122).map((id) => ({ id: String(id), title: `Scene ${id}` })) } } };
   } },
   loadSlate: async (...args) => { calls.push(args); if (next instanceof Error) throw next; return next; },
+  useAnnouncedLane: (path, label, ids) => { announced = { path, label, ids }; }, useLocation: () => ({ pathname: "/plugins/stash-curator" }), laneByValue: new Map([["for_you", { label: "For you" }]]),
   Button: "button", ThumbnailTile: "thumbnail", PreviewTile: "preview", RecommendationCard: "card",
 };
 vm.createContext(context);
@@ -122,6 +124,8 @@ const load = (tree) => tree.children[1].children.at(-1).props.onClick();
   assert.deepEqual(calls[0].slice(0, 3), ["for_you", 2, false]);
   assert.equal(calls[0][3], props.filters);
   assert.equal(hooks.find(Array.isArray).length, 121); // Duplicate and deleted scenes are omitted.
+  assert.equal(announced.path + announced.label, "/plugins/stash-curatorFor you"); // Other plugins hear about the later pages too.
+  assert.deepEqual([announced.ids.length, announced.ids[0], announced.ids[120]], [121, "1", "121"]);
   assert.ok(warmedImages.some((image) => image.src === "/scene/121/screenshot" && image.priority === "low"));
   assert.ok(warmedImages.every((image) => image.src.endsWith("/screenshot")));
   assert.ok(!warmedImages.some((image) => image.src === "/scene/122/screenshot"));
