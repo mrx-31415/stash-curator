@@ -102,7 +102,13 @@ ORDER BY sp.performer_id, sp.scene_id`)
 		r.spread = math.Sqrt(sq/n) / library
 		r.topIsland = -1
 		entropy := 0.0
-		for island, c := range count {
+		islands := make([]int, 0, len(count))
+		for island := range count {
+			islands = append(islands, island)
+		}
+		sort.Ints(islands)
+		for _, island := range islands {
+			c := count[island]
 			share := float64(c) / float64(on)
 			entropy -= share * math.Log(share)
 			if c > count[r.topIsland] || (c == count[r.topIsland] && island < r.topIsland) {

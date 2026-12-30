@@ -457,18 +457,14 @@ func whyForShared(tags jVal, shared map[string]bool, exactPerformer bool, perfor
 func profileMatchFull(left, right *performerProfile, weights map[string]float64) (float64, float64, map[string]float64, map[string]float64) {
 	total, sims, used := performerSimilarity(left, right, weights)
 	relevant := 0.0
-	for key, value := range weights {
+	for _, key := range sortedStringKeys(weights) {
 		if key != "content" {
-			relevant += value
+			relevant += weights[key]
 		}
 	}
 	coverage := 0.0
 	if relevant != 0 {
-		weightValues := make([]float64, 0, len(used))
-		for _, value := range used {
-			weightValues = append(weightValues, value)
-		}
-		coverage = math.Min(1.0, sumFloats(weightValues)/relevant)
+		coverage = math.Min(1.0, sumByName(used)/relevant)
 	}
 	return total * math.Sqrt(coverage), coverage, sims, used
 }

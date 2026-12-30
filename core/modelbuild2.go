@@ -503,7 +503,8 @@ func satiation(sceneID string, appeal float64, context *recentContext) float64 {
 	candidate := context.sceneVectors[sceneID]
 	if len(candidate) > 0 {
 		dots := map[int]float64{}
-		for name, value := range candidate {
+		for _, name := range sortedStringKeys(candidate) {
+			value := candidate[name]
 			for _, entry := range context.recentByName[name] {
 				dots[entry.index] += value * entry.value
 			}

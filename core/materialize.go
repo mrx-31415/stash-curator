@@ -144,13 +144,16 @@ func buildOrdering(lane string, candidates []*greedyCandidate, varied bool) []or
 				}
 				studioIndex[c.studioGroup][k] = true
 			}
+			// In the stored order: a sum of floats depends on it, and ties would
+			// fall differently in every build.
 			var total float64
-			for _, value := range c.content {
-				total += absF64(value)
+			for _, feature := range c.contentOrder {
+				total += absF64(c.content[feature])
 			}
 			contentTotals[k] = total
 			if total > 0 {
-				for feature, value := range c.content {
+				for _, feature := range c.contentOrder {
+					value := c.content[feature]
 					featureIndex[feature] = append(featureIndex[feature], struct {
 						key   key
 						share float64
@@ -266,7 +269,7 @@ func buildOrdering(lane string, candidates []*greedyCandidate, varied bool) []or
 				changed[affected] = true
 			}
 		}
-		for feature := range chosen.content {
+		for _, feature := range chosen.contentOrder {
 			if coveredFeatures[feature] {
 				continue
 			}

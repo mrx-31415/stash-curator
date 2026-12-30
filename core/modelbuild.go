@@ -1441,9 +1441,9 @@ func modelWatchLift(db dbx, sceneFeatures map[string][]storedFeature, credit map
 	library := map[string]int{}
 	chosen := map[string]float64{}
 	familyOf := map[string]string{}
-	for sceneID, features := range sceneFeatures {
+	for _, sceneID := range sortedStringKeys(sceneFeatures) {
 		seen := map[string]bool{}
-		for _, feature := range features {
+		for _, feature := range sceneFeatures[sceneID] {
 			if _, lifted := weights[feature.family]; !lifted || seen[feature.featureID] {
 				continue
 			}

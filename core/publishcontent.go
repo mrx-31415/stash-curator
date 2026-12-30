@@ -22,7 +22,8 @@ func newPublishContent(sceneFeatures map[string][]storedFeature) *publishContent
 		sceneIDs: make([]string, 0, len(sceneFeatures)),
 		byScene:  make(map[string][]storedFeature, len(sceneFeatures)),
 	}
-	for sceneID, features := range sceneFeatures {
+	for _, sceneID := range sortedStringKeys(sceneFeatures) {
+		features := sceneFeatures[sceneID]
 		content.sceneIDs = append(content.sceneIDs, sceneID)
 		kept := features[:0]
 		for _, feature := range features {

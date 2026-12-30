@@ -652,19 +652,16 @@ func tagWeights(base map[string]float64, documentFrequency map[string]int64, tot
 func sceneFeatureRows(sceneID string, baseVectors map[string]map[string]float64,
 	documentFrequency map[string]int64, tagMetadata map[string]jVal, total int) []featureRow {
 	weighted := tagWeights(baseVectors[sceneID], documentFrequency, total)
+	// In name order, so a rebuild from the same data gives the same values.
+	tagKeys := sortedStringKeys(weighted)
 	var normSquared float64
-	for _, value := range weighted {
-		normSquared += value * value
+	for _, tagID := range tagKeys {
+		normSquared += weighted[tagID] * weighted[tagID]
 	}
 	norm := math.Sqrt(normSquared)
 	if norm == 0 {
 		norm = 1.0
 	}
-	tagKeys := make([]string, 0, len(weighted))
-	for key := range weighted {
-		tagKeys = append(tagKeys, key)
-	}
-	sort.Strings(tagKeys)
 	features := make([]featureRow, 0, len(tagKeys))
 	for _, tagID := range tagKeys {
 		frequency := documentFrequency[tagID]
@@ -714,14 +711,8 @@ func sceneTraitRows(sceneIDs []string, baseVectors, traitBase map[string]map[str
 			continue
 		}
 		traitWeights := tagWeights(traitBase[sceneID], frequency, total)
-		var normSquared float64
-		for _, value := range tagWeights(baseVectors[sceneID], contentFrequency, total) {
-			normSquared += value * value
-		}
-		for _, value := range traitWeights {
-			normSquared += value * value
-		}
-		norm := math.Sqrt(normSquared)
+		norm := math.Sqrt(sumSquaresByName(tagWeights(baseVectors[sceneID], contentFrequency, total)) +
+			sumSquaresByName(traitWeights))
 		for _, tagID := range sortedStringKeys(traitWeights) {
 			rows = append(rows, featureRow{
 				entityType: "scene",
@@ -1065,15 +1056,16 @@ func performerFeatures(db dbx, sceneFeatures []featureRow, progress func(fractio
 				aggregate[feature.name] += feature.value
 			}
 		}
+		names := sortedStringKeys(aggregate)
 		var normSquared float64
-		for _, value := range aggregate {
-			normSquared += value * value
+		for _, name := range names {
+			normSquared += aggregate[name] * aggregate[name]
 		}
 		norm := math.Sqrt(normSquared)
 		if norm == 0 {
 			norm = 1.0
 		}
-		for _, name := range sortedStringKeys(aggregate) {
+		for _, name := range names {
 			features = append(features, featureRow{
 				entityType: "performer",
 				entityID:   performerID,
